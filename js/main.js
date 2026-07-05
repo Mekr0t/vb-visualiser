@@ -1,0 +1,280 @@
+import { THEMES, MODES } from './config.js';
+import { state } from './state.js';
+import { $, loadImageFile, fmtTime } from './utils.js';
+import { audio, graph, ensureAudioGraph, loadFile } from './audio.js';
+import { buildCustomBg, refreshArt } from './assets.js';
+import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, openLyricsModal, closeLyricsModal, runModalSearch } from './lyrics.js';
+import { buildSpokeColors, startRenderLoop } from './render.js';
+
+/* ---------------- file picking ---------------- */
+const dz=$('dropzone'), fi=$('fileInput');
+
+// Central entry point for a new track: reset lyrics, then load.
+// The LRCLIB auto-fetch fires from 'loadedmetadata' below.
+function handleTrackFile(f){
+  clearLyrics();
+  loadFile(f);
+}
+
+dz.addEventListener('click',()=>fi.click());
+dz.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fi.click();}});
+fi.addEventListener('change',()=>handleTrackFile(fi.files[0]));
+
+// whole-app drag & drop
+let dragDepth=0;
+document.addEventListener('dragenter',e=>{
+  e.preventDefault();
+  dragDepth++;
+  dz.classList.add('drag');
+});
+document.addEventListener('dragover',e=>e.preventDefault());
+document.addEventListener('dragleave',e=>{
+  e.preventDefault();
+  dragDepth=Math.max(0,dragDepth-1);
+  if(dragDepth===0) dz.classList.remove('drag');
+});
+document.addEventListener('drop',e=>{
+  e.preventDefault();
+  dragDepth=0;
+  dz.classList.remove('drag');
+  const f=e.dataTransfer && e.dataTransfer.files[0];
+  if(!f) return;
+  if(f.name.toLowerCase().endsWith('.lrc')) ingestLrcFile(f);
+  else handleTrackFile(f);
+});
+
+/* ---------------- meta inputs ---------------- */
+$('titleInput').addEventListener('input',e=>state.title=e.target.value);
+$('artistInput').addEventListener('input',e=>state.artist=e.target.value);
+$('wmInput').addEventListener('input',e=>state.wmText=e.target.value);
+
+/* ---------------- transport ---------------- */
+const playBtn=$('playBtn');
+function setPlayIcon(playing){
+  $('iconPlay').style.display=playing?'none':'block';
+  $('iconPause').style.display=playing?'block':'none';
+  playBtn.setAttribute('aria-label',playing?'Pause':'Play');
+}
+playBtn.addEventListener('click',()=>{
+  if(!state.hasTrack) { fi.click(); return; }
+  ensureAudioGraph(); graph.actx.resume();
+  audio.paused?audio.play():audio.pause();
+});
+audio.addEventListener('play',()=>setPlayIcon(true));
+audio.addEventListener('pause',()=>setPlayIcon(false));
+audio.addEventListener('ended',()=>setPlayIcon(false));
+
+const seek=$('seek'); let seeking=false;
+seek.addEventListener('input',()=>{seeking=true;});
+seek.addEventListener('change',()=>{
+  if(audio.duration>0) audio.currentTime=seek.value/1000*audio.duration;
+  seeking=false;
+});
+audio.addEventListener('timeupdate',()=>{
+  if(!seeking && audio.duration>0) seek.value=audio.currentTime/audio.duration*1000;
+  $('timeLabel').textContent=fmtTime(audio.currentTime)+' / '+fmtTime(audio.duration);
+});
+audio.addEventListener('loadedmetadata',()=>{
+  $('timeLabel').textContent='0:00 / '+fmtTime(audio.duration);
+  // Auto-fetch lyrics once duration is known. Small delay lets the
+  // async ID3 tag read land first so title/artist are the good ones.
+  setTimeout(()=>{ if(state.hasTrack && !lyr.loaded) fetchFromLRCLIB(); }, 450);
+});
+
+/* ---------------- mode & themes ---------------- */
+function setMode(m){
+  state.mode=m;
+  document.querySelectorAll('#modeSeg button').forEach(b=>b.classList.toggle('on',b.dataset.mode===m));
+}
+document.querySelectorAll('#modeSeg button').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.mode)));
+
+const themeRow=$('themeRow');
+Object.entries(THEMES).forEach(([key,t])=>{
+  const b=document.createElement('button');
+  b.className='theme-btn'+(key===state.theme?' on':'');
+  b.dataset.theme=key;
+  b.innerHTML=`<span class="sw" style="background:linear-gradient(135deg,${t.accents[0]},${t.accents[1]})"></span>${t.label}`;
+  b.addEventListener('click',()=>setTheme(key));
+  themeRow.appendChild(b);
+});
+function setTheme(k){
+  state.theme=k;
+  buildSpokeColors();
+  document.querySelectorAll('.theme-btn').forEach(b=>b.classList.toggle('on',b.dataset.theme===k));
+}
+
+/* ---------------- lyrics controls ---------------- */
+$('tLyrics').checked=state.lyrics;
+$('tLyrics').addEventListener('change',e=>state.lyrics=e.target.checked);
+// Opens the search popup instead of blindly re-fetching — lets you pick
+// a different match when the auto-fetch found nothing, or found the wrong song.
+$('lyrFetchBtn').addEventListener('click',()=>{
+  const q=((state.artist && state.artist!=='Unknown artist')?state.artist+' ':'')+(state.title||'');
+  openLyricsModal(q.trim());
+  runModalSearch(q.trim());
+});
+
+$('lyrModalClose').addEventListener('click',closeLyricsModal);
+$('lyrModal').addEventListener('click',e=>{ if(e.target.id==='lyrModal') closeLyricsModal(); });
+$('lyrModalSearchBtn').addEventListener('click',()=>runModalSearch($('lyrModalQuery').value));
+$('lyrModalQuery').addEventListener('keydown',e=>{
+  if(e.key==='Enter'){ e.preventDefault(); runModalSearch(e.target.value); }
+});
+
+$('tSweep').checked=lyr.sweep;
+$('tSweep').addEventListener('change',e=>lyr.sweep=e.target.checked);
+
+$('lyrOff').addEventListener('input',e=>{
+  lyr.offsetMs=+e.target.value;
+  $('lyrOffVal').textContent=(lyr.offsetMs/1000).toFixed(2)+' s';
+});
+$('lyrOff').value=lyr.offsetMs;
+$('lyrOffVal').textContent='0.00 s';
+
+$('lrcFileBtn').addEventListener('click',()=>$('lrcInput').click());
+$('lrcInput').addEventListener('change',e=>ingestLrcFile(e.target.files[0]));
+
+$('lrcPasteBtn').addEventListener('click',()=>{
+  const area=$('lrcPasteArea'), apply=$('lrcApplyBtn');
+  const show=area.hasAttribute('hidden');
+  area.toggleAttribute('hidden',!show);
+  apply.toggleAttribute('hidden',!show);
+  if(show) area.focus();
+});
+$('lrcApplyBtn').addEventListener('click',()=>{
+  ingestLyricsText($('lrcPasteArea').value,'pasted');
+  $('lrcPasteArea').setAttribute('hidden','');
+  $('lrcApplyBtn').setAttribute('hidden','');
+});
+
+function nudgeOffset(ms){
+  lyr.offsetMs=Math.max(-2000,Math.min(2000,lyr.offsetMs+ms));
+  $('lyrOff').value=lyr.offsetMs;
+  $('lyrOffVal').textContent=(lyr.offsetMs/1000).toFixed(2)+' s';
+}
+
+/* ---------------- layer toggles ---------------- */
+// Some browsers restore a checkbox's last checked state on refresh
+// without firing 'change', which would leave it out of sync with state
+// (which always starts from these defaults). Force every toggle back in
+// line with state on load, same fix as the sliders below.
+$('tFlash').checked=state.flash;
+$('tParticles').checked=state.particles;
+$('tShake').checked=state.shake;
+$('tCard').checked=state.card;
+$('tArtBg').checked=state.artBg;
+$('tWm').checked=state.wm;
+$('tSafe').checked=state.safe;
+$('tFlash').addEventListener('change',e=>state.flash=e.target.checked);
+$('tParticles').addEventListener('change',e=>state.particles=e.target.checked);
+$('tShake').addEventListener('change',e=>state.shake=e.target.checked);
+$('tCard').addEventListener('change',e=>state.card=e.target.checked);
+$('tArtBg').addEventListener('change',e=>state.artBg=e.target.checked);
+$('tWm').addEventListener('change',e=>state.wm=e.target.checked);
+$('tSafe').addEventListener('change',e=>state.safe=e.target.checked);
+$('sens').addEventListener('input',e=>{
+  state.sensV=+e.target.value;
+  $('sensVal').textContent=state.sensV+'%';
+});
+$('bgDark').addEventListener('input',e=>{
+  state.bgDarkness=+e.target.value;
+  $('bgDarkVal').textContent=state.bgDarkness+'%';
+});
+$('shakeInt').addEventListener('input',e=>{
+  state.shakeIntensity=+e.target.value;
+  $('shakeVal').textContent=state.shakeIntensity+'%';
+});
+// Some browsers restore a slider's last DOM position on refresh without
+// firing 'input', which would leave the thumb out of sync with both the
+// label and state (which always start from these defaults). Force all
+// sliders back in line with state on load.
+$('sens').value=state.sensV;
+$('sensVal').textContent=state.sensV+'%';
+$('bgDark').value=state.bgDarkness;
+$('bgDarkVal').textContent=state.bgDarkness+'%';
+$('shakeInt').value=state.shakeIntensity;
+$('shakeVal').textContent=state.shakeIntensity+'%';
+
+/* ---------------- custom assets ---------------- */
+// No uploaded image survives a refresh, so these must never restore to
+// checked — force them off regardless of what the browser remembers.
+$('tCustomBg').checked=state.customBg;
+$('tCoverArt').checked=state.useCustomArt;
+$('bgBtn').addEventListener('click',()=>$('bgInput').click());
+$('bgInput').addEventListener('change',e=>{
+  loadImageFile(e.target.files[0], img=>{
+    buildCustomBg(img);
+    state.customBg=true;
+    $('tCustomBg').checked=true;
+  });
+});
+$('tCustomBg').addEventListener('change',e=>{
+  if(e.target.checked && !state.customBgCanvas){
+    e.target.checked=false;
+    $('bgInput').click();   // nothing uploaded yet — open the picker
+    return;
+  }
+  state.customBg=e.target.checked;
+});
+$('coverBtn').addEventListener('click',()=>$('coverInput').click());
+$('coverInput').addEventListener('change',e=>{
+  loadImageFile(e.target.files[0], img=>{
+    state.customArt=img;
+    state.useCustomArt=true;
+    $('tCoverArt').checked=true;
+    refreshArt();
+  });
+});
+$('tCoverArt').addEventListener('change',e=>{
+  if(e.target.checked && !state.customArt){
+    e.target.checked=false;
+    $('coverInput').click();
+    return;
+  }
+  state.useCustomArt=e.target.checked;
+  refreshArt();
+});
+
+/* ---------------- clean mode ---------------- */
+const cleanHint=$('cleanHint');
+let hintTimer=null;
+$('cleanBtn').addEventListener('click',enterClean);
+function enterClean(){
+  document.body.classList.add('clean');
+  cleanHint.classList.add('show');
+  clearTimeout(hintTimer);
+  hintTimer=setTimeout(()=>cleanHint.classList.remove('show'),2600);
+}
+function exitClean(){
+  document.body.classList.remove('clean');
+  cleanHint.classList.remove('show');
+}
+$('phone').addEventListener('click',()=>{
+  if(document.body.classList.contains('clean')) exitClean();
+});
+
+/* ---------------- keyboard ---------------- */
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape' && !$('lyrModal').hidden){ closeLyricsModal(); return; }
+  const tag=e.target.tagName;
+  if(tag==='TEXTAREA' || (tag==='INPUT' && e.target.type==='text')) return;
+  if(e.code==='Space'){e.preventDefault();playBtn.click();}
+  else if(e.key==='m'||e.key==='M') setMode(MODES[(MODES.indexOf(state.mode)+1)%MODES.length]);
+  else if(e.key==='t'||e.key==='T'){
+    const keys=Object.keys(THEMES);
+    setTheme(keys[(keys.indexOf(state.theme)+1)%keys.length]);
+  }
+  else if(e.key==='l'||e.key==='L'){
+    state.lyrics=!state.lyrics;
+    $('tLyrics').checked=state.lyrics;
+  }
+  else if(e.key==='['){ nudgeOffset(-100); }
+  else if(e.key===']'){ nudgeOffset(+100); }
+  else if(e.key==='c'||e.key==='C'){
+    document.body.classList.contains('clean')?exitClean():enterClean();
+  }
+  else if(e.key==='Escape') exitClean();
+});
+
+/* ---------------- go ---------------- */
+startRenderLoop();

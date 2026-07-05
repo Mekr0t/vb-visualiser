@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VB Visualizer</title>
+<!-- ============================================================
+     VB VISUALIZER — v2.0
+     Static browser app, now with synced lyrics. Still no backend:
+     lyrics come from the LRCLIB public API (CORS-open) or from a
+     local .lrc file / pasted text. Everything renders on a
+     1080x1920 canvas so a screen recording of "Clean screen"
+     mode is TikTok-ready.
+     ------------------------------------------------------------
+     v2.0 changes:
+       - Split single-file app into modules (js/*, css/*)
+       - Lyrics: LRCLIB auto-fetch on track load (/api/get with
+         title + artist + duration), search picker on miss
+       - LRC parser -> {time, text}; plainLyrics fallback with
+         evenly distributed (clearly approximate) timing
+       - 3-line canvas stack: active centered, prev/next ghosted,
+         slide-up transition on line change
+       - Sync offset slider (±2 s, in-memory only) + [ ] nudge keys
+       - Karaoke sweep toggle (line-based fill, not word-accurate)
+       - .lrc upload / paste fallback (drag a .lrc anywhere too)
+       - Visual modes shift up + shrink while lyrics are on screen
+     ------------------------------------------------------------
+     Requires a local server (ES modules don't run from file://):
+       python -m http.server 8000   ->  http://localhost:8000
+     ============================================================ -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+
+  <aside id="console">
+    <div>
+      <div class="wordmark">VB Visualizer</div>
+      <div class="tagline">9:16 music visuals for TikTok &amp; Reels</div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-label">Track</div>
+      <div id="dropzone" tabindex="0" role="button" aria-label="Choose an audio file">
+        <strong>Drop MP3 / WAV anywhere</strong><br>or tap to choose a file
+      </div>
+      <input type="file" id="fileInput" accept="audio/*" hidden>
+      <div id="filename"></div>
+      <div class="field">
+        <label for="titleInput">Title</label>
+        <input type="text" id="titleInput" placeholder="Song title" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="artistInput">Artist</label>
+        <input type="text" id="artistInput" placeholder="Artist" autocomplete="off">
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-label">Playback</div>
+      <div class="transport">
+        <button id="playBtn" aria-label="Play">
+          <svg id="iconPlay" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          <svg id="iconPause" viewBox="0 0 24 24" style="display:none"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+        </button>
+        <div style="flex:1;display:flex;flex-direction:column;gap:6px">
+          <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek" autocomplete="off">
+          <div id="timeLabel">0:00 / 0:00</div>
+        </div>
+      </div>
+      <div id="status" role="status" aria-live="polite"></div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-label">Lyrics</div>
+      <label class="toggle">Show lyrics
+        <input type="checkbox" id="tLyrics" checked autocomplete="off"><span class="sw2"></span>
+      </label>
+      <button class="mini-btn" id="lyrFetchBtn">Find lyrics on LRCLIB</button>
+      <div id="lyrStatus" class="hint" role="status" aria-live="polite"></div>
+      <div class="slider-row">
+        <div class="lbl"><span>Sync offset</span><span id="lyrOffVal">0.00 s</span></div>
+        <input type="range" id="lyrOff" min="-2000" max="2000" step="50" value="0" aria-label="Lyrics sync offset" autocomplete="off">
+      </div>
+      <label class="toggle">Karaoke sweep
+        <input type="checkbox" id="tSweep" autocomplete="off"><span class="sw2"></span>
+      </label>
+      <div class="hint">Fills each line over its duration — line-based, not word-accurate.</div>
+      <button class="mini-btn" id="lrcFileBtn">Upload .lrc file</button>
+      <input type="file" id="lrcInput" accept=".lrc,.txt,text/plain" hidden>
+      <button class="mini-btn" id="lrcPasteBtn">Paste lyrics / LRC</button>
+      <textarea id="lrcPasteArea" hidden placeholder="[00:12.00] First line…&#10;[00:15.40] Second line…&#10;(plain text works too — timing gets approximated)"></textarea>
+      <button class="mini-btn" id="lrcApplyBtn" hidden>Apply pasted lyrics</button>
+    </div>
+
+    <div class="sec">
+      <div class="sec-label">Look</div>
+      <div class="seg" id="modeSeg" role="group" aria-label="Visual mode">
+        <button data-mode="bars" class="on">Bars</button>
+        <button data-mode="orbit">Orbit</button>
+        <button data-mode="ring">Ring</button>
+      </div>
+      <div class="themes" id="themeRow" role="group" aria-label="Color theme"></div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-label">Layers</div>
+      <label class="toggle">Beat flash
+        <input type="checkbox" id="tFlash" checked autocomplete="off"><span class="sw2"></span>
+      </label>
+      <label class="toggle">Particles
+        <input type="checkbox" id="tParticles" checked autocomplete="off"><span class="sw2"></span>
+      </label>
+      <label class="toggle">Screen shake
+        <input type="checkbox" id="tShake" autocomplete="off"><span class="sw2"></span>
+      </label>
+      <div class="slider-row">
+        <div class="lbl"><span>Shake intensity</span><span id="shakeVal">50%</span></div>
+        <input type="range" id="shakeInt" min="0" max="100" value="50" aria-label="Shake intensity" autocomplete="off">
+      </div>
+      <label class="toggle">Song card
+        <input type="checkbox" id="tCard" checked autocomplete="off"><span class="sw2"></span>
+      </label>
+      <label class="toggle">Album-art background
+        <input type="checkbox" id="tArtBg" autocomplete="off"><span class="sw2"></span>
+      </label>
+      <div class="slider-row">
+        <div class="lbl"><span>Background darkness</span><span id="bgDarkVal">50%</span></div>
+        <input type="range" id="bgDark" min="0" max="150" value="50" aria-label="Background darkness" autocomplete="off">
+      </div>
+      <div class="hint">Beat flash briefly brightens the background image.</div>
+      <label class="toggle">Watermark
+        <input type="checkbox" id="tWm" checked autocomplete="off"><span class="sw2"></span>
+      </label>
+      <div class="field">
+        <label for="wmInput">Watermark text</label>
+        <input type="text" id="wmInput" value="VB" autocomplete="off">
+      </div>
+      <div class="slider-row">
+        <div class="lbl"><span>Beat sensitivity</span><span id="sensVal">60%</span></div>
+        <input type="range" id="sens" min="0" max="100" value="60" aria-label="Beat sensitivity" autocomplete="off">
+      </div>
+      <label class="toggle">Safe mode
+        <input type="checkbox" id="tSafe" autocomplete="off"><span class="sw2"></span>
+      </label>
+      <div class="hint">Safe mode turns off particles, shake and glow for weaker machines.</div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-label">Assets</div>
+      <label class="toggle">Custom background
+        <input type="checkbox" id="tCustomBg" autocomplete="off"><span class="sw2"></span>
+      </label>
+      <button class="mini-btn" id="bgBtn">Upload background image</button>
+      <input type="file" id="bgInput" accept="image/*" hidden>
+      <label class="toggle">Custom album cover
+        <input type="checkbox" id="tCoverArt" autocomplete="off"><span class="sw2"></span>
+      </label>
+      <button class="mini-btn" id="coverBtn">Upload cover art</button>
+      <input type="file" id="coverInput" accept="image/*" hidden>
+      <div class="hint">Replaces the track's cover art on the song card and Orbit disc.</div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-label">Record</div>
+      <button id="cleanBtn">Clean screen</button>
+      <div class="hint">Hides everything except the canvas. Start your screen recording, then tap anywhere to come back.</div>
+    </div>
+
+    <footer>
+      <b>Space</b> play/pause &nbsp;·&nbsp; <b>M</b> mode &nbsp;·&nbsp; <b>T</b> theme &nbsp;·&nbsp; <b>L</b> lyrics &nbsp;·&nbsp; <b>[ ]</b> offset &nbsp;·&nbsp; <b>C</b> clean screen
+    </footer>
+  </aside>
+
+  <main id="stage">
+    <div id="phone"><canvas id="cv" width="1080" height="1920"></canvas></div>
+  </main>
+</div>
+<div id="cleanHint">Recording-ready — tap anywhere to exit</div>
+
+<div id="lyrModal" class="modal-overlay" hidden>
+  <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="lyrModalTitle">
+    <div class="modal-head">
+      <div id="lyrModalTitle" class="modal-title">Search lyrics on LRCLIB</div>
+      <button id="lyrModalClose" class="modal-close" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-search">
+      <input type="text" id="lyrModalQuery" placeholder="Search by title, artist…" autocomplete="off">
+      <button id="lyrModalSearchBtn" aria-label="Search">
+        <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14z"/></svg>
+      </button>
+    </div>
+    <div id="lyrModalStatus" class="modal-status" role="status" aria-live="polite"></div>
+    <div id="lyrModalResults" class="modal-results"></div>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -69,6 +69,20 @@ export function wrapFit(c,text,maxW,weight,family,startPx,minPx,maxRows){
   return {rows:[ellip(c,text,maxW)], px:minPx};
 }
 
+// Draws img filling the x/y/w/h box, cropping the overflow instead of
+// stretching it — cover art is often not square and squashing it looks awful.
+// Callers clip to whatever shape they want first (rounded rect, circle…).
+export function drawImageCover(c,img,x,y,w,h){
+  const s=Math.max(w/img.width, h/img.height);
+  const dw=img.width*s, dh=img.height*s;
+  c.drawImage(img, x+(w-dw)/2, y+(h-dh)/2, dw, dh);
+}
+
+// Browsers leave file.type empty for plenty of legitimate audio files
+// (.m4a, .flac, .opus on some platforms), so fall back to the extension.
+const AUDIO_EXT=/\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|weba|webm|aiff?)$/i;
+export const isAudioFile = f => !!f && (f.type.startsWith('audio') || AUDIO_EXT.test(f.name));
+
 export function fmtTime(s){
   if(!isFinite(s)) return '0:00';
   s=Math.max(0,Math.floor(s));

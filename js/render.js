@@ -1,9 +1,9 @@
 import { W, H, THEMES, reduceMotion } from './config.js';
 import { state } from './state.js';
-import { $, mixHex, withAlpha, rr, ellip, wrapFit, fmtTime, easeOut } from './utils.js';
+import { $, mixHex, withAlpha, rr, ellip, wrapFit, fmtTime, easeOut, drawImageCover } from './utils.js';
 import { audio, graph } from './audio.js';
 import { dyn, detectBeat } from './beat.js';
-import { spawnBurst, stepParticles, drawParticles } from './particles.js';
+import { spawnBurst, stepParticles, drawParticles, clearParticles } from './particles.js';
 import { getDisplay, lyr } from './lyrics.js';
 
 const cv = $('cv'), ctx = cv.getContext('2d');
@@ -106,7 +106,7 @@ function drawArtDisc(cx,cy,r){
   ctx.rotate(dyn.rotA);
   ctx.beginPath(); ctx.arc(0,0,r,0,Math.PI*2); ctx.clip();
   if(state.art){
-    ctx.drawImage(state.art,-r,-r,r*2,r*2);
+    drawImageCover(ctx,state.art,-r,-r,r*2,r*2);
   }else{
     // vinyl placeholder
     ctx.fillStyle='#15161C'; ctx.fillRect(-r,-r,r*2,r*2);
@@ -222,11 +222,23 @@ function drawLyrics(disp){
       const text=rows[0];
       const tw=ctx.measureText(text).width;
       const x0=W/2-tw/2;
+      // Word-timed lines (enhanced LRC) sweep by measured character position;
+      // line-timed ones can only stretch the whole line over its duration.
+      let fillW;
+      if(disp.chars!=null){
+        const whole=Math.min(text.length,Math.floor(disp.chars));
+        const nextCh=text.slice(whole,whole+1);
+        fillW=ctx.measureText(text.slice(0,whole)).width
+             +(nextCh?ctx.measureText(nextCh).width*(disp.chars-whole):0);
+        fillW=Math.min(fillW,tw);
+      }else{
+        fillW=tw*disp.progress;
+      }
       ctx.fillStyle=`rgba(255,255,255,${0.42*alpha})`;
       ctx.fillText(text, W/2, yActive);
       ctx.save();
       ctx.beginPath();
-      ctx.rect(x0, yActive-58, tw*disp.progress, 76);
+      ctx.rect(x0, yActive-58, fillW, 76);
       ctx.clip();
       ctx.fillStyle=withAlpha(acc[1], alpha);
       ctx.fillText(text, W/2, yActive);
@@ -268,7 +280,7 @@ function drawCard(){
   ctx.save();
   rr(ctx,ax,ay,as,as,22); ctx.clip();
   if(state.art){
-    ctx.drawImage(state.art,ax,ay,as,as);
+    drawImageCover(ctx,state.art,ax,ay,as,as);
   }else{
     ctx.fillStyle='#181B24'; ctx.fillRect(ax,ay,as,as);
     ctx.fillStyle=THEMES[state.theme].accents[1];
@@ -344,7 +356,7 @@ function frame(now){
   }
 
   if(!audio.paused || !state.hasTrack) dyn.rotA += reduceMotion?0.0006:(0.0018+dyn.pulse*0.012);
-  if(state.particles && fx) stepParticles();
+  if(state.particles && fx) stepParticles(); else clearParticles();
 
   // screen shake offset (drawn area is expanded so edges never show)
   let dx=0, dy=0;

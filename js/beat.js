@@ -22,13 +22,26 @@ export const dyn = {
 const fluxHist=[];
 const prevBass=new Float32Array(24);
 let lastBeat=0;
+let armed=false;   // false = the reference spectrum is stale and must be reseeded
 
 export function detectBeat(now){
   if(!graph.beatAnalyser || audio.paused){
     dyn.flash*=0.92; dyn.pulse*=0.94;
+    armed=false;
     return -1;
   }
   graph.beatAnalyser.getByteFrequencyData(graph.beatFreq);
+
+  // First frame after a pause/seek: the previous spectrum belongs to a
+  // different moment in the track, so differencing against it would read as
+  // one enormous transient. Reseed and skip a frame instead.
+  if(!armed){
+    prevBass.set(graph.beatFreq.subarray(0,24));
+    fluxHist.length=0;
+    armed=true;
+    dyn.flash*=0.92; dyn.pulse*=0.94;
+    return -1;
+  }
 
   let flux=0, loud=0;
   for(let i=1;i<24;i++){

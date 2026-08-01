@@ -1,7 +1,7 @@
 import { THEMES, MODES } from './config.js';
 import { state } from './state.js';
-import { $, loadImageFile, fmtTime } from './utils.js';
-import { audio, graph, ensureAudioGraph, loadFile } from './audio.js';
+import { $, loadImageFile, fmtTime, isAudioFile } from './utils.js';
+import { audio, graph, ensureAudioGraph, loadFile, setStatus } from './audio.js';
 import { buildCustomBg, refreshArt } from './assets.js';
 import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, openLyricsModal, closeLyricsModal, runModalSearch } from './lyrics.js';
 import { buildSpokeColors, startRenderLoop } from './render.js';
@@ -9,11 +9,33 @@ import { buildSpokeColors, startRenderLoop } from './render.js';
 /* ---------------- file picking ---------------- */
 const dz=$('dropzone'), fi=$('fileInput');
 
+// The LRCLIB lookup needs the duration *and* the final title/artist, which
+// arrive from two independent async sources. Waiting on both beats guessing a
+// delay — a slow tag read used to mean searching for the filename instead.
+let metaReady=false, tagsSettled=false;
+
 // Central entry point for a new track: reset lyrics, then load.
-// The LRCLIB auto-fetch fires from 'loadedmetadata' below.
+// The LRCLIB auto-fetch waits on both signals tracked below.
+// Nothing is reset until the file is known to be loadable — otherwise
+// picking the wrong file would silently throw away loaded lyrics.
 function handleTrackFile(f){
+  if(!f) return;
+  if(!isAudioFile(f)){
+    setStatus(`"${f.name}" isn't an audio file`,true);
+    return;
+  }
+  metaReady=false; tagsSettled=false;
   clearLyrics();
   loadFile(f);
+}
+
+function useAsBackground(f){
+  loadImageFile(f, img=>{
+    buildCustomBg(img);
+    state.customBg=true;
+    $('tCustomBg').checked=true;
+    setStatus('Background set from '+f.name);
+  });
 }
 
 dz.addEventListener('click',()=>fi.click());
@@ -39,8 +61,12 @@ document.addEventListener('drop',e=>{
   dz.classList.remove('drag');
   const f=e.dataTransfer && e.dataTransfer.files[0];
   if(!f) return;
-  if(f.name.toLowerCase().endsWith('.lrc')) ingestLrcFile(f);
-  else handleTrackFile(f);
+  // Route by what the file actually is. Anything unrecognised says so rather
+  // than disappearing into a silent early return.
+  if(/\.(lrc|txt)$/i.test(f.name)) ingestLrcFile(f);
+  else if(isAudioFile(f)) handleTrackFile(f);
+  else if(f.type.startsWith('image')) useAsBackground(f);
+  else setStatus(`Can't use "${f.name}" — drop audio, an image, or a .lrc`,true);
 });
 
 /* ---------------- meta inputs ---------------- */
@@ -74,11 +100,18 @@ audio.addEventListener('timeupdate',()=>{
   if(!seeking && audio.duration>0) seek.value=audio.currentTime/audio.duration*1000;
   $('timeLabel').textContent=fmtTime(audio.currentTime)+' / '+fmtTime(audio.duration);
 });
+function tryAutoFetchLyrics(){
+  if(!metaReady || !tagsSettled) return;
+  if(state.hasTrack && !lyr.loaded) fetchFromLRCLIB();
+}
 audio.addEventListener('loadedmetadata',()=>{
   $('timeLabel').textContent='0:00 / '+fmtTime(audio.duration);
-  // Auto-fetch lyrics once duration is known. Small delay lets the
-  // async ID3 tag read land first so title/artist are the good ones.
-  setTimeout(()=>{ if(state.hasTrack && !lyr.loaded) fetchFromLRCLIB(); }, 450);
+  metaReady=true;
+  tryAutoFetchLyrics();
+});
+audio.addEventListener('vb:tagsdone',()=>{
+  tagsSettled=true;
+  tryAutoFetchLyrics();
 });
 
 /* ---------------- mode & themes ---------------- */
@@ -249,7 +282,11 @@ function exitClean(){
   document.body.classList.remove('clean');
   cleanHint.classList.remove('show');
 }
-$('phone').addEventListener('click',()=>{
+// #stage is the whole viewport once the console is hidden, so this really is
+// "tap anywhere" — #phone alone left a dead zone either side of the 9:16 frame.
+// The Clean screen button lives in #console, which isn't an ancestor of
+// #stage, so entering clean mode can't immediately bubble into exiting it.
+$('stage').addEventListener('click',()=>{
   if(document.body.classList.contains('clean')) exitClean();
 });
 

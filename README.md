@@ -22,6 +22,8 @@ exists only to mark the project as `"type": "module"` for tooling.
 
 - **Local audio** — MP3/WAV via drag & drop anywhere or file picker.
   ID3 tags fill title / artist / cover art (editable, replaceable).
+  Drag & drop routes by file type: audio loads as the track, images become
+  the custom background, `.lrc`/`.txt` become lyrics.
 - **Three modes** — Bars, Orbit (spectrum around rotating cover disc),
   Ring (waveform). Four themes: Studio (default), Neon, Ember, Soda.
 - **Spectral-flux beat detection** on a dedicated unsmoothed analyser;
@@ -32,8 +34,11 @@ exists only to mark the project as `"type": "module"` for tooling.
   centered, neighbors ghosted). Plain-lyrics-only results get evenly
   distributed timing, clearly labelled as approximate. Manual fallback:
   upload or paste `.lrc` / plain text (dragging a `.lrc` anywhere works).
-  Sync offset slider ±2 s (also `[` / `]` keys), in-memory only.
-  Optional karaoke sweep — line-based fill, **not** word-accurate.
+  Sync offset slider ±2 s (also `[` / `]` keys), in-memory only; a file's
+  own `[offset:±ms]` header is applied at parse time.
+  Optional karaoke sweep — **word-accurate** on enhanced `.lrc` files
+  (per-word `<mm:ss.xx>` tags), falling back to a line-duration fill when
+  the file only carries line timings.
 - **Overlays** — Spotify-style song card, watermark text, custom
   background image, custom cover art, album-art blurred background
   with live darkness control (beat flash punches through).
@@ -77,7 +82,8 @@ LRCLIB auto-fetch is wired in `main.js` off `loadedmetadata`.
 
 - **v2.5** — inline lyrics editor (fix lines/timings before recording)
 - **v3** — WhisperX backend for word-level karaoke timing (Flask,
-  GPU transcription with CPU fallback); real export pipeline
+  GPU transcription with CPU fallback) — now only needed for tracks with
+  no enhanced `.lrc`, since word tags are honoured when present; real export pipeline
   (OfflineAudioContext + WebCodecs) if screen recording stops being
   good enough
 

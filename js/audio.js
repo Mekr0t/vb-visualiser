@@ -1,5 +1,5 @@
 import { state } from './state.js';
-import { $ } from './utils.js';
+import { $, isAudioFile } from './utils.js';
 import { refreshArt } from './assets.js';
 
 export const audio = new Audio();
@@ -51,15 +51,20 @@ let tagsReady=false;
   document.head.appendChild(s);
 })();
 
-let currentURL=null, artURL=null;
+let currentURL=null;
+// Bumped per load so a slow tag read from an abandoned track can't overwrite
+// the metadata (or the cover art) of the one that replaced it.
+let loadToken=0;
 
 // Loads an audio file into the player. Metadata-dependent follow-ups
 // (e.g. the LRCLIB auto-fetch) are wired up in main.js via events,
-// so this module stays lyrics-agnostic.
+// so this module stays lyrics-agnostic. Fires 'vb:tagsdone' on the audio
+// element once title/artist have settled — from the ID3 tags if they read in
+// time, otherwise from the filename fallback.
 export function loadFile(file){
-  if(!file || !file.type.startsWith('audio')) return;
+  if(!isAudioFile(file)) return;
+  const token = ++loadToken;
   if(currentURL) URL.revokeObjectURL(currentURL);
-  if(artURL){ URL.revokeObjectURL(artURL); artURL=null; }
   currentURL = URL.createObjectURL(file);
   audio.src = currentURL;
   state.hasTrack = true;
@@ -76,30 +81,43 @@ export function loadFile(file){
   $('filename').style.display='block';
   $('filename').textContent = file.name;
 
+  let settled=false;
+  const tagsDone=()=>{
+    if(settled) return;
+    settled=true;
+    if(token===loadToken) audio.dispatchEvent(new Event('vb:tagsdone'));
+  };
+
   if(tagsReady && window.jsmediatags){
+    // A big file (or a wedged read) must not stall the follow-ups forever.
+    setTimeout(tagsDone, 2500);
     window.jsmediatags.read(file,{
       onSuccess(tag){
+        if(token!==loadToken) return;   // a newer track already took over
         const t=tag.tags;
         if(t.title)  state.title  = t.title;
         if(t.artist) state.artist = t.artist;
         syncMetaInputs();
+        tagsDone();                     // art decodes separately; don't wait on it
         if(t.picture){
           const bytes = new Uint8Array(t.picture.data);
           const blob = new Blob([bytes],{type:t.picture.format});
-          artURL = URL.createObjectURL(blob);
+          const url = URL.createObjectURL(blob);  // local, so a later load can't revoke it
           const img = new Image();
           img.onload = ()=>{
+            URL.revokeObjectURL(url);
+            if(token!==loadToken) return;
             state.tagArt = img;
             refreshArt();
-            URL.revokeObjectURL(artURL);
-            artURL=null;
           };
-          img.onerror = ()=>{ URL.revokeObjectURL(artURL); artURL=null; };
-          img.src = artURL;
+          img.onerror = ()=>URL.revokeObjectURL(url);
+          img.src = url;
         }
       },
-      onError(){/* keep filename fallback */}
+      onError(){ tagsDone(); }          // keep filename fallback
     });
+  }else{
+    tagsDone();
   }
 
   ensureAudioGraph();

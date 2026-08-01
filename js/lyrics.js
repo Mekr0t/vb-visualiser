@@ -15,7 +15,7 @@ import { audio } from './audio.js';
 */
 
 export const lyr = {
-  lines:[],        // [{time (s), text}] sorted by time
+  lines:[],        // [{time (s), text, words}] sorted by time
   loaded:false,
   plain:false,     // true = timing approximated from plain lyrics
   sweep:false,     // karaoke sweep toggle (line-based, not word-accurate)
@@ -27,18 +27,59 @@ export const lyr = {
 
 /* ---------------- parsing ---------------- */
 
-// Parses LRC text into sorted {time, text} entries.
-// Handles multiple timestamps per line and 2- or 3-digit fractions.
+const LINE_TS   = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+const WORD_TS   = /<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>/g;
+const OFFSET_TAG= /\[offset:\s*([+-]?\d+)\s*\]/i;
+
+// Shared capture shape for both timestamp forms -> seconds
+function tsToSeconds(m){
+  const frac = m[3] ? (+m[3].padEnd(3,'0'))/1000 : 0;
+  return (+m[1])*60 + (+m[2]) + frac;
+}
+
+// Enhanced LRC carries per-word timings as <mm:ss.xx> tags inside the line.
+// Returns [{time, text}] segments whose texts concatenate back to the visible
+// line (so character offsets line up with what gets drawn), or null when the
+// line has no word tags. Text before the first tag belongs to lineTime.
+function parseWords(body, lineTime){
+  const tags=[...body.matchAll(WORD_TS)];
+  if(!tags.length) return null;
+  const words=[];
+  const lead=body.slice(0,tags[0].index);
+  if(lead) words.push({time:lineTime, text:lead});
+  for(let i=0;i<tags.length;i++){
+    const start=tags[i].index+tags[i][0].length;
+    const end=i+1<tags.length?tags[i+1].index:body.length;
+    words.push({time:tsToSeconds(tags[i]), text:body.slice(start,end)});
+  }
+  // The drawn text is trimmed, so trim the segments to match
+  words[0].text=words[0].text.replace(/^\s+/,'');
+  words[words.length-1].text=words[words.length-1].text.replace(/\s+$/,'');
+  while(words.length && !words[0].text) words.shift();
+  return words.length?words:null;
+}
+
+// Parses LRC text into sorted {time, text, words} entries. Handles multiple
+// timestamps per line, 2- or 3-digit fractions, the [offset:±ms] header, and
+// enhanced (word-timed) files — whose <mm:ss.xx> tags are timing data and must
+// never survive into the text that gets drawn.
 export function parseLRC(text){
   const lines=[];
-  const re=/\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+  // Per the LRC convention "+" shifts the lyrics earlier against the audio.
+  const off=text.match(OFFSET_TAG);
+  const offsetSec=off?(+off[1])/1000:0;
+
   for(const raw of text.split(/\r?\n/)){
-    const times=[...raw.matchAll(re)];
+    const times=[...raw.matchAll(LINE_TS)];
     if(!times.length) continue;
-    const txt=raw.replace(re,'').trim();
+    const body=raw.replace(LINE_TS,'');
+    const txt=body.replace(WORD_TS,'').trim();
     for(const m of times){
-      const frac = m[3] ? (+m[3].padEnd(3,'0'))/1000 : 0;
-      lines.push({ time:(+m[1])*60 + (+m[2]) + frac, text:txt });
+      const time=tsToSeconds(m)-offsetSec;
+      // Word timings are absolute, so they only describe the first placement
+      // of a line reused at several timestamps (e.g. a shared chorus).
+      const words=times.length===1?parseWords(body,time):null;
+      lines.push({ time, text:txt, words });
     }
   }
   lines.sort((a,b)=>a.time-b.time);
@@ -60,7 +101,7 @@ function setPlain(text, duration, source){
   if(!rows.length){ clearLyrics(); return; }
   const start=8, end=Math.max(start+rows.length, (duration||180)-8);
   const step=(end-start)/rows.length;
-  lyr.lines=rows.map((t,i)=>({time:start+i*step, text:t}));
+  lyr.lines=rows.map((t,i)=>({time:start+i*step, text:t, words:null}));
   lyr.plain=true;
   lyr.loaded=true;
   lyr.source=source;
@@ -89,6 +130,26 @@ export function activeIndex(t){
   return ans;
 }
 
+// How long a final line with nothing after it stays on screen. Well-formed
+// files end with a blank terminator line; the ones that don't would otherwise
+// park their last line over the whole outro.
+const LAST_LINE_HOLD = 8;
+
+// Fractional characters revealed for a word-timed line, or null when the line
+// carries no word timings (the caller falls back to whole-line progress).
+function sweepChars(line, t, end){
+  const w=line.words;
+  if(!w || !w.length) return null;
+  let i=-1;
+  for(let k=0;k<w.length;k++){ if(w[k].time<=t) i=k; else break; }
+  if(i<0) return 0;
+  const wEnd=(i+1<w.length)?w[i+1].time:end;
+  const f=clamp((t-w[i].time)/Math.max(0.001,wEnd-w[i].time),0,1);
+  let chars=0;
+  for(let k=0;k<i;k++) chars+=w[k].text.length;
+  return chars + w[i].text.length*f;
+}
+
 // Everything the renderer needs for the 3-line stack, or null if
 // there's nothing to draw.
 export function getDisplay(){
@@ -100,20 +161,29 @@ export function getDisplay(){
     lyr.animStart=performance.now();
   }
   const L=lyr.lines;
-  const cur=i>=0?L[i]:null;
+  let cur=i>=0?L[i]:null;
   const nxt=L[i+1]||null;
-  const prv=i>0?L[i-1]:null;
+  let prv=i>0?L[i-1]:null;
 
-  let progress=0;
-  if(cur){
+  // Retire a held-open final line so the stack clears for the outro.
+  if(cur && !nxt && t-cur.time>LAST_LINE_HOLD){ cur=null; prv=null; }
+  // A blank timestamped line marks an instrumental gap rather than a lyric.
+  // Drop the previous line too, so the gap reads as "nothing to sing yet,
+  // here's what's coming" instead of an empty hole between two ghosts.
+  if(cur && !cur.text) prv=null;
+
+  let progress=0, chars=null;
+  if(cur && cur.text){
     const end=nxt?nxt.time:cur.time+5;
     progress=clamp((t-cur.time)/Math.max(0.001,end-cur.time),0,1);
+    chars=sweepChars(cur,t,end);
   }
   return {
     prev: prv?prv.text:'',
     active: cur?cur.text:'',
     next: nxt?nxt.text:'',
     progress,
+    chars,               // non-null only for word-timed lines
     animP: clamp((performance.now()-lyr.animStart)/260,0,1),
     sweep: lyr.sweep && !lyr.plain   // sweep is meaningless on approximated timing
   };
@@ -226,6 +296,15 @@ function escapeHtml(s){
   return String(s).replace(/[&<>"']/g, ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 }
 
+// LRCLIB's album field is user-submitted and very often just repeats the track
+// or artist name, which reads as a glitch next to the title row above it.
+function subtitleFor(rec){
+  const artist=rec.artistName||'Unknown artist';
+  const album=rec.albumName||'';
+  const dupe=!album || album===artist || album===rec.trackName;
+  return escapeHtml(artist)+(dupe?'':' · '+escapeHtml(album));
+}
+
 function renderModalResults(arr){
   const box=$('lyrModalResults');
   box.innerHTML='';
@@ -238,7 +317,7 @@ function renderModalResults(arr){
         <span class="mr-dur">${fmtTime(rec.duration)}</span>
         <span class="mr-badge ${rec.syncedLyrics?'synced':'plain'}">${rec.syncedLyrics?'Synced':'Plain'}</span>
       </div>
-      <div class="mr-sub">${escapeHtml(rec.trackName||'')} - ${escapeHtml(rec.artistName||'Unknown artist')}</div>
+      <div class="mr-sub">${subtitleFor(rec)}</div>
     `;
     b.addEventListener('click',()=>{
       closeLyricsModal();

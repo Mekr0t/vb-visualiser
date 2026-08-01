@@ -44,6 +44,11 @@ export function spawnBurst(strength, geo){
   }
 }
 
+// Particles stop being stepped as soon as they stop being drawn, so without
+// this they'd sit frozen mid-flight and pop back the moment the layer (or
+// safe mode) is switched again.
+export function clearParticles(){ parts.length=0; }
+
 export function stepParticles(){
   // gentle ambient motes while music plays, rate tied to loudness
   if(state.hasTrack && !audio.paused && parts.length<90 && Math.random()<dyn.loudness*0.5){

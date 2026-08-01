@@ -366,6 +366,104 @@ body.clean #phone{
 .modal-result .mr-badge.plain{background:rgba(255,255,255,.08);color:var(--dim)}
 .modal-result .mr-sub{font-size:12px;color:var(--dim)}
 
+/* ---------- Lyrics editor ---------- */
+.led-panel{max-width:620px;max-height:min(760px,88vh)}
+.led-bar{display:flex;gap:8px;align-items:center}
+.led-bar .mini-btn{width:auto;flex:1;padding:0 12px}
+.led-clock{
+  font-size:13px;color:var(--dim);
+  font-variant-numeric:tabular-nums;
+  min-width:46px;text-align:center;
+}
+#lyrEdSyncBtn.on{background:var(--accent);color:var(--accent-ink);border-color:transparent;font-weight:700}
+
+/* The tap target. Deliberately oversized — it gets hit once per line, in
+   time with the music, often on a laptop trackpad. */
+.led-stamp{
+  width:100%;
+  background:var(--panel-2);
+  border:1px solid var(--line);
+  border-radius:12px;
+  color:var(--text);
+  font:inherit;font-size:14px;font-weight:700;
+  min-height:56px;
+  cursor:pointer;
+  display:flex;align-items:center;justify-content:center;gap:10px;
+  transition:background .12s,transform .06s,border-color .12s;
+}
+.led-stamp span{
+  font-size:11px;font-weight:500;color:var(--dim);
+  border:1px solid var(--line);border-radius:5px;padding:2px 6px;
+}
+.led-stamp:hover{background:#262932}
+.led-stamp:active{transform:scale(.99)}
+.led-stamp:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#lyrEditor.syncing .led-stamp{
+  background:var(--accent);color:var(--accent-ink);border-color:transparent;
+}
+#lyrEditor.syncing .led-stamp span{color:var(--accent-ink);border-color:rgba(0,0,0,.25)}
+
+.led-list{
+  display:flex;flex-direction:column;gap:4px;
+  overflow-y:auto;min-height:0;flex:1;
+  padding-right:4px;
+}
+.led-empty{font-size:12.5px;color:var(--dim);line-height:1.5;padding:18px 4px}
+
+.led-row{
+  display:flex;align-items:center;gap:6px;
+  padding:3px 6px;border-radius:8px;
+  border:1px solid transparent;
+}
+.led-row.playing{background:rgba(255,255,255,.05)}
+.led-row.cursor{border-color:var(--accent);background:rgba(217,164,74,.10)}
+.led-row.bad .led-time{color:#FF8A6A}
+
+.led-time{
+  flex-shrink:0;width:74px;
+  background:var(--panel-2);border:1px solid var(--line);border-radius:6px;
+  color:var(--text);font:inherit;font-size:11.5px;
+  font-variant-numeric:tabular-nums;
+  min-height:30px;cursor:pointer;
+  transition:background .12s,color .12s;
+}
+.led-time:hover{background:var(--accent);color:var(--accent-ink)}
+.led-time:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+.led-nudge{display:flex;flex-direction:column;gap:1px;flex-shrink:0}
+.led-nudge button{
+  width:20px;height:14px;
+  background:var(--panel-2);border:1px solid var(--line);border-radius:4px;
+  color:var(--dim);font:inherit;font-size:10px;line-height:1;
+  cursor:pointer;padding:0;
+  display:flex;align-items:center;justify-content:center;
+}
+.led-nudge button:hover{background:#262932;color:var(--text)}
+.led-nudge button:focus-visible{outline:1px solid var(--accent)}
+
+.led-text{
+  flex:1;min-width:0;
+  background:transparent;border:1px solid transparent;border-radius:6px;
+  color:var(--text);font:inherit;font-size:13px;
+  padding:6px 8px;
+}
+.led-text:hover{border-color:var(--line)}
+.led-text:focus-visible{outline:none;border-color:var(--accent);background:var(--panel-2)}
+.led-text::placeholder{color:var(--dim);font-style:italic}
+
+.led-del{
+  flex-shrink:0;width:24px;height:24px;
+  background:transparent;border:none;border-radius:5px;
+  color:var(--dim);font-size:16px;line-height:1;cursor:pointer;
+}
+.led-del:hover{background:rgba(255,255,255,.08);color:#FF8A6A}
+.led-del:focus-visible{outline:1px solid var(--accent)}
+
+@media (max-width:880px){
+  .led-nudge{display:none}      /* nudging is a desktop-precision affordance */
+  .led-time{width:66px}
+}
+
 /* ---------- Mobile ---------- */
 @media (max-width:880px){
   body{overflow:auto}

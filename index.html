@@ -89,6 +89,7 @@
         <input type="checkbox" id="tSweep" autocomplete="off"><span class="sw2"></span>
       </label>
       <div class="hint">Follows word timings when the file has them (enhanced .lrc). Otherwise fills each line over its duration.</div>
+      <button class="mini-btn" id="lyrEditBtn">Edit &amp; sync lyrics…</button>
       <button class="mini-btn" id="lrcFileBtn">Upload .lrc file</button>
       <input type="file" id="lrcInput" accept=".lrc,.txt,text/plain" hidden>
       <button class="mini-btn" id="lrcPasteBtn">Paste lyrics / LRC</button>
@@ -195,6 +196,35 @@
     </div>
     <div id="lyrModalStatus" class="modal-status" role="status" aria-live="polite"></div>
     <div id="lyrModalResults" class="modal-results"></div>
+  </div>
+</div>
+
+<div id="lyrEditor" class="modal-overlay" hidden>
+  <div class="modal-panel led-panel" role="dialog" aria-modal="true" aria-labelledby="lyrEdTitle">
+    <div class="modal-head">
+      <div id="lyrEdTitle" class="modal-title">Edit &amp; sync lyrics</div>
+      <button id="lyrEdClose" class="modal-close" aria-label="Close">&times;</button>
+    </div>
+
+    <div class="led-bar">
+      <button id="lyrEdPlay" class="mini-btn" title="Play / pause (Space)">Play / pause</button>
+      <span id="lyrEdTime" class="led-clock">0:00</span>
+      <button id="lyrEdSyncBtn" class="mini-btn">Start syncing</button>
+    </div>
+
+    <button id="lyrEdStamp" class="led-stamp">
+      Set this line's time <span>Enter</span>
+    </button>
+    <div id="lyrEdHint" class="hint"></div>
+
+    <div id="lyrEdList" class="led-list"></div>
+    <div id="lyrEdStatus" class="modal-status" role="status" aria-live="polite"></div>
+
+    <div class="led-bar">
+      <button id="lyrEdAdd" class="mini-btn">Add line</button>
+      <button id="lyrEdClearTimes" class="mini-btn">Clear all times</button>
+      <button id="lyrEdExport" class="mini-btn">Export .lrc</button>
+    </div>
   </div>
 </div>
 

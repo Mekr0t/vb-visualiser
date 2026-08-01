@@ -68,6 +68,7 @@ export function loadFile(file){
   currentURL = URL.createObjectURL(file);
   audio.src = currentURL;
   state.hasTrack = true;
+  state.fileName = file.name;
   state.tagArt = null;
   refreshArt();
 

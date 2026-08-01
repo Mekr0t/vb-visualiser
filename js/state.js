@@ -8,6 +8,7 @@ export const state = {
   lyrics:true,         // master "show lyrics" switch (only draws when lyrics are loaded)
   safe:false,
   wmText:'VB', title:'', artist:'',
+  fileName:'',         // audio file name — keys the hand-sync autosave
   sensV:60,            // 0–100, higher = more beats
   bgDarkness:50,       // 0–120, how much the bg image is dimmed (beat flash brightens it)
   shakeIntensity:50,   // 0–100, scales screen-shake displacement (50 = original baseline)

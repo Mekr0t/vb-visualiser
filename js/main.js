@@ -3,7 +3,8 @@ import { state } from './state.js';
 import { $, loadImageFile, fmtTime, isAudioFile } from './utils.js';
 import { audio, graph, ensureAudioGraph, loadFile, setStatus } from './audio.js';
 import { buildCustomBg, refreshArt } from './assets.js';
-import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, openLyricsModal, closeLyricsModal, runModalSearch } from './lyrics.js';
+import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, openLyricsModal, closeLyricsModal, runModalSearch, lyrStatus, restoreSync, saveSync } from './lyrics.js';
+import { initEditor, openEditor, closeEditor, isEditorOpen, stampCursor, paintPlayhead } from './editor.js';
 import { buildSpokeColors, startRenderLoop } from './render.js';
 
 /* ---------------- file picking ---------------- */
@@ -99,10 +100,18 @@ seek.addEventListener('change',()=>{
 audio.addEventListener('timeupdate',()=>{
   if(!seeking && audio.duration>0) seek.value=audio.currentTime/audio.duration*1000;
   $('timeLabel').textContent=fmtTime(audio.currentTime)+' / '+fmtTime(audio.duration);
+  paintPlayhead();
 });
 function tryAutoFetchLyrics(){
   if(!metaReady || !tagsSettled) return;
-  if(state.hasTrack && !lyr.loaded) fetchFromLRCLIB();
+  if(!state.hasTrack || lyr.loaded) return;
+  // Hand-synced work beats anything the auto-fetch would find, so a saved
+  // sync for this exact file wins and the network call is skipped entirely.
+  if(restoreSync()){
+    lyrStatus(`Restored your saved sync (${lyr.lines.length} lines)`);
+    return;
+  }
+  fetchFromLRCLIB();
 }
 audio.addEventListener('loadedmetadata',()=>{
   $('timeLabel').textContent='0:00 / '+fmtTime(audio.duration);
@@ -163,6 +172,9 @@ $('lyrOff').addEventListener('input',e=>{
 });
 $('lyrOff').value=lyr.offsetMs;
 $('lyrOffVal').textContent='0.00 s';
+
+initEditor();
+$('lyrEditBtn').addEventListener('click',openEditor);
 
 $('lrcFileBtn').addEventListener('click',()=>$('lrcInput').click());
 $('lrcInput').addEventListener('change',e=>ingestLrcFile(e.target.files[0]));
@@ -293,8 +305,20 @@ $('stage').addEventListener('click',()=>{
 /* ---------------- keyboard ---------------- */
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape' && !$('lyrModal').hidden){ closeLyricsModal(); return; }
+  if(e.key==='Escape' && isEditorOpen()){ closeEditor(); return; }
   const tag=e.target.tagName;
-  if(tag==='TEXTAREA' || (tag==='INPUT' && e.target.type==='text')) return;
+  const typing = tag==='TEXTAREA' || (tag==='INPUT' && e.target.type==='text');
+  // Enter is the tap key while syncing — but never while editing a line's words.
+  if(isEditorOpen() && e.key==='Enter' && !typing){ e.preventDefault(); stampCursor(); return; }
+  if(typing) return;
+  // With the editor open, keep the keys that help you sync (play/pause,
+  // offset nudge) and drop the ones that would reshuffle the canvas mid-take.
+  if(isEditorOpen()){
+    if(e.code==='Space'){ e.preventDefault(); playBtn.click(); }
+    else if(e.key==='['){ nudgeOffset(-100); }
+    else if(e.key===']'){ nudgeOffset(+100); }
+    return;
+  }
   if(e.code==='Space'){e.preventDefault();playBtn.click();}
   else if(e.key==='m'||e.key==='M') setMode(MODES[(MODES.indexOf(state.mode)+1)%MODES.length]);
   else if(e.key==='t'||e.key==='T'){
@@ -314,4 +338,8 @@ document.addEventListener('keydown',e=>{
 });
 
 /* ---------------- go ---------------- */
+// Last line of defence for hand-synced timings: the editor debounces its
+// saves, so a tab closed within that window would otherwise lose the tail.
+addEventListener('pagehide',()=>saveSync());
+
 startRenderLoop();

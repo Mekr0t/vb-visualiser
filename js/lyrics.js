@@ -15,15 +15,39 @@ import { audio } from './audio.js';
 */
 
 export const lyr = {
-  lines:[],        // [{time (s), text, words}] sorted by time
+  // Authoring order — always the order the words are sung, never re-sorted.
+  // `time` may be null, meaning "not timed yet" (the editor's untimed rows).
+  lines:[],        // [{time (s)|null, text, words}]
+  // Playback view: the timed lines only, ascending. Rebuilt from `lines`
+  // on every change so the render loop can binary-search it cheaply.
+  timed:[],
   loaded:false,
   plain:false,     // true = timing approximated from plain lyrics
-  sweep:false,     // karaoke sweep toggle (line-based, not word-accurate)
+  sweep:false,     // karaoke sweep toggle (word-accurate when the file has word tags)
   offsetMs:0,
-  source:'',       // 'LRCLIB' | '.lrc file' | 'pasted'
+  source:'',       // 'LRCLIB' | '.lrc file' | 'pasted' | 'hand-synced'
   lastIdx:-2,      // for change detection (-2 = force refresh)
-  animStart:0      // line-change animation timestamp
+  animStart:0,     // line-change animation timestamp
+  edited:false     // true once the editor has touched the lines
 };
+
+// Callbacks fired when the line list changes, so the editor UI and the
+// autosave can react without lyrics.js needing to know about either.
+const changeHooks=[];
+export function onLyricsChange(fn){ changeHooks.push(fn); }
+
+// Sorting `lines` would scramble the lyric order the moment a timestamp is
+// mistyped, so the sorted copy lives here instead. A stable sort keeps
+// equal-timed lines (common in hand-syncing) in authoring order.
+export function rebuildTimed(notify=true){
+  lyr.timed=lyr.lines
+    .map((l,i)=>({l,i}))
+    .filter(e=>e.l.time!=null)
+    .sort((a,b)=>(a.l.time-b.l.time)||(a.i-b.i))
+    .map(e=>e.l);
+  lyr.lastIdx=-2;
+  if(notify) for(const fn of changeHooks) fn();
+}
 
 /* ---------------- parsing ---------------- */
 
@@ -91,7 +115,8 @@ function setSynced(lines, source){
   lyr.plain=false;
   lyr.loaded=lines.length>0;
   lyr.source=source;
-  lyr.lastIdx=-2;
+  lyr.edited=false;
+  rebuildTimed();
 }
 
 // Plain lyrics: distribute lines evenly across the playable window.
@@ -105,23 +130,28 @@ function setPlain(text, duration, source){
   lyr.plain=true;
   lyr.loaded=true;
   lyr.source=source;
-  lyr.lastIdx=-2;
+  lyr.edited=false;
+  rebuildTimed();
 }
 
 export function clearLyrics(){
   lyr.lines=[];
+  lyr.timed=[];
   lyr.loaded=false;
   lyr.plain=false;
+  lyr.edited=false;
   lyr.lastIdx=-2;
   closeLyricsModal();
   lyrStatus('');
+  for(const fn of changeHooks) fn();
 }
 
 /* ---------------- timing ---------------- */
 
-// Binary search: index of the last line with time <= t, or -1 before the first.
+// Binary search over the timed view: index of the last line with time <= t,
+// or -1 before the first.
 export function activeIndex(t){
-  const L=lyr.lines;
+  const L=lyr.timed;
   let lo=0, hi=L.length-1, ans=-1;
   while(lo<=hi){
     const mid=(lo+hi)>>1;
@@ -153,14 +183,14 @@ function sweepChars(line, t, end){
 // Everything the renderer needs for the 3-line stack, or null if
 // there's nothing to draw.
 export function getDisplay(){
-  if(!lyr.loaded || !lyr.lines.length || !state.lyrics || !state.hasTrack) return null;
+  if(!lyr.loaded || !lyr.timed.length || !state.lyrics || !state.hasTrack) return null;
   const t=audio.currentTime + lyr.offsetMs/1000;
   const i=activeIndex(t);
   if(i!==lyr.lastIdx){
     lyr.lastIdx=i;
     lyr.animStart=performance.now();
   }
-  const L=lyr.lines;
+  const L=lyr.timed;
   let cur=i>=0?L[i]:null;
   const nxt=L[i+1]||null;
   let prv=i>0?L[i-1]:null;
@@ -187,6 +217,205 @@ export function getDisplay(){
     animP: clamp((performance.now()-lyr.animStart)/260,0,1),
     sweep: lyr.sweep && !lyr.plain   // sweep is meaningless on approximated timing
   };
+}
+
+/* ---------------- editing ---------------- */
+/* All mutations go through here so `timed` and the autosave stay in step.
+   Times are lower-clamped against the previous line: tapping along with a
+   song is the main input method and a stray early tap would otherwise send
+   the whole stack out of order. */
+
+function markEdited(){
+  lyr.edited=true;
+  lyr.plain=false;      // hand timing supersedes the "approximate" label
+  lyr.loaded=lyr.lines.length>0;
+  if(!lyr.source.includes('hand-synced')) lyr.source='hand-synced';
+}
+
+// Largest time among the lines before i (skipping untimed ones), or null.
+function timeFloor(i){
+  for(let k=i-1;k>=0;k--) if(lyr.lines[k].time!=null) return lyr.lines[k].time;
+  return null;
+}
+
+export function setLineTime(i,t){
+  const line=lyr.lines[i];
+  if(!line) return;
+  const before=line.time;
+  if(t==null){ line.time=null; }
+  else{
+    const floor=timeFloor(i);
+    line.time=Math.max(0, floor==null?t:Math.max(t,floor));
+  }
+  // Moving a line carries its word timings along rather than dropping them —
+  // a 100 ms nudge shouldn't cost you an enhanced file's word-level sync.
+  if(line.words && before!=null && line.time!=null){
+    const d=line.time-before;
+    for(const w of line.words) w.time+=d;
+  }else if(line.time==null){
+    line.words=null;
+  }
+  markEdited();
+  rebuildTimed();
+}
+
+// Stamps the playing position onto line i. Returns the time actually used.
+export function stampLine(i){
+  const t=audio.currentTime + (lyr.offsetMs/1000);
+  setLineTime(i,t);
+  return lyr.lines[i] ? lyr.lines[i].time : t;
+}
+
+export function setLineText(i,text){
+  const line=lyr.lines[i];
+  if(!line) return;
+  line.text=text;
+  line.words=null;         // the word segments no longer describe this text
+  markEdited();
+  rebuildTimed();
+}
+
+export function insertLine(i,text=''){
+  lyr.lines.splice(i,0,{time:null,text,words:null});
+  markEdited();
+  rebuildTimed();
+}
+
+export function deleteLine(i){
+  lyr.lines.splice(i,1);
+  markEdited();
+  rebuildTimed();
+}
+
+// Drops every timestamp but keeps the words — the starting point for syncing
+// pasted lyrics from scratch.
+export function clearTimes(){
+  for(const l of lyr.lines){ l.time=null; l.words=null; }
+  markEdited();
+  rebuildTimed();
+}
+
+// Rows whose time runs backwards against the following row. The editor flags
+// these rather than silently reordering the user's lyrics.
+export function outOfOrderRows(){
+  const bad=new Set();
+  let last=null, lastIdx=-1;
+  lyr.lines.forEach((l,i)=>{
+    if(l.time==null) return;
+    if(last!=null && l.time<last){ bad.add(i); bad.add(lastIdx); }
+    last=l.time; lastIdx=i;
+  });
+  return bad;
+}
+
+/* ---------------- .lrc export ---------------- */
+
+function fmtLrcTime(t){
+  const cs=Math.max(0,Math.round(t*100));
+  const m=Math.floor(cs/6000), s=Math.floor(cs/100)%60, c=cs%100;
+  return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}.${String(c).padStart(2,'0')}`;
+}
+
+// Serialises the current lines back to LRC. Word timings survive the round
+// trip as enhanced <mm:ss.xx> tags. Untimed lines are omitted — an LRC line
+// without a timestamp isn't a line any parser will read back.
+export function toLRC(){
+  const head=[];
+  if(state.title)  head.push(`[ti:${state.title}]`);
+  if(state.artist && state.artist!=='Unknown artist') head.push(`[ar:${state.artist}]`);
+  head.push('[re:VB Visualizer]');
+  const body=lyr.lines
+    .filter(l=>l.time!=null)
+    .slice()
+    .sort((a,b)=>a.time-b.time)
+    .map(l=>{
+      if(l.words && l.words.length){
+        return `[${fmtLrcTime(l.time)}]`+l.words.map(w=>`<${fmtLrcTime(w.time)}>${w.text}`).join('');
+      }
+      return `[${fmtLrcTime(l.time)}]${l.text}`;
+    });
+  return head.concat(body).join('\n')+'\n';
+}
+
+export function downloadLRC(){
+  const name=`${(state.artist&&state.artist!=='Unknown artist')?state.artist+' - ':''}${state.title||'lyrics'}`
+    .replace(/[\\/:*?"<>|]/g,'_');
+  const blob=new Blob([toLRC()],{type:'text/plain;charset=utf-8'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url; a.download=name+'.lrc';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+/* ---------------- autosave ---------------- */
+/* Hand-syncing a song is minutes of work; losing it to a stray refresh would
+   make the editor untrustworthy. Saves are keyed on the audio file rather than
+   the title fields, so renaming the track in the UI doesn't orphan them. */
+
+const STORE_PREFIX='vb.sync.';
+const STORE_KEEP=20;
+
+export function syncKey(){
+  const id=state.fileName || `${state.title}|${state.artist}`;
+  if(!id) return null;
+  const dur=isFinite(audio.duration)?Math.round(audio.duration):0;
+  return STORE_PREFIX+encodeURIComponent(id.toLowerCase())+'.'+dur;
+}
+
+function prune(){
+  try{
+    const keys=Object.keys(localStorage).filter(k=>k.startsWith(STORE_PREFIX));
+    if(keys.length<=STORE_KEEP) return;
+    keys.map(k=>{
+      let at=0;
+      try{ at=JSON.parse(localStorage.getItem(k)).savedAt||0; }catch(_){}
+      return {k,at};
+    })
+    .sort((a,b)=>a.at-b.at)
+    .slice(0,keys.length-STORE_KEEP)
+    .forEach(e=>localStorage.removeItem(e.k));
+  }catch(_){/* storage disabled or full — nothing to prune */}
+}
+
+export function saveSync(){
+  const key=syncKey();
+  if(!key || !lyr.edited || !lyr.lines.length) return false;
+  try{
+    localStorage.setItem(key, JSON.stringify({
+      v:1, savedAt:Date.now(), source:lyr.source,
+      lines:lyr.lines.map(l=>({t:l.time, x:l.text, w:l.words}))
+    }));
+    prune();
+    return true;
+  }catch(_){ return false; }   // private mode / quota — editing still works
+}
+
+// Returns true when a saved hand-sync was restored for the loaded track.
+export function restoreSync(){
+  const key=syncKey();
+  if(!key) return false;
+  let rec=null;
+  try{ rec=JSON.parse(localStorage.getItem(key)||'null'); }catch(_){}
+  if(!rec || !Array.isArray(rec.lines) || !rec.lines.length) return false;
+  lyr.lines=rec.lines.map(l=>({time:l.t==null?null:l.t, text:l.x||'', words:l.w||null}));
+  lyr.loaded=true;
+  lyr.plain=false;
+  lyr.edited=true;
+  lyr.source=rec.source||'hand-synced';
+  rebuildTimed();
+  return true;
+}
+
+export function discardSync(){
+  const key=syncKey();
+  if(key) try{ localStorage.removeItem(key); }catch(_){}
+}
+
+export function hasSavedSync(){
+  const key=syncKey();
+  if(!key) return false;
+  try{ return !!localStorage.getItem(key); }catch(_){ return false; }
 }
 
 /* ---------------- LRCLIB fetch ---------------- */

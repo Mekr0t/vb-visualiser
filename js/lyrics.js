@@ -165,11 +165,18 @@ export function activeIndex(t){
 // park their last line over the whole outro.
 const LAST_LINE_HOLD = 8;
 
+// True once every word in the line carries a time. A half-tapped line is
+// deliberately not "word-timed": sweeping the timed prefix and then stalling
+// looks broken, so it falls back to the whole-line fill until it's finished.
+export function wordsFullyTimed(line){
+  return !!(line && line.words && line.words.length && line.words.every(w=>w.time!=null));
+}
+
 // Fractional characters revealed for a word-timed line, or null when the line
-// carries no word timings (the caller falls back to whole-line progress).
+// carries no usable word timings (the caller falls back to line progress).
 function sweepChars(line, t, end){
   const w=line.words;
-  if(!w || !w.length) return null;
+  if(!wordsFullyTimed(line)) return null;
   let i=-1;
   for(let k=0;k<w.length;k++){ if(w[k].time<=t) i=k; else break; }
   if(i<0) return 0;
@@ -238,14 +245,19 @@ function timeFloor(i){
   return null;
 }
 
+// A line may never start before the line above it — see the clamping note above.
+function clampedLineTime(i,t){
+  const floor=timeFloor(i);
+  return Math.max(0, floor==null?t:Math.max(t,floor));
+}
+
 export function setLineTime(i,t){
   const line=lyr.lines[i];
   if(!line) return;
   const before=line.time;
   if(t==null){ line.time=null; }
   else{
-    const floor=timeFloor(i);
-    line.time=Math.max(0, floor==null?t:Math.max(t,floor));
+    line.time=clampedLineTime(i,t);
   }
   // Moving a line carries its word timings along rather than dropping them —
   // a 100 ms nudge shouldn't cost you an enhanced file's word-level sync.
@@ -295,6 +307,66 @@ export function clearTimes(){
   rebuildTimed();
 }
 
+/* ---------------- word-level timing ---------------- */
+/* Same tap-to-time idea one grain finer. Word segments keep their trailing
+   whitespace so joining them reproduces the drawn line exactly — the sweep
+   measures character offsets against that text, so any drift here would show
+   up as a fill that stops in the wrong place. */
+
+export function splitWords(text){
+  const parts=text.match(/\S+\s*/g);
+  return parts ? parts.map(p=>({time:null, text:p})) : [];
+}
+
+// Guarantees line i has word segments that match its current text. Re-splits
+// after a text edit (which nulls `words`) so the chips can't describe words
+// that are no longer there.
+export function ensureWords(i){
+  const line=lyr.lines[i];
+  if(!line) return [];
+  const rejoined=line.words ? line.words.map(w=>w.text).join('') : null;
+  if(!line.words || rejoined!==line.text) line.words=splitWords(line.text);
+  return line.words;
+}
+
+export function setWordTime(li,wi,t){
+  const line=lyr.lines[li];
+  if(!line || !line.words || !line.words[wi]) return;
+  if(t==null){
+    line.words[wi].time=null;
+    markEdited();
+    rebuildTimed();
+    return;
+  }
+  // Floor is the line's own start, then any earlier word already stamped.
+  let floor=line.time!=null?line.time:0;
+  for(let k=wi-1;k>=0;k--){
+    if(line.words[k].time!=null){ floor=Math.max(floor,line.words[k].time); break; }
+  }
+  line.words[wi].time=Math.max(0,Math.max(t,floor));
+  // An untimed line starts when its first word does — otherwise word-syncing
+  // a fresh line would leave it invisible on the canvas.
+  if(line.time==null && wi===0) line.time=clampedLineTime(li,line.words[0].time);
+  markEdited();
+  rebuildTimed();
+}
+
+// Stamps the playing position onto word wi of line li. Returns the time used.
+export function stampWord(li,wi){
+  const t=audio.currentTime + (lyr.offsetMs/1000);
+  setWordTime(li,wi,t);
+  const w=lyr.lines[li] && lyr.lines[li].words && lyr.lines[li].words[wi];
+  return w ? w.time : t;
+}
+
+export function clearWordTimes(i){
+  const line=lyr.lines[i];
+  if(!line || !line.words) return;
+  for(const w of line.words) w.time=null;
+  markEdited();
+  rebuildTimed();
+}
+
 // Rows whose time runs backwards against the following row. The editor flags
 // these rather than silently reordering the user's lyrics.
 export function outOfOrderRows(){
@@ -329,7 +401,9 @@ export function toLRC(){
     .slice()
     .sort((a,b)=>a.time-b.time)
     .map(l=>{
-      if(l.words && l.words.length){
+      // Only fully-timed lines export as enhanced; a partial one would read
+      // back as word timings that were never actually set.
+      if(wordsFullyTimed(l)){
         return `[${fmtLrcTime(l.time)}]`+l.words.map(w=>`<${fmtLrcTime(w.time)}>${w.text}`).join('');
       }
       return `[${fmtLrcTime(l.time)}]${l.text}`;

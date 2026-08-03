@@ -43,9 +43,17 @@ exists only to mark the project as `"type": "module"` for tooling.
   (your own music, remixes, anything niche), where pasted plain lyrics
   spread evenly across the song aren't a lyric video. Paste the words, hit
   **Start syncing**, play, and tap once per line as it's sung; each tap
-  stamps the cursor row and advances. Also: click any timestamp to set it
-  from the playhead, ±100 ms nudges, inline text editing, add/delete lines,
-  and **Export .lrc** (word timings included, so it round-trips).
+  stamps the cursor row and advances. Switch the grain to **Words** and the
+  same tap walks word by word instead, rolling into the next line on its
+  own and skipping blank instrumental lines — that's word-accurate karaoke
+  on any song, no backend and no transcription. The stamp button names its
+  target ("Set *there*") so you can watch the song, not the screen; `←`/`→`
+  reposition without stamping when you miss one. A line only counts as
+  word-timed once every word is tapped, so a half-finished line falls back
+  to the line-duration fill rather than sweeping partway and stalling.
+  Also: click any timestamp to set it from the playhead, ±100 ms nudges,
+  inline text editing, add/delete lines, and **Export .lrc** (word timings
+  included as enhanced tags, so it round-trips).
   Timestamps are lower-clamped against the line above, so a stray early tap
   can't scramble the running order — rows that still conflict are flagged
   rather than silently re-sorted. Work autosaves to `localStorage` against
@@ -64,7 +72,8 @@ exists only to mark the project as `"type": "module"` for tooling.
 | M | Cycle visual mode |
 | T | Cycle theme |
 | L | Toggle lyrics |
-| Enter | Stamp the current line (lyrics editor, while syncing) |
+| Enter | Stamp the current line / word (lyrics editor) |
+| ← / → | Move the tap cursor without stamping (lyrics editor) |
 | [ / ] | Nudge lyrics offset ∓100 ms |
 | C | Clean screen |
 | Esc | Exit clean screen |
@@ -102,13 +111,12 @@ would scramble the lyrics the moment a timestamp went backwards.
 
 ## Roadmap
 
-- **v2.5** — ~~inline lyrics editor~~ done (tap-to-time, above)
-- **v3** — word-level tap-to-time (same UI, finer grain — the renderer
-  already sweeps by word); WhisperX backend for automatic word timing
-  (Flask, GPU transcription with CPU fallback), now only needed for tracks
-  with no enhanced `.lrc` and no patience for tapping; in-browser export
-  via `canvas.captureStream()` + `MediaRecorder` to replace screen
-  recording, with WebCodecs only if that proves not good enough
+- **v2.5** — ~~inline lyrics editor~~ done (tap-to-time, line and word grain)
+- **v3** — in-browser export via `canvas.captureStream()` + `MediaRecorder`
+  (audio tapped off the existing graph through a `MediaStreamDestination`),
+  to replace screen recording; WebCodecs only if that proves not good
+  enough. WhisperX remains optional rather than load-bearing: word timing
+  is now reachable by hand for anyone willing to tap through a song once.
 
 ## Credits
 

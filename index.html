@@ -209,11 +209,15 @@
     <div class="led-bar">
       <button id="lyrEdPlay" class="mini-btn" title="Play / pause (Space)">Play / pause</button>
       <span id="lyrEdTime" class="led-clock">0:00</span>
+      <div class="seg" id="lyrEdGrain" role="group" aria-label="Sync grain">
+        <button data-grain="line" class="on">Lines</button>
+        <button data-grain="word">Words</button>
+      </div>
       <button id="lyrEdSyncBtn" class="mini-btn">Start syncing</button>
     </div>
 
     <button id="lyrEdStamp" class="led-stamp">
-      Set this line's time <span>Enter</span>
+      <span id="lyrEdStampLabel">Set this line&rsquo;s time</span> <span class="led-key">Enter</span>
     </button>
     <div id="lyrEdHint" class="hint"></div>
 

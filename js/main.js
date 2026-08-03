@@ -4,7 +4,7 @@ import { $, loadImageFile, fmtTime, isAudioFile } from './utils.js';
 import { audio, graph, ensureAudioGraph, loadFile, setStatus } from './audio.js';
 import { buildCustomBg, refreshArt } from './assets.js';
 import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, openLyricsModal, closeLyricsModal, runModalSearch, lyrStatus, restoreSync, saveSync } from './lyrics.js';
-import { initEditor, openEditor, closeEditor, isEditorOpen, stampCursor, paintPlayhead } from './editor.js';
+import { initEditor, openEditor, closeEditor, isEditorOpen, stampCursor, paintPlayhead, moveEditorCursor } from './editor.js';
 import { buildSpokeColors, startRenderLoop } from './render.js';
 
 /* ---------------- file picking ---------------- */
@@ -317,6 +317,10 @@ document.addEventListener('keydown',e=>{
     if(e.code==='Space'){ e.preventDefault(); playBtn.click(); }
     else if(e.key==='['){ nudgeOffset(-100); }
     else if(e.key===']'){ nudgeOffset(+100); }
+    // Reposition without stamping — the fix for a missed word, as opposed
+    // to a mistimed one.
+    else if(e.key==='ArrowRight'){ e.preventDefault(); moveEditorCursor(1); }
+    else if(e.key==='ArrowLeft'){ e.preventDefault(); moveEditorCursor(-1); }
     return;
   }
   if(e.code==='Space'){e.preventDefault();playBtn.click();}

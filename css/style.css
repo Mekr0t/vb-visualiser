@@ -368,7 +368,7 @@ body.clean #phone{
 
 /* ---------- Lyrics editor ---------- */
 .led-panel{max-width:620px;max-height:min(760px,88vh)}
-.led-bar{display:flex;gap:8px;align-items:center}
+.led-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .led-bar .mini-btn{width:auto;flex:1;padding:0 12px}
 .led-clock{
   font-size:13px;color:var(--dim);
@@ -391,9 +391,13 @@ body.clean #phone{
   display:flex;align-items:center;justify-content:center;gap:10px;
   transition:background .12s,transform .06s,border-color .12s;
 }
-.led-stamp span{
+.led-stamp .led-key{
   font-size:11px;font-weight:500;color:var(--dim);
   border:1px solid var(--line);border-radius:5px;padding:2px 6px;
+  flex-shrink:0;
+}
+#lyrEdStampLabel{
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;   /* long words must not stretch the button */
 }
 .led-stamp:hover{background:#262932}
 .led-stamp:active{transform:scale(.99)}
@@ -401,7 +405,11 @@ body.clean #phone{
 #lyrEditor.syncing .led-stamp{
   background:var(--accent);color:var(--accent-ink);border-color:transparent;
 }
-#lyrEditor.syncing .led-stamp span{color:var(--accent-ink);border-color:rgba(0,0,0,.25)}
+#lyrEditor.syncing .led-stamp .led-key{color:var(--accent-ink);border-color:rgba(0,0,0,.25)}
+
+/* Grain switch sits inline in the toolbar, so it shrinks to its content */
+#lyrEdGrain{flex-shrink:0;padding:2px;gap:2px}
+#lyrEdGrain button{min-height:30px;padding:0 10px;font-size:12px;flex:0 0 auto}
 
 .led-list{
   display:flex;flex-direction:column;gap:4px;
@@ -411,9 +419,13 @@ body.clean #phone{
 .led-empty{font-size:12.5px;color:var(--dim);line-height:1.5;padding:18px 4px}
 
 .led-row{
-  display:flex;align-items:center;gap:6px;
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;
   padding:3px 6px;border-radius:8px;
   border:1px solid transparent;
+}
+/* A quiet marker that this line's sweep is word-accurate, not stretched */
+.led-row.word-timed .led-time{
+  box-shadow:inset 2px 0 0 var(--soft);
 }
 .led-row.playing{background:rgba(255,255,255,.05)}
 .led-row.cursor{border-color:var(--accent);background:rgba(217,164,74,.10)}
@@ -459,9 +471,48 @@ body.clean #phone{
 .led-del:hover{background:rgba(255,255,255,.08);color:#FF8A6A}
 .led-del:focus-visible{outline:1px solid var(--accent)}
 
+/* Word chips — only the cursor row shows them */
+.led-words{
+  flex-basis:100%;
+  display:flex;flex-wrap:wrap;align-items:center;gap:4px;
+  padding:7px 2px 3px 80px;
+}
+.led-words-empty{font-size:11.5px;color:var(--dim);font-style:italic}
+.led-word{
+  display:flex;flex-direction:column;align-items:center;gap:1px;
+  background:var(--panel-2);
+  border:1px solid var(--line);border-radius:6px;
+  color:var(--dim);font:inherit;
+  padding:3px 7px;cursor:pointer;
+  transition:background .12s,border-color .12s,color .12s;
+}
+.led-word .lw-text{font-size:12.5px;line-height:1.15}
+.led-word .lw-time{
+  font-size:9.5px;font-variant-numeric:tabular-nums;
+  color:var(--dim);opacity:.75;
+}
+.led-word.timed{color:var(--text);border-color:rgba(143,181,174,.45)}
+.led-word.timed .lw-time{color:var(--soft);opacity:1}
+.led-word:hover{background:#262932;color:var(--text)}
+.led-word.cursor{
+  border-color:var(--accent);background:rgba(217,164,74,.16);color:var(--text);
+}
+.led-word:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.led-word-clear{
+  background:transparent;border:none;
+  color:var(--dim);font:inherit;font-size:11px;
+  text-decoration:underline;cursor:pointer;padding:2px 4px;margin-left:2px;
+}
+.led-word-clear:hover{color:var(--text)}
+.led-word-clear:focus-visible{outline:1px solid var(--accent)}
+
 @media (max-width:880px){
   .led-nudge{display:none}      /* nudging is a desktop-precision affordance */
   .led-time{width:66px}
+  .led-words{padding-left:0}
+  /* Four controls don't fit one narrow row — give the grain switch its own */
+  #lyrEdGrain{flex:1 1 100%}
+  #lyrEdGrain button{flex:1 1 0}
 }
 
 /* ---------- Mobile ---------- */

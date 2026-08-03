@@ -3,7 +3,8 @@ import { audio } from './audio.js';
 import {
   lyr, onLyricsChange, stampLine, setLineTime, setLineText,
   insertLine, deleteLine, clearTimes, outOfOrderRows,
-  downloadLRC, saveSync, discardSync
+  downloadLRC, saveSync, discardSync,
+  ensureWords, stampWord, clearWordTimes, wordsFullyTimed
 } from './lyrics.js';
 
 /*
@@ -19,6 +20,8 @@ import {
 */
 
 let cursor = 0;          // row the next tap will stamp
+let wCursor = 0;         // word within that row, used when grain === 'word'
+let grain = 'line';      // 'line' | 'word'
 let syncing = false;
 let rows = [];           // DOM row cache, index-aligned with lyr.lines
 let saveTimer = null;
@@ -26,7 +29,8 @@ let saveTimer = null;
 const el = {};
 function cache(){
   ['lyrEditor','lyrEdList','lyrEdStatus','lyrEdClose','lyrEdStamp','lyrEdSyncBtn',
-   'lyrEdClearTimes','lyrEdExport','lyrEdAdd','lyrEdPlay','lyrEdTime','lyrEdHint']
+   'lyrEdClearTimes','lyrEdExport','lyrEdAdd','lyrEdPlay','lyrEdTime','lyrEdHint',
+   'lyrEdGrain','lyrEdStampLabel']
     .forEach(id=>el[id]=$(id));
 }
 
@@ -100,7 +104,52 @@ function buildRow(line,i){
   });
 
   row.append(time,nudge,text,del);
+
+  // In word grain only the cursor row expands. Keeping every row's chips on
+  // screen would be a lot of DOM for a long song and would bury the one word
+  // you're actually about to tap.
+  if(grain==='word' && i===cursor) row.appendChild(buildWordStrip(i));
   return row;
+}
+
+function buildWordStrip(i){
+  const strip=document.createElement('div');
+  strip.className='led-words';
+  const words=ensureWords(i);
+  if(!words.length){
+    const none=document.createElement('span');
+    none.className='led-words-empty';
+    none.textContent='(no words on this line — it will be skipped)';
+    strip.appendChild(none);
+    return strip;
+  }
+  words.forEach((w,wi)=>{
+    const chip=document.createElement('button');
+    chip.className='led-word'+(wi===wCursor?' cursor':'')+(w.time!=null?' timed':'');
+    chip.dataset.w=wi;
+    chip.innerHTML=`<span class="lw-text"></span><span class="lw-time"></span>`;
+    chip.querySelector('.lw-text').textContent=w.text.trim();
+    chip.querySelector('.lw-time').textContent=w.time==null?'—':fmtStamp(w.time);
+    chip.title='Move the tap cursor here';
+    chip.addEventListener('click',()=>{
+      wCursor=wi;
+      paintWordChips();
+      updateStampLabel();
+    });
+    strip.appendChild(chip);
+  });
+
+  const clear=document.createElement('button');
+  clear.className='led-word-clear';
+  clear.textContent='clear word times';
+  clear.addEventListener('click',()=>{
+    clearWordTimes(i);
+    wCursor=0;
+    queueSave();
+    status('Word times cleared for this line');
+  });
+  strip.appendChild(clear);
+  return strip;
 }
 
 export function renderEditor(){
@@ -118,6 +167,7 @@ export function renderEditor(){
   const frag=document.createDocumentFragment();
   lyr.lines.forEach((line,i)=>{
     const row=buildRow(line,i);
+    row.classList.toggle('word-timed',wordsFullyTimed(line));
     rows.push(row);
     frag.appendChild(row);
   });
@@ -141,13 +191,78 @@ function syncRowsToModel(){
     rows[i].querySelector('.led-time').textContent=fmtStamp(l.time);
     const input=rows[i].querySelector('.led-text');
     if(input!==document.activeElement && input.value!==l.text) input.value=l.text;
+    rows[i].classList.toggle('word-timed',wordsFullyTimed(l));
   });
   paintCursor();
+  paintWordChips();
   paintWarnings();
 }
 
 function paintCursor(){
   rows.forEach((r,i)=>r.classList.toggle('cursor',syncing&&i===cursor));
+}
+
+// Updates the chips of the currently expanded row without rebuilding them,
+// so tapping through a line doesn't churn the DOM once per word.
+function paintWordChips(){
+  const strip=rows[cursor] && rows[cursor].querySelector('.led-words');
+  if(!strip) return;
+  const words=lyr.lines[cursor] ? lyr.lines[cursor].words||[] : [];
+  strip.querySelectorAll('.led-word').forEach(chip=>{
+    const wi=+chip.dataset.w, w=words[wi];
+    if(!w) return;
+    chip.classList.toggle('cursor',wi===wCursor);
+    chip.classList.toggle('timed',w.time!=null);
+    chip.querySelector('.lw-time').textContent=w.time==null?'—':fmtStamp(w.time);
+  });
+}
+
+// The stamp button names its target. Reading the actual word back keeps you
+// honest about where the cursor is without looking away from the button.
+function updateStampLabel(){
+  if(!el.lyrEdStampLabel) return;
+  const line=lyr.lines[cursor];
+  if(!line){ el.lyrEdStampLabel.textContent='Set this line’s time'; return; }
+  if(grain==='line'){
+    el.lyrEdStampLabel.textContent=`Set line ${cursor+1}’s time`;
+    return;
+  }
+  const w=line.words && line.words[wCursor];
+  el.lyrEdStampLabel.textContent=w
+    ? `Set “${w.text.trim()}”`
+    : `Line ${cursor+1} has no words`;
+}
+
+// Next/previous tappable position, skipping lines with nothing to sing.
+function firstTappableFrom(i,dir){
+  for(let k=i; k>=0 && k<lyr.lines.length; k+=dir){
+    if(grain==='line') return k;
+    if(ensureWords(k).length) return k;
+  }
+  return -1;
+}
+
+function moveCursor(delta){
+  if(!lyr.lines.length) return;
+  if(grain==='line'){
+    cursor=Math.min(lyr.lines.length-1,Math.max(0,cursor+delta));
+    renderEditor();
+  }else{
+    const words=ensureWords(cursor);
+    const next=wCursor+delta;
+    if(next>=0 && next<words.length){
+      wCursor=next;
+      paintWordChips();
+    }else{
+      const line=firstTappableFrom(cursor+Math.sign(delta),Math.sign(delta));
+      if(line<0) return;
+      cursor=line;
+      wCursor=delta>0?0:Math.max(0,ensureWords(line).length-1);
+      renderEditor();
+    }
+  }
+  updateStampLabel();
+  scrollToCursor();
 }
 
 // Highlights whichever line is playing right now, so drift is visible even
@@ -170,10 +285,15 @@ function setSyncing(on){
   el.lyrEdSyncBtn.textContent=on?'Stop syncing':'Start syncing';
   el.lyrEdSyncBtn.classList.toggle('on',on);
   el.lyrEditor.classList.toggle('syncing',on);
-  el.lyrEdHint.textContent=on
-    ? 'Tap the big button (or press Enter) on each line as it is sung. Space plays/pauses.'
-    : 'Click a timestamp to set it from the playhead, or start syncing to tap through the song.';
+  el.lyrEdHint.textContent = on
+    ? (grain==='line'
+        ? 'Tap the big button (or Enter) on each line as it is sung. Space plays/pauses, ← → move without stamping.'
+        : 'Tap once per word as it is sung — the cursor rolls into the next line on its own. ← → move without stamping.')
+    : (grain==='line'
+        ? 'Click a timestamp to set it from the playhead, or start syncing to tap through the song.'
+        : 'Word timings drive the karaoke sweep. Click a word to put the cursor there, then start syncing.');
   paintCursor();
+  updateStampLabel();
   if(on) scrollToCursor();
 }
 
@@ -182,11 +302,15 @@ function scrollToCursor(){
   if(r) r.scrollIntoView({block:'center',behavior:'smooth'});
 }
 
-// The core interaction: stamp the cursor row, then move on.
+// The core interaction: stamp whatever the cursor is on, then move on.
 export function stampCursor(){
   if(!lyr.lines.length) return;
   if(!syncing) setSyncing(true);
   if(cursor>=lyr.lines.length) return;
+  grain==='line' ? stampLineCursor() : stampWordCursor();
+}
+
+function stampLineCursor(){
   const t=stampLine(cursor);
   status(`Line ${cursor+1} set to ${fmtStamp(t)}`);
   cursor=Math.min(cursor+1,lyr.lines.length);
@@ -196,8 +320,57 @@ export function stampCursor(){
     status('Last line stamped — sync complete');
   }else{
     paintCursor();
+    updateStampLabel();
     scrollToCursor();
   }
+}
+
+function stampWordCursor(){
+  let words=ensureWords(cursor);
+  // Blank lines (instrumental markers) have nothing to tap — skip past them.
+  if(!words.length){
+    const next=firstTappableFrom(cursor+1,1);
+    if(next<0){ setSyncing(false); status('Nothing left to tap'); return; }
+    cursor=next; wCursor=0;
+    renderEditor(); updateStampLabel(); scrollToCursor();
+    return;
+  }
+  const w=stampWord(cursor,wCursor);
+  status(`“${words[wCursor].text.trim()}” set to ${fmtStamp(w)}`);
+  queueSave();
+
+  // Advance within the line, then roll into the next one that has words.
+  if(wCursor+1<words.length){
+    wCursor++;
+    paintWordChips();
+    updateStampLabel();
+    return;
+  }
+  const next=firstTappableFrom(cursor+1,1);
+  if(next<0){
+    setSyncing(false);
+    status('Last word stamped — sync complete');
+    renderEditor();
+    return;
+  }
+  cursor=next; wCursor=0;
+  renderEditor();          // the expanded strip moves to the new cursor row
+  updateStampLabel();
+  scrollToCursor();
+}
+
+function setGrain(g){
+  grain=g;
+  wCursor=0;
+  if(g==='word'){
+    const first=firstTappableFrom(cursor,1);
+    if(first>=0) cursor=first;
+  }
+  el.lyrEdGrain.querySelectorAll('button')
+    .forEach(b=>b.classList.toggle('on',b.dataset.grain===g));
+  renderEditor();
+  updateStampLabel();
+  setSyncing(syncing);     // refresh the hint for the new grain
 }
 
 /* ---------------- open / close ---------------- */
@@ -205,11 +378,18 @@ export function stampCursor(){
 export function openEditor(){
   cache();
   el.lyrEditor.hidden=false;
-  cursor=0;
+  cursor=0; wCursor=0;
   setSyncing(false);
   renderEditor();
-  status(lyr.lines.length?`${lyr.lines.length} lines`:'');
+  const wordLines=lyr.lines.filter(wordsFullyTimed).length;
+  status(lyr.lines.length
+    ? `${lyr.lines.length} lines${wordLines?` · ${wordLines} word-timed`:''}`
+    : '');
 }
+
+// Arrow keys reposition the cursor without stamping — the recovery move when
+// you miss a word rather than mistime one.
+export function moveEditorCursor(delta){ moveCursor(delta); }
 
 export function closeEditor(){
   if(!isEditorOpen()) return;
@@ -229,9 +409,15 @@ export function initEditor(){
 
   el.lyrEdStamp.addEventListener('click',stampCursor);
   el.lyrEdSyncBtn.addEventListener('click',()=>{
-    if(!syncing){ cursor=0; setSyncing(true); }
-    else setSyncing(false);
+    if(!syncing){
+      cursor=grain==='word'?Math.max(0,firstTappableFrom(0,1)):0;
+      wCursor=0;
+      renderEditor();
+      setSyncing(true);
+    }else setSyncing(false);
   });
+  el.lyrEdGrain.querySelectorAll('button')
+    .forEach(b=>b.addEventListener('click',()=>setGrain(b.dataset.grain)));
 
   el.lyrEdPlay.addEventListener('click',()=>{
     if(audio.src) audio.paused?audio.play():audio.pause();

@@ -1,4 +1,4 @@
-import { W, H, THEMES, reduceMotion } from './config.js';
+import { W, H, THEMES, LYRIC_FONTS, reduceMotion } from './config.js';
 import { state } from './state.js';
 import { $, mixHex, withAlpha, rr, ellip, wrapFit, fmtTime, easeOut, drawImageCover } from './utils.js';
 import { audio, graph } from './audio.js';
@@ -192,12 +192,43 @@ function drawRing(g){
 /* 3-line stack: previous and next ghosted, active line centered.
    Line changes slide the stack up with a fade. Optional karaoke
    sweep fills the active line over its duration (line-based). */
+// Uppercasing can change a string's length (ß → SS), which would desync the
+// sweep's character offsets from the text actually drawn. Leave those alone.
+function lyricCase(t){
+  if(!state.lyrCaps || !t) return t;
+  const u=t.toUpperCase();
+  return u.length===t.length ? u : t;
+}
+
+// Dark stroke behind the glyphs. Not decoration: the album-art background can
+// be bright, and the beat flash deliberately punches through the dimming —
+// which is exactly the moment plain white text would disappear.
+function outlineText(text,x,y,px){
+  const o=state.lyrOutline/100;
+  if(o<=0.01) return;
+  ctx.save();
+  ctx.lineJoin='round';
+  ctx.miterLimit=2;
+  ctx.lineWidth=Math.max(1,px*0.16*o);
+  ctx.strokeStyle=`rgba(0,0,0,${(0.55+0.35*o).toFixed(3)})`;
+  if(!state.safe){
+    ctx.shadowColor=`rgba(0,0,0,${(0.5*o).toFixed(3)})`;
+    ctx.shadowBlur=px*0.35*o;
+  }
+  ctx.strokeText(text,x,y);
+  ctx.restore();
+}
+
 function drawLyrics(disp){
   const acc=THEMES[state.theme].accents;
+  const font=LYRIC_FONTS[state.lyrFont]||LYRIC_FONTS.grotesk;
+  const hi=state.lyrThemeColor?acc[1]:state.lyrColor;
+  const s=(state.lyrSize/100)*(font.scale||1);
+  const dy=(state.lyrPos-50)*7;
   const maxW=W-200;
-  const yActive=1370, yPrev=1268, yNext=1478;
+  const yActive=1370+dy, yPrev=yActive-102*s, yNext=yActive+108*s;
   const slide=(1-easeOut(disp.animP))*46;
-  const FAMILY='"Space Grotesk", system-ui, sans-serif';
+  const FAMILY=font.stack;
 
   ctx.save();
   ctx.textAlign='center';
@@ -206,7 +237,8 @@ function drawLyrics(disp){
 
   // previous line (ghosted) — shrinks to fit instead of cutting the line short
   if(disp.prev){
-    const prev=wrapFit(ctx,disp.prev,maxW,500,FAMILY,34,20,1);
+    const prev=wrapFit(ctx,lyricCase(disp.prev),maxW,font.ghost,FAMILY,34*s,20*s,1);
+    outlineText(prev.rows[0], W/2, yPrev, prev.px);
     ctx.fillStyle='rgba(255,255,255,0.30)';
     ctx.fillText(prev.rows[0], W/2, yPrev);
   }
@@ -218,7 +250,7 @@ function drawLyrics(disp){
     if(disp.sweep){
       // single row only (the fill-clip needs one line width), so it needs
       // a lower floor than the two-row case to fit long lines without ellipsis
-      const {rows}=wrapFit(ctx,disp.active,maxW,700,FAMILY,54,20,1);
+      const {rows,px}=wrapFit(ctx,lyricCase(disp.active),maxW,font.active,FAMILY,54*s,20*s,1);
       const text=rows[0];
       const tw=ctx.measureText(text).width;
       const x0=W/2-tw/2;
@@ -234,31 +266,39 @@ function drawLyrics(disp){
       }else{
         fillW=tw*disp.progress;
       }
-      ctx.fillStyle=`rgba(255,255,255,${0.42*alpha})`;
+      // Outline once, under both passes — stroking inside the clip too would
+      // double its weight across the sung half of the line.
+      outlineText(text, W/2, yActive, px);
+      ctx.fillStyle=withAlpha(hi, 0.34*alpha);   // unsung
       ctx.fillText(text, W/2, yActive);
       ctx.save();
       ctx.beginPath();
-      ctx.rect(x0, yActive-58, fillW, 76);
+      ctx.rect(x0, yActive-px*1.1, fillW, px*1.5);
       ctx.clip();
-      ctx.fillStyle=withAlpha(acc[1], alpha);
+      ctx.fillStyle=withAlpha(hi, alpha);        // sung
       ctx.fillText(text, W/2, yActive);
       ctx.restore();
     }else{
-      ctx.fillStyle=`rgba(255,255,255,${alpha})`;
-      const {rows,px}=wrapFit(ctx,disp.active,maxW,700,FAMILY,54,32,2);
+      const {rows,px}=wrapFit(ctx,lyricCase(disp.active),maxW,font.active,FAMILY,54*s,32*s,2);
+      const paint=(t,y)=>{
+        outlineText(t, W/2, y, px);
+        ctx.fillStyle=withAlpha(hi, alpha);
+        ctx.fillText(t, W/2, y);
+      };
       if(rows.length===1){
-        ctx.fillText(rows[0], W/2, yActive);
+        paint(rows[0], yActive);
       }else{
         const gap=px*0.63;
-        ctx.fillText(rows[0], W/2, yActive-gap);
-        ctx.fillText(rows[1], W/2, yActive+gap);
+        paint(rows[0], yActive-gap);
+        paint(rows[1], yActive+gap);
       }
     }
   }
 
   // next line (ghosted) — shrinks to fit instead of cutting the line short
   if(disp.next){
-    const next=wrapFit(ctx,disp.next,maxW,500,FAMILY,34,20,1);
+    const next=wrapFit(ctx,lyricCase(disp.next),maxW,font.ghost,FAMILY,34*s,20*s,1);
+    outlineText(next.rows[0], W/2, yNext, next.px);
     ctx.fillStyle='rgba(255,255,255,0.30)';
     ctx.fillText(next.rows[0], W/2, yNext);
   }

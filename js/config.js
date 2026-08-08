@@ -11,4 +11,15 @@ export const THEMES = {
 
 export const MODES = ['bars','orbit','ring'];
 
+// Lyric faces. `scale` normalises apparent size — condensed display faces read
+// much smaller than a grotesk at the same px — and `active`/`ghost` name the
+// weights each family actually ships, so nothing gets synthetically bolded.
+export const LYRIC_FONTS = {
+  grotesk : {label:'Grotesk', stack:'"Space Grotesk", system-ui, sans-serif', active:700, ghost:500, scale:1},
+  anton   : {label:'Anton',   stack:'"Anton", Impact, sans-serif',            active:400, ghost:400, scale:1.08},
+  bebas   : {label:'Bebas',   stack:'"Bebas Neue", Impact, sans-serif',       active:400, ghost:400, scale:1.22},
+  serif   : {label:'Serif',   stack:'"Playfair Display", Georgia, serif',     active:700, ghost:500, scale:1.02},
+  system  : {label:'System',  stack:'system-ui, -apple-system, sans-serif',   active:700, ghost:500, scale:1},
+};
+
 export const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;

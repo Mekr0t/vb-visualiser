@@ -7,6 +7,14 @@ export const state = {
   artBg:false, customBg:false, wm:true,
   lyrics:true,         // master "show lyrics" switch (only draws when lyrics are loaded)
   safe:false,
+  // --- lyric typography ---
+  lyrFont:'grotesk',   // key into LYRIC_FONTS
+  lyrSize:100,         // 70–140 %, scales the whole stack
+  lyrPos:50,           // 0–100, 50 = default height; ±350 px of travel
+  lyrOutline:60,       // 0–100 dark outline behind the glyphs (legibility)
+  lyrColor:'#FFFFFF',  // active line + sung portion of the karaoke sweep
+  lyrThemeColor:false, // true = ignore lyrColor, follow the theme accent
+  lyrCaps:false,
   wmText:'VB', title:'', artist:'',
   fileName:'',         // audio file name — keys the hand-sync autosave
   sensV:60,            // 0–100, higher = more beats

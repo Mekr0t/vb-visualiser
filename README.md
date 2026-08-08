@@ -59,6 +59,16 @@ exists only to mark the project as `"type": "module"` for tooling.
   rather than silently re-sorted. Work autosaves to `localStorage` against
   the audio file (not the title fields, so renaming doesn't orphan it) and
   is restored on reload *in preference to* the LRCLIB auto-fetch.
+- **Lyrics typography (new)** — five faces (Grotesk, Anton, Bebas, Serif,
+  System), size, height on screen, ALL CAPS, and an active-line colour that
+  can either be picked directly or follow the theme accent. Each face
+  carries a scale factor so switching doesn't change the apparent size, and
+  names the weights it actually ships so nothing gets synthetically bolded.
+  Plus a **dark outline behind the glyphs, on by default** — with the
+  album-art background enabled and the darkness slider low, plain white
+  lyrics were previously invisible against light artwork, and the beat
+  flash makes it worse by design (it brightens the background exactly when
+  the text needs the most separation).
 - **Overlays** — Spotify-style song card, watermark text, custom
   background image, custom cover art, album-art blurred background
   with live darkness control (beat flash punches through).
@@ -94,7 +104,7 @@ exists only to mark the project as `"type": "module"` for tooling.
 ```
 index.html          UI markup (console panel + phone stage)
 css/style.css       UI chrome styling
-js/config.js        Canvas size, themes, mode list, reduced-motion flag
+js/config.js        Canvas size, themes, lyric faces, modes, reduced-motion
 js/state.js         Single shared mutable state object
 js/utils.js         Canvas + color + misc helpers
 js/audio.js         <audio> element, Web Audio graph, file/tag loading

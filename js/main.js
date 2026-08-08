@@ -1,4 +1,4 @@
-import { THEMES, MODES } from './config.js';
+import { THEMES, MODES, LYRIC_FONTS } from './config.js';
 import { state } from './state.js';
 import { $, loadImageFile, fmtTime, isAudioFile } from './utils.js';
 import { audio, graph, ensureAudioGraph, loadFile, setStatus } from './audio.js';
@@ -198,6 +198,61 @@ function nudgeOffset(ms){
   $('lyrOff').value=lyr.offsetMs;
   $('lyrOffVal').textContent=(lyr.offsetMs/1000).toFixed(2)+' s';
 }
+
+/* ---------------- lyric typography ---------------- */
+// A webfont is only fetched once something in the DOM uses it, and assigning
+// ctx.font does NOT count — canvas silently draws in a fallback face instead.
+// Force the downloads so picking a font shows the real thing right away.
+function preloadLyricFonts(){
+  if(!document.fonts) return;
+  for(const f of Object.values(LYRIC_FONTS)){
+    const fam=f.stack.split(',')[0].trim();
+    if(!fam.startsWith('"')) continue;          // system stacks need no fetch
+    document.fonts.load(`${f.active} 54px ${fam}`).catch(()=>{});
+    if(f.ghost!==f.active) document.fonts.load(`${f.ghost} 34px ${fam}`).catch(()=>{});
+  }
+}
+preloadLyricFonts();
+
+const lyrFontSel=$('lyrFont');
+Object.entries(LYRIC_FONTS).forEach(([key,f])=>{
+  const o=document.createElement('option');
+  o.value=key;
+  o.textContent=f.label;
+  o.style.fontFamily=f.stack;   // preview the face in the dropdown itself
+  lyrFontSel.appendChild(o);
+});
+lyrFontSel.value=state.lyrFont;
+lyrFontSel.addEventListener('change',e=>state.lyrFont=e.target.value);
+
+const lyrColor=$('lyrColor'), lyrThemeColor=$('tLyrThemeColor');
+// The swatch is meaningless while the theme is driving the colour, so grey it
+// out rather than letting it show a value that isn't being used.
+function syncColorEnabled(){ lyrColor.disabled=state.lyrThemeColor; }
+lyrColor.value=state.lyrColor;
+lyrThemeColor.checked=state.lyrThemeColor;
+syncColorEnabled();
+lyrColor.addEventListener('input',e=>state.lyrColor=e.target.value);
+lyrThemeColor.addEventListener('change',e=>{
+  state.lyrThemeColor=e.target.checked;
+  syncColorEnabled();
+});
+
+$('tLyrCaps').checked=state.lyrCaps;
+$('tLyrCaps').addEventListener('change',e=>state.lyrCaps=e.target.checked);
+
+// Same refresh-desync guard as the other sliders: force DOM back to state.
+[['lyrSize','lyrSizeVal','lyrSize'],
+ ['lyrPos','lyrPosVal','lyrPos'],
+ ['lyrOutline','lyrOutlineVal','lyrOutline']].forEach(([id,valId,key])=>{
+  const el=$(id), out=$(valId);
+  el.value=state[key];
+  out.textContent=state[key]+'%';
+  el.addEventListener('input',e=>{
+    state[key]=+e.target.value;
+    out.textContent=state[key]+'%';
+  });
+});
 
 /* ---------------- layer toggles ---------------- */
 // Some browsers restore a checkbox's last checked state on refresh

@@ -100,6 +100,33 @@ body{
 }
 .field input[type=text]:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-color:transparent}
 
+.field select{
+  background:var(--panel-2);
+  border:1px solid var(--line);
+  border-radius:8px;
+  color:var(--text);
+  font:inherit;
+  font-size:13px;
+  padding:9px 10px;
+  cursor:pointer;
+}
+.field select:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-color:transparent}
+
+/* Native colour wells are chrome-heavy; strip them back to a swatch */
+.field input[type=color]{
+  width:100%;height:34px;
+  background:var(--panel-2);
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:3px;
+  cursor:pointer;
+}
+.field input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+.field input[type=color]::-webkit-color-swatch{border:none;border-radius:5px}
+.field input[type=color]::-moz-color-swatch{border:none;border-radius:5px}
+.field input[type=color]:disabled{opacity:.4;cursor:not-allowed}
+.field input[type=color]:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
 /* Playback */
 .transport{display:flex;align-items:center;gap:12px}
 #playBtn{

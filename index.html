@@ -30,7 +30,7 @@
      ============================================================ -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=Anton&family=Bebas+Neue&family=Playfair+Display:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -95,6 +95,37 @@
       <button class="mini-btn" id="lrcPasteBtn">Paste lyrics / LRC</button>
       <textarea id="lrcPasteArea" hidden placeholder="[00:12.00] First line…&#10;[00:15.40] Second line…&#10;(plain text works too — timing gets approximated)"></textarea>
       <button class="mini-btn" id="lrcApplyBtn" hidden>Apply pasted lyrics</button>
+    </div>
+
+    <div class="sec">
+      <div class="sec-label">Lyrics style</div>
+      <div class="field">
+        <label for="lyrFont">Font</label>
+        <select id="lyrFont" autocomplete="off"></select>
+      </div>
+      <div class="slider-row">
+        <div class="lbl"><span>Size</span><span id="lyrSizeVal">100%</span></div>
+        <input type="range" id="lyrSize" min="70" max="140" value="100" aria-label="Lyrics size" autocomplete="off">
+      </div>
+      <div class="slider-row">
+        <div class="lbl"><span>Height on screen</span><span id="lyrPosVal">50%</span></div>
+        <input type="range" id="lyrPos" min="0" max="100" value="50" aria-label="Lyrics height" autocomplete="off">
+      </div>
+      <div class="slider-row">
+        <div class="lbl"><span>Outline</span><span id="lyrOutlineVal">60%</span></div>
+        <input type="range" id="lyrOutline" min="0" max="100" value="60" aria-label="Lyrics outline" autocomplete="off">
+      </div>
+      <div class="hint">Keeps lyrics readable over bright artwork — the beat flash brightens the background underneath them.</div>
+      <div class="field">
+        <label for="lyrColor">Active line colour</label>
+        <input type="color" id="lyrColor" value="#FFFFFF" autocomplete="off">
+      </div>
+      <label class="toggle">Match theme accent
+        <input type="checkbox" id="tLyrThemeColor" autocomplete="off"><span class="sw2"></span>
+      </label>
+      <label class="toggle">ALL CAPS
+        <input type="checkbox" id="tLyrCaps" autocomplete="off"><span class="sw2"></span>
+      </label>
     </div>
 
     <div class="sec">

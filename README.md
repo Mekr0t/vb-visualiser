@@ -62,7 +62,18 @@ exists only to mark the project as `"type": "module"` for tooling.
 - **Overlays** — Spotify-style song card, watermark text, custom
   background image, custom cover art, album-art blurred background
   with live darkness control (beat flash punches through).
-- **Clean screen** — hides all UI for screen recording; tap to exit.
+- **Record video (new)** — exports the finished clip from the browser, no
+  screen recorder involved. `cv.captureStream()` pulls frames straight off
+  the 1080×1920 canvas and the Web Audio graph feeds a
+  `MediaStreamDestination`, so the file contains the render itself: the
+  console, the cursor, the window size and any notification that arrives
+  mid-take all stay out of it. Rewinds to the top, stops at the end of the
+  track, and saves MP4 (H.264/AAC) where the browser supports it, WebM
+  otherwise. 30 or 60 fps. Recording is real time — a 3-minute song takes
+  3 minutes — and the tab must stay visible, since a hidden tab pauses
+  `requestAnimationFrame` and freezes the canvas mid-recording.
+- **Clean screen** — full-screen preview with the UI hidden; tap to exit.
+  Still there as the fallback if you'd rather use your own recorder.
 
 ## Keyboard
 
@@ -92,6 +103,7 @@ js/beat.js          Spectral-flux onset detection (per-frame dynamics)
 js/particles.js     Burst + ambient particle system
 js/lyrics.js        LRC parsing, LRCLIB fetch/search, timing, editing, autosave
 js/editor.js        Tap-to-time lyrics editor (modal UI)
+js/recorder.js      Canvas + audio capture to MP4/WebM (MediaRecorder)
 js/render.js        Frame loop, visual modes, lyrics stack, overlays
 js/main.js          Entry point — all DOM bindings and orchestration
 ```
@@ -112,11 +124,13 @@ would scramble the lyrics the moment a timestamp went backwards.
 ## Roadmap
 
 - **v2.5** — ~~inline lyrics editor~~ done (tap-to-time, line and word grain)
-- **v3** — in-browser export via `canvas.captureStream()` + `MediaRecorder`
-  (audio tapped off the existing graph through a `MediaStreamDestination`),
-  to replace screen recording; WebCodecs only if that proves not good
-  enough. WhisperX remains optional rather than load-bearing: word timing
-  is now reachable by hand for anyone willing to tap through a song once.
+- **v3** — ~~in-browser export~~ done (`captureStream` + `MediaRecorder`)
+- **Later** — offline/faster-than-realtime export via WebCodecs, which needs
+  the render loop decoupled from the audio clock so frames can be produced
+  on demand rather than as they play. Worth it only if waiting out the song
+  becomes the bottleneck. WhisperX stays optional rather than load-bearing:
+  word timing is reachable by hand for anyone willing to tap through a song
+  once, so transcription would only be saving that effort.
 
 ## Credits
 

@@ -167,8 +167,15 @@
 
     <div class="sec">
       <div class="sec-label">Record</div>
-      <button id="cleanBtn">Clean screen</button>
-      <div class="hint">Hides everything except the canvas. Start your screen recording, then tap anywhere to come back.</div>
+      <button id="recBtn">Record video</button>
+      <div id="recStatus" class="hint" role="status" aria-live="polite"></div>
+      <div class="seg" id="fpsSeg" role="group" aria-label="Frame rate">
+        <button data-fps="30" class="on">30 fps</button>
+        <button data-fps="60">60 fps</button>
+      </div>
+      <div class="hint">Captures the 1080&times;1920 canvas itself, so the console, your cursor and any notifications stay out of the file. Plays from the start and stops at the end of the track. Records in real time — keep this tab visible.</div>
+      <button id="cleanBtn" class="mini-btn">Clean screen</button>
+      <div class="hint">Full-screen preview with the UI hidden. Tap anywhere to come back.</div>
     </div>
 
     <footer>

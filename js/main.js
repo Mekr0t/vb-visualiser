@@ -5,6 +5,7 @@ import { audio, graph, ensureAudioGraph, loadFile, setStatus } from './audio.js'
 import { buildCustomBg, refreshArt } from './assets.js';
 import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, openLyricsModal, closeLyricsModal, runModalSearch, lyrStatus, restoreSync, saveSync } from './lyrics.js';
 import { initEditor, openEditor, closeEditor, isEditorOpen, stampCursor, paintPlayhead, moveEditorCursor } from './editor.js';
+import { initRecorder, isRecording, stopRecording } from './recorder.js';
 import { buildSpokeColors, startRenderLoop } from './render.js';
 
 /* ---------------- file picking ---------------- */
@@ -279,6 +280,11 @@ $('tCoverArt').addEventListener('change',e=>{
   state.useCustomArt=e.target.checked;
   refreshArt();
 });
+
+/* ---------------- recording ---------------- */
+initRecorder();
+// Loading a different track mid-take would splice two songs into one file.
+audio.addEventListener('emptied',()=>{ if(isRecording()) stopRecording(); });
 
 /* ---------------- clean mode ---------------- */
 const cleanHint=$('cleanHint');

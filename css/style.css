@@ -229,19 +229,34 @@ input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:3
 }
 #lrcPasteArea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 
-/* Record */
-#cleanBtn{
+/* Record — the canvas recorder is the primary path now, Clean screen the fallback */
+#recBtn{
   width:100%;
   background:var(--accent);
   border:none;border-radius:10px;
   color:var(--accent-ink);font:inherit;font-size:14px;font-weight:700;
   min-height:46px;
   padding:0;cursor:pointer;
-  transition:filter .15s,transform .1s;
+  transition:filter .15s,transform .1s,background .15s;
 }
-#cleanBtn:hover{filter:brightness(1.08)}
-#cleanBtn:active{transform:scale(.98)}
-#cleanBtn:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+#recBtn:hover{filter:brightness(1.08)}
+#recBtn:active{transform:scale(.98)}
+#recBtn:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+#recBtn:disabled{background:var(--panel-2);color:var(--dim);cursor:not-allowed;filter:none}
+#recBtn.recording{
+  background:#E5484D;color:#fff;
+  animation:recPulse 1.6s ease-in-out infinite;
+}
+@keyframes recPulse{
+  0%,100%{box-shadow:0 0 0 0 rgba(229,72,77,.45)}
+  50%    {box-shadow:0 0 0 7px rgba(229,72,77,0)}
+}
+@media (prefers-reduced-motion:reduce){
+  #recBtn.recording{animation:none}
+}
+#recStatus{min-height:14px}
+#recStatus.warn{color:var(--accent)}
+#fpsSeg button{min-height:34px;font-size:12px}
 .hint{font-size:11.5px;color:var(--dim);line-height:1.45}
 
 footer{margin-top:auto;font-size:11px;color:var(--dim);line-height:1.6;padding-top:6px;border-top:1px solid var(--line)}

@@ -7,8 +7,10 @@ export const audio = new Audio();
 // Populated by ensureAudioGraph(); imported wherever analyser data is read.
 export const graph = {
   actx:null,
+  src:null,                                      // MediaElementSource — also the recorder's tap point
   analyser:null, freqData:null, timeData:null,   // smoothed → pretty visuals
-  beatAnalyser:null, beatFreq:null               // unsmoothed → sharp transients
+  beatAnalyser:null, beatFreq:null,              // unsmoothed → sharp transients
+  streamDest:null                                // lazily created by the recorder
 };
 
 export function ensureAudioGraph(){
@@ -28,6 +30,7 @@ export function ensureAudioGraph(){
   src.connect(beatAnalyser);
 
   graph.actx = actx;
+  graph.src = src;
   graph.analyser = analyser;
   graph.freqData = new Uint8Array(analyser.frequencyBinCount);
   graph.timeData = new Uint8Array(analyser.fftSize);

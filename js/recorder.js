@@ -167,17 +167,18 @@ export function initRecorder(){
     recStatus(`Exports ${extFor(bestMime()).toUpperCase()} at 1080×1920`);
   }
 
-  let fps=30;
+  const paintFps=()=>document.querySelectorAll('#fpsSeg button')
+    .forEach(x=>x.classList.toggle('on',+x.dataset.fps===state.recFps));
   document.querySelectorAll('#fpsSeg button').forEach(b=>{
     b.addEventListener('click',()=>{
       if(isRecording()) return;      // switching mid-take would desync the stream
-      fps=+b.dataset.fps;
-      document.querySelectorAll('#fpsSeg button')
-        .forEach(x=>x.classList.toggle('on',x===b));
+      state.recFps=+b.dataset.fps;
+      paintFps();
     });
   });
+  paintFps();                        // reflect a restored preference
 
-  btn.addEventListener('click',()=>startRecording(fps));
+  btn.addEventListener('click',()=>startRecording(state.recFps));
 
   // Playing to the end is the normal way a take finishes.
   audio.addEventListener('ended',()=>{ if(isRecording()) stopRecording(); });

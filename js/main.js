@@ -7,6 +7,15 @@ import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, ope
 import { initEditor, openEditor, closeEditor, isEditorOpen, stampCursor, paintPlayhead, moveEditorCursor } from './editor.js';
 import { initRecorder, isRecording, stopRecording } from './recorder.js';
 import { buildSpokeColors, startRenderLoop } from './render.js';
+import { loadPrefs, savePrefs, queueSavePrefs, clearPrefs } from './prefs.js';
+
+/* ---------------- saved settings ----------------
+   Must run before anything below: every section forces its controls back in
+   line with `state` on load, so restoring into `state` first means the whole
+   UI picks the saved values up without any extra wiring.
+   render.js built its theme caches at import time, so rebuild them here. */
+loadPrefs();
+buildSpokeColors();
 
 /* ---------------- file picking ---------------- */
 const dz=$('dropzone'), fi=$('fileInput');
@@ -74,6 +83,10 @@ document.addEventListener('drop',e=>{
 /* ---------------- meta inputs ---------------- */
 $('titleInput').addEventListener('input',e=>state.title=e.target.value);
 $('artistInput').addEventListener('input',e=>state.artist=e.target.value);
+// The value is hardcoded in the markup, so a restored watermark has to be
+// pushed back into the field — otherwise the canvas shows the saved handle
+// while the box shows "VB", and the next keystroke clobbers it.
+$('wmInput').value=state.wmText;
 $('wmInput').addEventListener('input',e=>state.wmText=e.target.value);
 
 /* ---------------- transport ---------------- */
@@ -128,8 +141,13 @@ audio.addEventListener('vb:tagsdone',()=>{
 function setMode(m){
   state.mode=m;
   document.querySelectorAll('#modeSeg button').forEach(b=>b.classList.toggle('on',b.dataset.mode===m));
+  queueSavePrefs();
 }
 document.querySelectorAll('#modeSeg button').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.mode)));
+// The markup hardcodes Bars as active; repaint for a saved mode. Painting
+// directly rather than via setMode so merely booting doesn't write prefs.
+document.querySelectorAll('#modeSeg button')
+  .forEach(b=>b.classList.toggle('on',b.dataset.mode===state.mode));
 
 const themeRow=$('themeRow');
 Object.entries(THEMES).forEach(([key,t])=>{
@@ -144,6 +162,7 @@ function setTheme(k){
   state.theme=k;
   buildSpokeColors();
   document.querySelectorAll('.theme-btn').forEach(b=>b.classList.toggle('on',b.dataset.theme===k));
+  queueSavePrefs();
 }
 
 /* ---------------- lyrics controls ---------------- */
@@ -393,6 +412,7 @@ document.addEventListener('keydown',e=>{
   else if(e.key==='l'||e.key==='L'){
     state.lyrics=!state.lyrics;
     $('tLyrics').checked=state.lyrics;
+    queueSavePrefs();
   }
   else if(e.key==='['){ nudgeOffset(-100); }
   else if(e.key===']'){ nudgeOffset(+100); }
@@ -402,9 +422,27 @@ document.addEventListener('keydown',e=>{
   else if(e.key==='Escape') exitClean();
 });
 
+/* ---------------- settings persistence ---------------- */
+// One delegated pair beats threading a save call through twenty handlers:
+// every control in the panel is an input/select/checkbox, and the save is
+// debounced so dragging a slider doesn't hammer localStorage.
+$('console').addEventListener('input',queueSavePrefs);
+$('console').addEventListener('change',queueSavePrefs);
+
+// The pagehide save below would otherwise write the current settings straight
+// back out as the page unloads, quietly undoing the reset.
+let resetting=false;
+$('resetPrefsBtn').addEventListener('click',()=>{
+  resetting=true;
+  clearPrefs();
+  // Reloading is the honest way to get every control back to its default —
+  // the defaults live in state.js and the DOM syncs from there on boot.
+  location.reload();
+});
+
 /* ---------------- go ---------------- */
-// Last line of defence for hand-synced timings: the editor debounces its
-// saves, so a tab closed within that window would otherwise lose the tail.
-addEventListener('pagehide',()=>saveSync());
+// Last line of defence for work in flight: both saves are debounced, so a tab
+// closed inside that window would otherwise lose the tail.
+addEventListener('pagehide',()=>{ saveSync(); if(!resetting) savePrefs(); });
 
 startRenderLoop();

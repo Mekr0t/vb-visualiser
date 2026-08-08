@@ -17,6 +17,7 @@ export const state = {
   lyrCaps:false,
   wmText:'VB', title:'', artist:'',
   fileName:'',         // audio file name — keys the hand-sync autosave
+  recFps:30,           // 30 | 60, capture rate for the video export
   sensV:60,            // 0–100, higher = more beats
   bgDarkness:50,       // 0–120, how much the bg image is dimmed (beat flash brightens it)
   shakeIntensity:50,   // 0–100, scales screen-shake displacement (50 = original baseline)

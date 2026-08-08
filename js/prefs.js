@@ -1,0 +1,87 @@
+import { MODES, THEMES, LYRIC_FONTS } from './config.js';
+import { state } from './state.js';
+import { lyr } from './lyrics.js';
+
+/*
+  Settings persistence.
+
+  Only what describes how the app looks and behaves. Deliberately excluded:
+  - per-track data (title, artist, file name, cover art) — belongs to a song,
+    not to the app
+  - the lyric sync offset, which is an alignment for one particular file and
+    would be actively wrong to reapply to the next one
+  - anything backed by an uploaded image (custom background, custom cover):
+    the file can't survive a reload, so restoring the toggle would leave a
+    switch that's on with nothing behind it
+
+  Everything is validated on the way in. A stale or hand-edited entry must not
+  be able to wedge the app — an unknown theme name would throw on every frame.
+*/
+
+const KEY='vb.prefs.v1';
+
+const KEYS=[
+  'mode','theme','flash','particles','shake','card','artBg','wm','safe','lyrics',
+  'sensV','bgDarkness','shakeIntensity','wmText','recFps',
+  'lyrFont','lyrSize','lyrPos','lyrOutline','lyrColor','lyrThemeColor','lyrCaps'
+];
+
+const num=(lo,hi)=>v=>typeof v==='number' && isFinite(v) && v>=lo && v<=hi;
+
+// Booleans are covered by the typeof check in loadPrefs; these are the ones
+// where the wrong value would break something rather than just look odd.
+const VALID={
+  mode:          v=>MODES.includes(v),
+  theme:         v=>Object.prototype.hasOwnProperty.call(THEMES,v),
+  lyrFont:       v=>Object.prototype.hasOwnProperty.call(LYRIC_FONTS,v),
+  lyrColor:      v=>typeof v==='string' && /^#[0-9a-f]{6}$/i.test(v),
+  wmText:        v=>typeof v==='string' && v.length<=40,
+  recFps:        v=>v===30||v===60,
+  sensV:         num(0,100),
+  bgDarkness:    num(0,150),
+  shakeIntensity:num(0,100),
+  lyrSize:       num(70,140),
+  lyrPos:        num(0,100),
+  lyrOutline:    num(0,100),
+};
+
+// Applies saved settings onto `state` before any UI wiring runs, so the
+// existing "force the DOM back in line with state" code picks them up for
+// free. Returns true if anything was restored.
+export function loadPrefs(){
+  let saved=null;
+  try{ saved=JSON.parse(localStorage.getItem(KEY)||'null'); }catch(_){}
+  if(!saved || typeof saved!=='object') return false;
+
+  let applied=0;
+  for(const k of KEYS){
+    if(!Object.prototype.hasOwnProperty.call(saved,k)) continue;
+    const val=saved[k];
+    if(typeof val!==typeof state[k]) continue;      // shape drift between versions
+    if(VALID[k] && !VALID[k](val)) continue;
+    state[k]=val;
+    applied++;
+  }
+  if(typeof saved.sweep==='boolean'){ lyr.sweep=saved.sweep; applied++; }
+  return applied>0;
+}
+
+export function savePrefs(){
+  try{
+    const out={sweep:lyr.sweep};
+    for(const k of KEYS) out[k]=state[k];
+    localStorage.setItem(KEY,JSON.stringify(out));
+  }catch(_){/* private mode or quota — settings just won't stick */}
+}
+
+// Controls fire input events continuously while dragging, so coalesce.
+let timer=null;
+export function queueSavePrefs(){
+  clearTimeout(timer);
+  timer=setTimeout(savePrefs,300);
+}
+
+export function clearPrefs(){
+  clearTimeout(timer);
+  try{ localStorage.removeItem(KEY); }catch(_){}
+}

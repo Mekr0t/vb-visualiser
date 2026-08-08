@@ -84,6 +84,16 @@ exists only to mark the project as `"type": "module"` for tooling.
   `requestAnimationFrame` and freezes the canvas mid-recording.
 - **Clean screen** — full-screen preview with the UI hidden; tap to exit.
   Still there as the fallback if you'd rather use your own recorder.
+- **Settings stick (new)** — mode, theme, layers, sliders, watermark text,
+  lyric styling and the capture frame rate are remembered on the device, so
+  you set your handle once rather than every session. Deliberately *not*
+  remembered: per-track data (title, artist, cover), the lyric sync offset
+  (an alignment for one file, wrong to reapply to the next), and anything
+  backed by an upload — the image can't survive a reload, so restoring the
+  toggle would leave a switch on with nothing behind it. Everything is
+  validated on the way back in; a stale or hand-edited entry falls back to
+  defaults rather than wedging the app. **Reset settings to defaults** at
+  the bottom of the panel clears them — it leaves saved lyric syncs alone.
 
 ## Keyboard
 
@@ -106,6 +116,7 @@ index.html          UI markup (console panel + phone stage)
 css/style.css       UI chrome styling
 js/config.js        Canvas size, themes, lyric faces, modes, reduced-motion
 js/state.js         Single shared mutable state object
+js/prefs.js         Settings persistence (localStorage, validated on load)
 js/utils.js         Canvas + color + misc helpers
 js/audio.js         <audio> element, Web Audio graph, file/tag loading
 js/assets.js        Prerendered backgrounds, effective-cover-art logic

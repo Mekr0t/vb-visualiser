@@ -1,5 +1,5 @@
 import { state } from './state.js';
-import { $, fmtTime } from './utils.js';
+import { $, fmtTime, parseTime } from './utils.js';
 import { audio, graph, ensureAudioGraph } from './audio.js';
 
 /*
@@ -41,7 +41,16 @@ export function isSupported(){
       && !!bestMime();
 }
 
-let rec=null, chunks=[], ticker=null, startedAt=0, warned=false;
+let rec=null, chunks=[], ticker=null, startedAt=0, warned=false, stopAt=null;
+
+// The window this take covers. Falls back to the whole track.
+export function recWindow(){
+  const dur=isFinite(audio.duration)?audio.duration:0;
+  if(!state.recRange) return {from:0, to:dur};
+  const from=Math.max(0,Math.min(state.recFrom, dur||state.recFrom));
+  const to=state.recTo>from ? state.recTo : dur;
+  return {from, to};
+}
 
 export function isRecording(){ return !!rec && rec.state==='recording'; }
 
@@ -78,8 +87,12 @@ function save(blob,mime){
 
 function tick(){
   if(!isRecording()) return;
+  // Out point. Checked here rather than on timeupdate so a paused-then-seeked
+  // take can't sail past the end of the window unnoticed.
+  if(stopAt!=null && audio.currentTime>=stopAt){ stopRecording(); return; }
   const el=(performance.now()-startedAt)/1000;
-  const total=isFinite(audio.duration)?` / ${fmtTime(audio.duration)}`:'';
+  const win=recWindow();
+  const total=isFinite(win.to-win.from)?` / ${fmtTime(win.to-win.from)}`:'';
   if(!warned) recStatus(`● Recording ${fmtTime(el)}${total} — keep this tab visible`);
 }
 
@@ -137,9 +150,14 @@ export function startRecording(fps){
     recStatus(`Saved ${extFor(mime).toUpperCase()} · ${(blob.size/1048576).toFixed(1)} MB`);
   };
 
-  // Roll from the top: a recording that starts mid-song is almost never what
-  // was wanted, and seeking first avoids a frozen first frame.
+  // Roll from the in point (the top of the track unless a range is set) —
+  // seeking first also avoids a frozen first frame.
+  const win=recWindow();
+  stopAt = state.recRange && win.to>win.from ? win.to : null;
+
   const begin=()=>{
+    // The editor's slow-motion aid must never leak into an export.
+    audio.playbackRate=1;
     rec.start(1000);                 // 1 s chunks keep memory predictable
     startedAt=performance.now();
     audio.play().catch(()=>{});
@@ -150,9 +168,9 @@ export function startRecording(fps){
     tick();
   };
   audio.pause();
-  if(audio.currentTime>0.01){
+  if(Math.abs(audio.currentTime-win.from)>0.01){
     audio.addEventListener('seeked',begin,{once:true});
-    audio.currentTime=0;
+    audio.currentTime=win.from;
   }else{
     begin();
   }
@@ -179,6 +197,46 @@ export function initRecorder(){
   paintFps();                        // reflect a restored preference
 
   btn.addEventListener('click',()=>startRecording(state.recFps));
+
+  /* --- in / out points --- */
+  const rangeRow=$('recRangeRow'), fromIn=$('recFrom'), toIn=$('recTo');
+  const paintRange=()=>{
+    rangeRow.hidden=!state.recRange;
+    fromIn.value=fmtTime(state.recFrom);
+    toIn.value=state.recTo?fmtTime(state.recTo):'';
+    if(state.recRange){
+      const w=recWindow();
+      recStatus(w.to>w.from
+        ? `Will export ${fmtTime(w.from)}–${fmtTime(w.to)} (${fmtTime(w.to-w.from)})`
+        : 'End must come after the start',w.to<=w.from);
+    }
+  };
+  $('tRecRange').checked=state.recRange;
+  $('tRecRange').addEventListener('change',e=>{ state.recRange=e.target.checked; paintRange(); });
+
+  // Typing a time is fiddly mid-flow, so each field can also take the playhead.
+  document.querySelectorAll('#recRangeRow .rr-set').forEach(b=>{
+    b.addEventListener('click',()=>{
+      const t=audio.currentTime||0;
+      if(b.dataset.t==='from') state.recFrom=t; else state.recTo=t;
+      paintRange();
+    });
+  });
+  const commit=(input,key)=>{
+    const raw=input.value.trim();
+    if(!raw && key==='recTo'){ state.recTo=0; paintRange(); return; }  // blank = to the end
+    const t=parseTime(raw);
+    if(t==null){
+      paintRange();                       // restore the field first…
+      recStatus(`"${raw}" isn’t a time — use m:ss`,true);   // …then say why
+      return;
+    }
+    state[key]=t;
+    paintRange();
+  };
+  fromIn.addEventListener('change',()=>commit(fromIn,'recFrom'));
+  toIn.addEventListener('change',()=>commit(toIn,'recTo'));
+  paintRange();
 
   // Playing to the end is the normal way a take finishes.
   audio.addEventListener('ended',()=>{ if(isRecording()) stopRecording(); });

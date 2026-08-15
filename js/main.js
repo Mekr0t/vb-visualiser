@@ -1,9 +1,10 @@
-import { THEMES, MODES, LYRIC_FONTS } from './config.js';
+import { THEMES, MODES, LYRIC_FONTS, LYRIC_ANIMS } from './config.js';
 import { state } from './state.js';
 import { $, loadImageFile, fmtTime, isAudioFile } from './utils.js';
 import { audio, graph, ensureAudioGraph, loadFile, setStatus } from './audio.js';
 import { buildCustomBg, refreshArt } from './assets.js';
-import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, openLyricsModal, closeLyricsModal, runModalSearch, lyrStatus, restoreSync, saveSync } from './lyrics.js';
+import { onPaletteChange } from './palette.js';
+import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, openLyricsModal, closeLyricsModal, runModalSearch, lyrStatus, restoreSync, saveSync, onLyricsChange, wordsFullyTimed } from './lyrics.js';
 import { initEditor, openEditor, closeEditor, isEditorOpen, stampCursor, paintPlayhead, moveEditorCursor } from './editor.js';
 import { initRecorder, isRecording, stopRecording } from './recorder.js';
 import { buildSpokeColors, startRenderLoop } from './render.js';
@@ -152,18 +153,75 @@ document.querySelectorAll('#modeSeg button')
 const themeRow=$('themeRow');
 Object.entries(THEMES).forEach(([key,t])=>{
   const b=document.createElement('button');
-  b.className='theme-btn'+(key===state.theme?' on':'');
+  b.className='theme-btn';
   b.dataset.theme=key;
-  b.innerHTML=`<span class="sw" style="background:linear-gradient(135deg,${t.accents[0]},${t.accents[1]})"></span>${t.label}`;
+  b.innerHTML=`<span class="sw"></span>${t.label}`;
   b.addEventListener('click',()=>setTheme(key));
   themeRow.appendChild(b);
 });
+
+// Auto and Custom change under us, so the swatches are painted from the live
+// theme objects rather than baked into the markup once.
+function paintThemes(){
+  document.querySelectorAll('.theme-btn').forEach(b=>{
+    const t=THEMES[b.dataset.theme];
+    b.classList.toggle('on',b.dataset.theme===state.theme);
+    b.classList.toggle('pending',t.dynamic==='auto'&&!t.ready);
+    b.querySelector('.sw').style.background=
+      `linear-gradient(135deg,${t.accents[0]},${t.accents[1]})`;
+  });
+  const t=THEMES[state.theme];
+  $('themeHint').textContent =
+    t.dynamic==='auto'
+      ? (t.ready ? (t.mono?'Taken from the cover art — it reads as monochrome.'
+                         :'Taken from the cover art.')
+                 : 'Load a track with cover art, or upload one, and this follows it.')
+      : t.dynamic==='custom' ? 'Your colours. Accents run brightest to darkest.' : '';
+  $('customColors').hidden = t.dynamic!=='custom';
+}
+
 function setTheme(k){
   state.theme=k;
   buildSpokeColors();
-  document.querySelectorAll('.theme-btn').forEach(b=>b.classList.toggle('on',b.dataset.theme===k));
+  paintThemes();
   queueSavePrefs();
 }
+
+/* --- custom theme pickers --- */
+const ccInputs=[$('cc0'),$('cc1'),$('cc2')], ccBg=$('ccBg');
+function syncCustomToTheme(){
+  THEMES.custom.accents=state.customAccents.slice();
+  THEMES.custom.bg=state.customBgColor;
+  ccInputs.forEach((el,i)=>el.value=state.customAccents[i]);
+  ccBg.value=state.customBgColor;
+  if(state.theme==='custom') buildSpokeColors();
+  paintThemes();
+}
+ccInputs.forEach((el,i)=>el.addEventListener('input',e=>{
+  state.customAccents[i]=e.target.value;
+  syncCustomToTheme();
+}));
+ccBg.addEventListener('input',e=>{ state.customBgColor=e.target.value; syncCustomToTheme(); });
+
+// Seeds the pickers from whatever the cover art produced, so Auto becomes a
+// starting point you can edit rather than an all-or-nothing switch.
+$('ccFromArt').addEventListener('click',()=>{
+  const a=THEMES.auto;
+  if(!a.ready){ $('themeHint').textContent='No cover art to sample yet.'; return; }
+  state.customAccents=a.accents.slice();
+  state.customBgColor=a.bg;
+  syncCustomToTheme();
+  queueSavePrefs();
+});
+
+// Re-derived whenever the cover art changes.
+onPaletteChange(()=>{
+  if(state.theme==='auto') buildSpokeColors();
+  paintThemes();
+});
+
+syncCustomToTheme();
+paintThemes();
 
 /* ---------------- lyrics controls ---------------- */
 $('tLyrics').checked=state.lyrics;
@@ -183,8 +241,30 @@ $('lyrModalQuery').addEventListener('keydown',e=>{
   if(e.key==='Enter'){ e.preventDefault(); runModalSearch(e.target.value); }
 });
 
-$('tSweep').checked=lyr.sweep;
-$('tSweep').addEventListener('change',e=>lyr.sweep=e.target.checked);
+const lyrAnimSel=$('lyrAnim');
+Object.entries(LYRIC_ANIMS).forEach(([key,a])=>{
+  const o=document.createElement('option');
+  o.value=key; o.textContent=a.label;
+  lyrAnimSel.appendChild(o);
+});
+// The word-based effects can't run without per-word timings, so say so rather
+// than letting someone pick one and see nothing change.
+function paintAnimHint(){
+  const a=LYRIC_ANIMS[state.lyrAnim]||LYRIC_ANIMS.none;
+  const haveWords=lyr.lines.some(l=>wordsFullyTimed(l));
+  $('lyrAnimHint').textContent = !a.word
+    ? (state.lyrAnim==='sweep'
+        ? 'Fills each line as it plays — follows word timings when the line has them.'
+        : 'The active line is drawn plain.')
+    : haveWords
+      ? 'Driven by word timings.'
+      : 'Needs word timings — tap them in Edit & sync (Words), or load an enhanced .lrc.';
+  $('lyrAnimHint').classList.toggle('warn', !!a.word && !haveWords);
+}
+lyrAnimSel.value=state.lyrAnim;
+lyrAnimSel.addEventListener('change',e=>{ state.lyrAnim=e.target.value; paintAnimHint(); });
+onLyricsChange(paintAnimHint);
+paintAnimHint();
 
 $('lyrOff').addEventListener('input',e=>{
   lyr.offsetMs=+e.target.value;
@@ -213,7 +293,9 @@ $('lrcApplyBtn').addEventListener('click',()=>{
 });
 
 function nudgeOffset(ms){
-  lyr.offsetMs=Math.max(-2000,Math.min(2000,lyr.offsetMs+ms));
+  // Clamp read off the slider so the [ ] keys can always reach its full range.
+  const lim=+$('lyrOff').max||3000;
+  lyr.offsetMs=Math.max(-lim,Math.min(lim,lyr.offsetMs+ms));
   $('lyrOff').value=lyr.offsetMs;
   $('lyrOffVal').textContent=(lyr.offsetMs/1000).toFixed(2)+' s';
 }
@@ -420,6 +502,51 @@ document.addEventListener('keydown',e=>{
     document.body.classList.contains('clean')?exitClean():enterClean();
   }
   else if(e.key==='Escape') exitClean();
+});
+
+/* ---------------- resizable console ---------------- */
+const PANEL_MIN=240, PANEL_MAX=640, PANEL_DEFAULT=300;
+const resizer=$('panelResize');
+
+function applyPanelWidth(px,save=true){
+  state.panelW=Math.round(Math.min(PANEL_MAX,Math.max(PANEL_MIN,px)));
+  document.documentElement.style.setProperty('--panel-w',state.panelW+'px');
+  resizer.setAttribute('aria-valuenow',state.panelW);
+  if(save) queueSavePrefs();
+}
+applyPanelWidth(state.panelW,false);   // honour a restored width
+
+// Tracked with a flag and window-level listeners rather than pointer capture
+// alone: capture can refuse (and then the drag would silently do nothing),
+// and this keeps working when the pointer runs ahead of the handle.
+let dragging=false;
+function endDrag(){
+  if(!dragging) return;
+  dragging=false;
+  resizer.classList.remove('dragging');
+  document.body.classList.remove('resizing');
+  queueSavePrefs();
+}
+resizer.addEventListener('pointerdown',e=>{
+  e.preventDefault();
+  dragging=true;
+  try{ resizer.setPointerCapture(e.pointerId); }catch(_){/* capture is a nicety */}
+  resizer.classList.add('dragging');
+  document.body.classList.add('resizing');
+});
+addEventListener('pointermove',e=>{
+  if(!dragging) return;
+  // #app starts at the viewport edge, so the pointer's x IS the width
+  applyPanelWidth(e.clientX,false);
+});
+addEventListener('pointerup',endDrag);
+addEventListener('pointercancel',endDrag);
+resizer.addEventListener('dblclick',()=>applyPanelWidth(PANEL_DEFAULT));
+resizer.addEventListener('keydown',e=>{
+  const step=e.shiftKey?40:10;
+  if(e.key==='ArrowLeft'){ e.preventDefault(); applyPanelWidth(state.panelW-step); }
+  else if(e.key==='ArrowRight'){ e.preventDefault(); applyPanelWidth(state.panelW+step); }
+  else if(e.key==='Home'){ e.preventDefault(); applyPanelWidth(PANEL_DEFAULT); }
 });
 
 /* ---------------- settings persistence ---------------- */

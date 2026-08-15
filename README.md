@@ -25,7 +25,19 @@ exists only to mark the project as `"type": "module"` for tooling.
   Drag & drop routes by file type: audio loads as the track, images become
   the custom background, `.lrc`/`.txt` become lyrics.
 - **Three modes** — Bars, Orbit (spectrum around rotating cover disc),
-  Ring (waveform). Four themes: Studio (default), Neon, Ember, Soda.
+  Ring (waveform).
+- **Six themes** — Studio (default), Neon, Ember, Soda, plus two that aren't
+  fixed. **Auto** derives a palette from the cover art: it downscales the
+  image, throws away near-black, near-white and near-grey pixels (album art
+  is mostly those, and they make mud), buckets what's left by hue, and ranks
+  by how much of the image each occupies. Winners are placed by *perceived*
+  brightness rather than HSL lightness — a saturated red tops out far darker
+  than a yellow, so matching them numerically would bleach the red — with a
+  luminance floor applied only where a hue would otherwise be too dark to
+  carry. A genuinely monochrome cover falls back to a grey ramp instead of
+  inventing colour. **Custom** is three accent pickers plus a background,
+  with a *From art* button that seeds them from Auto so it's a starting
+  point rather than an all-or-nothing switch.
 - **Spectral-flux beat detection** on a dedicated unsmoothed analyser;
   beats drive flash, particle bursts, and optional screen shake.
 - **Lyrics (new)** — auto-fetched from [LRCLIB](https://lrclib.net) on
@@ -36,9 +48,16 @@ exists only to mark the project as `"type": "module"` for tooling.
   upload or paste `.lrc` / plain text (dragging a `.lrc` anywhere works).
   Sync offset slider ±2 s (also `[` / `]` keys), in-memory only; a file's
   own `[offset:±ms]` header is applied at parse time.
-  Optional karaoke sweep — **word-accurate** on enhanced `.lrc` files
-  (per-word `<mm:ss.xx>` tags), falling back to a line-duration fill when
-  the file only carries line timings.
+  **Animations** (one picker, was the karaoke-sweep checkbox):
+  *Karaoke sweep* fills the line as it plays — word-accurate on enhanced
+  `.lrc` (per-word `<mm:ss.xx>` tags), otherwise stretched over the line's
+  duration. The rest need real word timings and are the reason to have
+  them: *Word pop* punches each word as it lands, *Word reveal* brings them
+  in one at a time, *Spotlight word* lights only the word being sung, and
+  *One word only* drops the three-line stack for a single huge word. Any of
+  them falls back to a plain line on a track without word timings, and none
+  will run on approximated (plain-lyrics) timing — an effect keyed to a
+  beat that was guessed is worse than no effect.
 - **Tap-to-time editor (new)** — for the tracks LRCLIB has never heard of
   (your own music, remixes, anything niche), where pasted plain lyrics
   spread evenly across the song aren't a lyric video. Paste the words, hit
@@ -51,6 +70,10 @@ exists only to mark the project as `"type": "module"` for tooling.
   reposition without stamping when you miss one. A line only counts as
   word-timed once every word is tapped, so a half-finished line falls back
   to the line-duration fill rather than sweeping partway and stalling.
+  Has its own transport: a seek bar to jump straight to the part you're
+  fixing, and 0.5× / 0.75× playback for sections too fast to tap at speed —
+  `playbackRate` doesn't shift the clock, so slowing down costs nothing in
+  accuracy, and it resets on close so it can't leak into an export.
   Also: click any timestamp to set it from the playhead, ±100 ms nudges,
   inline text editing, add/delete lines, and **Export .lrc** (word timings
   included as enhanced tags, so it round-trips).
@@ -64,6 +87,9 @@ exists only to mark the project as `"type": "module"` for tooling.
   can either be picked directly or follow the theme accent. Each face
   carries a scale factor so switching doesn't change the apparent size, and
   names the weights it actually ships so nothing gets synthetically bolded.
+  The active line wraps to as many rows as it needs (three above ~115%), so
+  asking for bigger text actually gets bigger text instead of being shrunk
+  back to whatever fits; the ghost lines move out of the way to match.
   Plus a **dark outline behind the glyphs, on by default** — with the
   album-art background enabled and the darkness slider low, plain white
   lyrics were previously invisible against light artwork, and the beat
@@ -79,11 +105,16 @@ exists only to mark the project as `"type": "module"` for tooling.
   console, the cursor, the window size and any notification that arrives
   mid-take all stay out of it. Rewinds to the top, stops at the end of the
   track, and saves MP4 (H.264/AAC) where the browser supports it, WebM
-  otherwise. 30 or 60 fps. Recording is real time — a 3-minute song takes
+  otherwise. **Record a section only** takes in/out points (`1:25` to
+  `1:45`, or the playhead via **Set**) so a 20-second clip costs 20 seconds
+  rather than the whole song. 30 or 60 fps. Recording is real time — a 3-minute song takes
   3 minutes — and the tab must stay visible, since a hidden tab pauses
   `requestAnimationFrame` and freezes the canvas mid-recording.
 - **Clean screen** — full-screen preview with the UI hidden; tap to exit.
   Still there as the fallback if you'd rather use your own recorder.
+- **Resizable console (new)** — drag the panel edge (240–640 px), or focus
+  it and use arrow keys; double-click resets. Width persists. The preview
+  sizes itself from `--panel-w`, so the 9:16 frame tracks the drag.
 - **Settings stick (new)** — mode, theme, layers, sliders, watermark text,
   lyric styling and the capture frame rate are remembered on the device, so
   you set your handle once rather than every session. Deliberately *not*
@@ -120,6 +151,7 @@ js/prefs.js         Settings persistence (localStorage, validated on load)
 js/utils.js         Canvas + color + misc helpers
 js/audio.js         <audio> element, Web Audio graph, file/tag loading
 js/assets.js        Prerendered backgrounds, effective-cover-art logic
+js/palette.js       Auto theme extracted from the cover art
 js/beat.js          Spectral-flux onset detection (per-frame dynamics)
 js/particles.js     Burst + ambient particle system
 js/lyrics.js        LRC parsing, LRCLIB fetch/search, timing, editing, autosave

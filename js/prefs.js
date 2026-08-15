@@ -1,6 +1,5 @@
-import { MODES, THEMES, LYRIC_FONTS } from './config.js';
+import { MODES, THEMES, LYRIC_FONTS, LYRIC_ANIMS } from './config.js';
 import { state } from './state.js';
-import { lyr } from './lyrics.js';
 
 /*
   Settings persistence.
@@ -22,9 +21,12 @@ const KEY='vb.prefs.v1';
 
 const KEYS=[
   'mode','theme','flash','particles','shake','card','artBg','wm','safe','lyrics',
-  'sensV','bgDarkness','shakeIntensity','wmText','recFps',
-  'lyrFont','lyrSize','lyrPos','lyrOutline','lyrColor','lyrThemeColor','lyrCaps'
+  'sensV','bgDarkness','shakeIntensity','wmText','recFps','panelW',
+  'lyrFont','lyrSize','lyrPos','lyrOutline','lyrColor','lyrThemeColor','lyrCaps','lyrAnim',
+  'customAccents','customBgColor'
 ];
+
+const isHex=v=>typeof v==='string' && /^#[0-9a-f]{6}$/i.test(v);
 
 const num=(lo,hi)=>v=>typeof v==='number' && isFinite(v) && v>=lo && v<=hi;
 
@@ -34,9 +36,13 @@ const VALID={
   mode:          v=>MODES.includes(v),
   theme:         v=>Object.prototype.hasOwnProperty.call(THEMES,v),
   lyrFont:       v=>Object.prototype.hasOwnProperty.call(LYRIC_FONTS,v),
-  lyrColor:      v=>typeof v==='string' && /^#[0-9a-f]{6}$/i.test(v),
+  lyrAnim:       v=>Object.prototype.hasOwnProperty.call(LYRIC_ANIMS,v),
+  lyrColor:      isHex,
+  customBgColor: isHex,
+  customAccents: v=>Array.isArray(v) && v.length===3 && v.every(isHex),
   wmText:        v=>typeof v==='string' && v.length<=40,
   recFps:        v=>v===30||v===60,
+  panelW:        num(240,640),
   sensV:         num(0,100),
   bgDarkness:    num(0,150),
   shakeIntensity:num(0,100),
@@ -62,13 +68,18 @@ export function loadPrefs(){
     state[k]=val;
     applied++;
   }
-  if(typeof saved.sweep==='boolean'){ lyr.sweep=saved.sweep; applied++; }
+  // The karaoke sweep used to be its own checkbox; carry an old saved one
+  // over to the animation picker that replaced it.
+  if(saved.sweep===true && !Object.prototype.hasOwnProperty.call(saved,'lyrAnim')){
+    state.lyrAnim='sweep';
+    applied++;
+  }
   return applied>0;
 }
 
 export function savePrefs(){
   try{
-    const out={sweep:lyr.sweep};
+    const out={};
     for(const k of KEYS) out[k]=state[k];
     localStorage.setItem(KEY,JSON.stringify(out));
   }catch(_){/* private mode or quota — settings just won't stick */}

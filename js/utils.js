@@ -89,6 +89,19 @@ export function fmtTime(s){
   return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
 }
 
+// "1:25", "85", "1:25.5" -> seconds. null when it isn't a time at all, so
+// callers can reject typos instead of silently recording from 0:00.
+// With a colon the seconds field must be 00–59; without one the whole value
+// is seconds, so "85" and "45" behave the same way instead of one failing.
+export function parseTime(s){
+  const str=String(s).trim();
+  let m=str.match(/^(\d+):([0-5]\d)(?:[.,](\d{1,2}))?$/);
+  if(m) return (+m[1])*60 + (+m[2]) + (m[3]?+('0.'+m[3]):0);
+  m=str.match(/^(\d+)(?:[.,](\d{1,2}))?$/);
+  if(m) return (+m[1]) + (m[2]?+('0.'+m[2]):0);
+  return null;
+}
+
 export const clamp = (v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 export const easeOut = t=>1-Math.pow(1-t,3);
 

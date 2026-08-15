@@ -23,7 +23,6 @@ export const lyr = {
   timed:[],
   loaded:false,
   plain:false,     // true = timing approximated from plain lyrics
-  sweep:false,     // karaoke sweep toggle (word-accurate when the file has word tags)
   offsetMs:0,
   source:'',       // 'LRCLIB' | '.lrc file' | 'pasted' | 'hand-synced'
   lastIdx:-2,      // for change detection (-2 = force refresh)
@@ -221,8 +220,12 @@ export function getDisplay(){
     next: nxt?nxt.text:'',
     progress,
     chars,               // non-null only for word-timed lines
-    animP: clamp((performance.now()-lyr.animStart)/260,0,1),
-    sweep: lyr.sweep && !lyr.plain   // sweep is meaningless on approximated timing
+    // Word segments of the active line, for per-word animation. Null unless
+    // every word is timed — half a line of timings animates worse than none.
+    words: (cur && wordsFullyTimed(cur)) ? cur.words : null,
+    t,                   // offset-adjusted clock, so effects can time themselves
+    plain: lyr.plain,    // approximated timing: no effect built on it is honest
+    animP: clamp((performance.now()-lyr.animStart)/260,0,1)
   };
 }
 
@@ -338,15 +341,18 @@ export function setWordTime(li,wi,t){
     rebuildTimed();
     return;
   }
+  // The first word defines where the line starts, so tapping it moves the
+  // line. Without this the word gets clamped forward to the line's existing
+  // time — tap at 0:06 on a line sitting at 0:08 and you'd silently record
+  // 0:08, which is the opposite of what the tap meant.
+  if(wi===0) line.time=clampedLineTime(li,t);
+
   // Floor is the line's own start, then any earlier word already stamped.
   let floor=line.time!=null?line.time:0;
   for(let k=wi-1;k>=0;k--){
     if(line.words[k].time!=null){ floor=Math.max(floor,line.words[k].time); break; }
   }
   line.words[wi].time=Math.max(0,Math.max(t,floor));
-  // An untimed line starts when its first word does — otherwise word-syncing
-  // a fresh line would leave it invisible on the canvas.
-  if(line.time==null && wi===0) line.time=clampedLineTime(li,line.words[0].time);
   markEdited();
   rebuildTimed();
 }

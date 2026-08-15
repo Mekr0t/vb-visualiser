@@ -15,9 +15,18 @@ export const state = {
   lyrColor:'#FFFFFF',  // active line + sung portion of the karaoke sweep
   lyrThemeColor:false, // true = ignore lyrColor, follow the theme accent
   lyrCaps:false,
+  // How the active line animates. Everything past 'sweep' needs word timings
+  // and falls back to a plain line without them. See LYRIC_ANIMS.
+  lyrAnim:'none',
+  // Backing values for the Custom theme; mirrored into THEMES.custom on change.
+  customAccents:['#7FE3FF','#FF7AC8','#FFD166'],
+  customBgColor:'#101018',
   wmText:'VB', title:'', artist:'',
   fileName:'',         // audio file name — keys the hand-sync autosave
+  panelW:300,          // console width in px (240–640), dragged by the handle
   recFps:30,           // 30 | 60, capture rate for the video export
+  recRange:false,      // true = export only recFrom..recTo instead of the whole track
+  recFrom:0, recTo:0,  // seconds
   sensV:60,            // 0–100, higher = more beats
   bgDarkness:50,       // 0–120, how much the bg image is dimmed (beat flash brightens it)
   shakeIntensity:50,   // 0–100, scales screen-shake displacement (50 = original baseline)

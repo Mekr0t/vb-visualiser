@@ -1,6 +1,6 @@
-import { W, H, THEMES, LYRIC_FONTS, reduceMotion } from './config.js';
+import { W, H, THEMES, LYRIC_FONTS, LYRIC_ANIMS, reduceMotion } from './config.js';
 import { state } from './state.js';
-import { $, mixHex, withAlpha, rr, ellip, wrapFit, fmtTime, easeOut, drawImageCover } from './utils.js';
+import { $, mixHex, withAlpha, rr, ellip, wrapFit, fmtTime, easeOut, clamp, drawImageCover } from './utils.js';
 import { audio, graph } from './audio.js';
 import { dyn, detectBeat } from './beat.js';
 import { spawnBurst, stepParticles, drawParticles, clearParticles } from './particles.js';
@@ -219,6 +219,88 @@ function outlineText(text,x,y,px){
   ctx.restore();
 }
 
+/* ---- per-word rendering ----
+   wrapFit hands back rows as plain strings, so to animate individual words we
+   have to walk the line's word segments back onto them. Segments carry their
+   trailing space and greedyWrap drops the space it broke on, which is the only
+   fiddly part. Returns null if the two don't reconcile (an ellipsized line,
+   say) so the caller can fall back to drawing whole rows. */
+function rowsToWords(rows, words){
+  const out=[];
+  let wi=0, off=0;
+  for(const row of rows){
+    const items=[];
+    let need=row.length;
+    while(need>0){
+      if(wi>=words.length) return null;
+      const seg=words[wi].text;
+      const take=Math.min(seg.length-off, need);
+      if(take<=0) return null;
+      items.push({time:words[wi].time, text:seg.substr(off,take)});
+      off+=take; need-=take;
+      if(off>=seg.length){ wi++; off=0; }
+    }
+    if(wi<words.length && words[wi].text[off]===' '){
+      off++;
+      if(off>=words[wi].text.length){ wi++; off=0; }
+    }
+    out.push(items);
+  }
+  return out;
+}
+
+// Draws one glyph run centred on cx, with its own scale/offset/alpha.
+function paintWord(text,cx,y,px,scale,dyOff,a,color){
+  if(a<=0.004 || !text) return;
+  ctx.save();
+  ctx.translate(cx,y+dyOff);
+  if(scale!==1) ctx.scale(scale,scale);
+  outlineText(text,0,0,px);
+  ctx.fillStyle=withAlpha(color,a);
+  ctx.fillText(text,0,0);
+  ctx.restore();
+}
+
+// Lays a row of word segments out left to right and hands each to `fx`.
+// Advances by the segment width (space included) but centres the glyphs on
+// their visible part, so trailing spaces don't drag the row off-centre.
+function layoutWordRow(items,y,px,fx){
+  const m=items.map(it=>{
+    const glyph=it.text.replace(/\s+$/,'');
+    return {time:it.time, glyph,
+            adv:ctx.measureText(it.text).width,
+            gw:ctx.measureText(glyph).width};
+  });
+  const last=m[m.length-1];
+  const visual=m.reduce((n,w)=>n+w.adv,0)-(last.adv-last.gw);
+  let x=W/2-visual/2;
+  for(const w of m){ fx(w, x+w.gw/2, y, px); x+=w.adv; }
+}
+
+/* Effects. Each gets the word, its centre, and decides scale/offset/alpha.
+   `t` is the offset-adjusted playback clock, so onsets line up with the audio. */
+const WORD_FX={
+  // Each word punches up as it lands, then settles.
+  pop(w,cx,y,px,t,hi,alpha){
+    const age=t-w.time;
+    if(age<0){ paintWord(w.glyph,cx,y,px,1,0,0.30*alpha,hi); return; }
+    const p=clamp(age/0.26,0,1);
+    paintWord(w.glyph,cx,y,px,1+0.20*Math.sin(p*Math.PI),0,alpha,hi);
+  },
+  // Words aren't there until sung — they fade up and settle into place.
+  reveal(w,cx,y,px,t,hi,alpha){
+    const age=t-w.time;
+    if(age<0) return;
+    const p=clamp(age/0.28,0,1);
+    paintWord(w.glyph,cx,y,px,1,(1-easeOut(p))*px*0.34,easeOut(p)*alpha,hi);
+  },
+  // Only the word being sung is lit; the rest of the line stays readable.
+  spotlight(w,cx,y,px,t,hi,alpha,cur){
+    const on=w.time===cur;
+    paintWord(w.glyph,cx,y,px,on?1.07:1,0,(on?1:0.30)*alpha,hi);
+  },
+};
+
 function drawLyrics(disp){
   const acc=THEMES[state.theme].accents;
   const font=LYRIC_FONTS[state.lyrFont]||LYRIC_FONTS.grotesk;
@@ -226,78 +308,134 @@ function drawLyrics(disp){
   const s=(state.lyrSize/100)*(font.scale||1);
   const dy=(state.lyrPos-50)*7;
   const maxW=W-200;
-  const yActive=1370+dy, yPrev=yActive-102*s, yNext=yActive+108*s;
+  const yActive=1370+dy;
   const slide=(1-easeOut(disp.animP))*46;
   const FAMILY=font.stack;
+  const ghostPx=34*s;
+
+  // Asking for bigger text has to buy more rows to put it on. Capped at two,
+  // a long line just shrank back to whatever fitted and the size slider did
+  // nothing at all above ~100%.
+  const maxRows = state.lyrSize>=115 ? 3 : 2;
+
+  // Approximated timings can't carry an effect honestly, so anything word-based
+  // degrades to a plain line rather than animating to a beat that isn't real.
+  const animKey = LYRIC_ANIMS[state.lyrAnim] ? state.lyrAnim : 'none';
+  const wordFxOk = LYRIC_ANIMS[animKey].word && !!disp.words && !disp.plain;
 
   ctx.save();
   ctx.textAlign='center';
   ctx.textBaseline='alphabetic';
   ctx.translate(0,slide);
 
+  // "One word only" replaces the whole stack rather than decorating it, so it
+  // short-circuits before any of the three-line layout is worked out.
+  if(animKey==='oneword' && wordFxOk){
+    let cur=null;
+    for(const w of disp.words){ if(w.time<=disp.t) cur=w; else break; }
+    if(cur){
+      const glyph=lyricCase(cur.text).trim();
+      if(glyph){
+        const fit=wrapFit(ctx,glyph,maxW,font.active,FAMILY,150*s,44*s,1);
+        const p=clamp((disp.t-cur.time)/0.22,0,1);
+        paintWord(fit.rows[0], W/2, yActive, fit.px, 1+0.16*Math.sin(p*Math.PI), 0, 1, hi);
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Lay the active line out first: how tall it turns out to be decides where
+  // the ghosts sit, so a three-row line pushes them out instead of colliding.
+  const act = disp.active
+    ? wrapFit(ctx,lyricCase(disp.active),maxW,font.active,FAMILY,54*s,30*s,maxRows)
+    : null;
+  const activeFont = act ? `${font.active} ${act.px}px ${FAMILY}` : null;
+  const lineH = act ? act.px*1.26 : 0;
+  const spread = act ? ((act.rows.length-1)/2)*lineH : 0;
+  // Keep the original spacing for the common one- and two-row cases; only
+  // push the ghosts further out when the active block actually needs it.
+  const yPrev = yActive - Math.max(102*s, spread + (act?act.px*0.85:0) + ghostPx*0.5);
+  const yNext = yActive + Math.max(108*s, spread + (act?act.px*0.35:0) + ghostPx*1.2);
+
   // previous line (ghosted) — shrinks to fit instead of cutting the line short
   if(disp.prev){
-    const prev=wrapFit(ctx,lyricCase(disp.prev),maxW,font.ghost,FAMILY,34*s,20*s,1);
+    const prev=wrapFit(ctx,lyricCase(disp.prev),maxW,font.ghost,FAMILY,ghostPx,20*s,1);
     outlineText(prev.rows[0], W/2, yPrev, prev.px);
     ctx.fillStyle='rgba(255,255,255,0.30)';
     ctx.fillText(prev.rows[0], W/2, yPrev);
   }
 
-  // active line — up to two rows, unless sweeping (single row keeps the
-  // progress clip simple and readable). Shrinks to fit before truncating.
-  if(disp.active){
+  if(act){
     const alpha=0.35+0.65*disp.animP;
-    if(disp.sweep){
-      // single row only (the fill-clip needs one line width), so it needs
-      // a lower floor than the two-row case to fit long lines without ellipsis
-      const {rows,px}=wrapFit(ctx,lyricCase(disp.active),maxW,font.active,FAMILY,54*s,20*s,1);
-      const text=rows[0];
-      const tw=ctx.measureText(text).width;
-      const x0=W/2-tw/2;
+    const {rows,px}=act;
+    ctx.font=activeFont;            // the ghost above re-set it
+    const rowY = ri => yActive + (ri-(rows.length-1)/2)*lineH;
+
+    // Segments have to be cased the same way the rows were, or the character
+    // walk won't line up. rowsToWords returns null if it still doesn't —
+    // an ellipsized line, say — and we fall through to plain rows.
+    const wordRows = (wordFxOk && WORD_FX[animKey])
+      ? rowsToWords(rows, disp.words.map(w=>({time:w.time, text:lyricCase(w.text)})))
+      : null;
+
+    if(wordRows){
+      let cur=-1;
+      for(const w of disp.words){ if(w.time<=disp.t) cur=w.time; else break; }
+      const fx=WORD_FX[animKey];
+      wordRows.forEach((items,ri)=>{
+        layoutWordRow(items, rowY(ri), px,
+          (w,cx,y,p)=>fx(w,cx,y,p,disp.t,hi,alpha,cur));
+      });
+    }else if(animKey==='sweep'){
       // Word-timed lines (enhanced LRC) sweep by measured character position;
       // line-timed ones can only stretch the whole line over its duration.
-      let fillW;
-      if(disp.chars!=null){
-        const whole=Math.min(text.length,Math.floor(disp.chars));
-        const nextCh=text.slice(whole,whole+1);
-        fillW=ctx.measureText(text.slice(0,whole)).width
-             +(nextCh?ctx.measureText(nextCh).width*(disp.chars-whole):0);
-        fillW=Math.min(fillW,tw);
-      }else{
-        fillW=tw*disp.progress;
-      }
-      // Outline once, under both passes — stroking inside the clip too would
-      // double its weight across the sung half of the line.
-      outlineText(text, W/2, yActive, px);
-      ctx.fillStyle=withAlpha(hi, 0.34*alpha);   // unsung
-      ctx.fillText(text, W/2, yActive);
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x0, yActive-px*1.1, fillW, px*1.5);
-      ctx.clip();
-      ctx.fillStyle=withAlpha(hi, alpha);        // sung
-      ctx.fillText(text, W/2, yActive);
-      ctx.restore();
+      const total=rows.reduce((n,r)=>n+r.length,0)+(rows.length-1);
+      // Characters still to reveal, spent row by row. greedyWrap drops the
+      // space it broke on, so each row consumes its length plus that space.
+      let left = disp.chars!=null ? disp.chars : disp.progress*total;
+      rows.forEach((row,ri)=>{
+        const y = rowY(ri);
+        const tw=ctx.measureText(row).width;
+        const x0=W/2-tw/2;
+        // Outline once, under both passes — stroking inside the clip too
+        // would double its weight across the sung part of the line.
+        outlineText(row, W/2, y, px);
+        ctx.fillStyle=withAlpha(hi, 0.42*alpha);   // unsung
+        ctx.fillText(row, W/2, y);
+
+        let fillW=0;
+        if(left>=row.length) fillW=tw;
+        else if(left>0){
+          const whole=Math.floor(left);
+          const nextCh=row.slice(whole,whole+1);
+          fillW=Math.min(tw, ctx.measureText(row.slice(0,whole)).width
+               +(nextCh?ctx.measureText(nextCh).width*(left-whole):0));
+        }
+        if(fillW>0){
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(x0, y-px*1.1, fillW, px*1.5);
+          ctx.clip();
+          ctx.fillStyle=withAlpha(hi, alpha);      // sung
+          ctx.fillText(row, W/2, y);
+          ctx.restore();
+        }
+        left-=row.length+1;
+      });
     }else{
-      const {rows,px}=wrapFit(ctx,lyricCase(disp.active),maxW,font.active,FAMILY,54*s,32*s,2);
-      const paint=(t,y)=>{
-        outlineText(t, W/2, y, px);
+      rows.forEach((row,ri)=>{
+        const y=rowY(ri);
+        outlineText(row, W/2, y, px);
         ctx.fillStyle=withAlpha(hi, alpha);
-        ctx.fillText(t, W/2, y);
-      };
-      if(rows.length===1){
-        paint(rows[0], yActive);
-      }else{
-        const gap=px*0.63;
-        paint(rows[0], yActive-gap);
-        paint(rows[1], yActive+gap);
-      }
+        ctx.fillText(row, W/2, y);
+      });
     }
   }
 
   // next line (ghosted) — shrinks to fit instead of cutting the line short
   if(disp.next){
-    const next=wrapFit(ctx,lyricCase(disp.next),maxW,font.ghost,FAMILY,34*s,20*s,1);
+    const next=wrapFit(ctx,lyricCase(disp.next),maxW,font.ghost,FAMILY,ghostPx,20*s,1);
     outlineText(next.rows[0], W/2, yNext, next.px);
     ctx.fillStyle='rgba(255,255,255,0.30)';
     ctx.fillText(next.rows[0], W/2, yNext);

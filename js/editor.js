@@ -30,7 +30,7 @@ const el = {};
 function cache(){
   ['lyrEditor','lyrEdList','lyrEdStatus','lyrEdClose','lyrEdStamp','lyrEdSyncBtn',
    'lyrEdClearTimes','lyrEdExport','lyrEdAdd','lyrEdPlay','lyrEdTime','lyrEdHint',
-   'lyrEdGrain','lyrEdStampLabel']
+   'lyrEdGrain','lyrEdStampLabel','lyrEdSeek','lyrEdSpeed']
     .forEach(id=>el[id]=$(id));
 }
 
@@ -276,6 +276,19 @@ export function paintPlayhead(){
   });
   rows.forEach((r,i)=>r.classList.toggle('playing',i===hit));
   el.lyrEdTime.textContent=fmtTime(audio.currentTime);
+  if(!scrubbing && audio.duration>0) el.lyrEdSeek.value=audio.currentTime/audio.duration*1000;
+}
+
+/* ---------------- transport ---------------- */
+
+let scrubbing=false;
+
+function setRate(r){
+  audio.playbackRate=r;
+  el.lyrEdSpeed.querySelectorAll('button')
+    .forEach(b=>b.classList.toggle('on',+b.dataset.rate===r));
+  // playbackRate does not shift the clock, so stamps stay true to the track
+  if(r!==1) status(`Playing at ${r}× — taps are still stamped at real time`);
 }
 
 /* ---------------- sync mode ---------------- */
@@ -394,6 +407,9 @@ export function moveEditorCursor(delta){ moveCursor(delta); }
 export function closeEditor(){
   if(!isEditorOpen()) return;
   setSyncing(false);
+  // Slow motion is a tapping aid, not a setting — leaving it on would play
+  // (and record) the whole track at half speed.
+  setRate(1);
   el.lyrEditor.hidden=true;
   clearTimeout(saveTimer);
   saveSync();
@@ -422,6 +438,22 @@ export function initEditor(){
   el.lyrEdPlay.addEventListener('click',()=>{
     if(audio.src) audio.paused?audio.play():audio.pause();
   });
+
+  // Jump straight to the part you're fixing instead of replaying from the top.
+  el.lyrEdSeek.addEventListener('input',()=>{
+    scrubbing=true;
+    if(audio.duration>0) el.lyrEdTime.textContent=fmtTime(el.lyrEdSeek.value/1000*audio.duration);
+  });
+  el.lyrEdSeek.addEventListener('change',()=>{
+    if(audio.duration>0) audio.currentTime=el.lyrEdSeek.value/1000*audio.duration;
+    scrubbing=false;
+    paintPlayhead();
+  });
+
+  // Fast sections are untappable at 1x; the clock is unaffected by rate, so
+  // slowing down costs nothing in accuracy.
+  el.lyrEdSpeed.querySelectorAll('button')
+    .forEach(b=>b.addEventListener('click',()=>setRate(+b.dataset.rate)));
 
   el.lyrEdClearTimes.addEventListener('click',()=>{
     if(!lyr.lines.length) return;

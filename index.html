@@ -83,12 +83,13 @@
       <div id="lyrStatus" class="hint" role="status" aria-live="polite"></div>
       <div class="slider-row">
         <div class="lbl"><span>Sync offset</span><span id="lyrOffVal">0.00 s</span></div>
-        <input type="range" id="lyrOff" min="-2000" max="2000" step="50" value="0" aria-label="Lyrics sync offset" autocomplete="off">
+        <input type="range" id="lyrOff" min="-3000" max="3000" step="50" value="0" aria-label="Lyrics sync offset" autocomplete="off">
       </div>
-      <label class="toggle">Karaoke sweep
-        <input type="checkbox" id="tSweep" autocomplete="off"><span class="sw2"></span>
-      </label>
-      <div class="hint">Follows word timings when the file has them (enhanced .lrc). Otherwise fills each line over its duration.</div>
+      <div class="field">
+        <label for="lyrAnim">Animation</label>
+        <select id="lyrAnim" autocomplete="off"></select>
+      </div>
+      <div id="lyrAnimHint" class="hint"></div>
       <button class="mini-btn" id="lyrEditBtn">Edit &amp; sync lyrics…</button>
       <button class="mini-btn" id="lrcFileBtn">Upload .lrc file</button>
       <input type="file" id="lrcInput" accept=".lrc,.txt,text/plain" hidden>
@@ -136,6 +137,20 @@
         <button data-mode="ring">Ring</button>
       </div>
       <div class="themes" id="themeRow" role="group" aria-label="Color theme"></div>
+      <div id="themeHint" class="hint"></div>
+      <div id="customColors" hidden>
+        <div class="cc-row">
+          <label for="cc0">Accents</label>
+          <input type="color" id="cc0" autocomplete="off" aria-label="Accent 1">
+          <input type="color" id="cc1" autocomplete="off" aria-label="Accent 2">
+          <input type="color" id="cc2" autocomplete="off" aria-label="Accent 3">
+        </div>
+        <div class="cc-row">
+          <label for="ccBg">Background</label>
+          <input type="color" id="ccBg" autocomplete="off" aria-label="Background colour">
+          <button class="mini-btn cc-grab" id="ccFromArt" title="Fill these from the cover art">From art</button>
+        </div>
+      </div>
     </div>
 
     <div class="sec">
@@ -204,7 +219,22 @@
         <button data-fps="30" class="on">30 fps</button>
         <button data-fps="60">60 fps</button>
       </div>
-      <div class="hint">Captures the 1080&times;1920 canvas itself, so the console, your cursor and any notifications stay out of the file. Plays from the start and stops at the end of the track. Records in real time — keep this tab visible.</div>
+      <label class="toggle">Record a section only
+        <input type="checkbox" id="tRecRange" autocomplete="off"><span class="sw2"></span>
+      </label>
+      <div id="recRangeRow" hidden>
+        <div class="rr-row">
+          <label for="recFrom">From</label>
+          <input type="text" id="recFrom" value="0:00" placeholder="1:25" autocomplete="off">
+          <button class="mini-btn rr-set" data-t="from" title="Use the current playhead">Set</button>
+        </div>
+        <div class="rr-row">
+          <label for="recTo">To</label>
+          <input type="text" id="recTo" value="" placeholder="end" autocomplete="off">
+          <button class="mini-btn rr-set" data-t="to" title="Use the current playhead">Set</button>
+        </div>
+      </div>
+      <div class="hint">Captures the 1080&times;1920 canvas itself, so the console, your cursor and any notifications stay out of the file. Records in real time — keep this tab visible.</div>
       <button id="cleanBtn" class="mini-btn">Clean screen</button>
       <div class="hint">Full-screen preview with the UI hidden. Tap anywhere to come back.</div>
     </div>
@@ -218,6 +248,10 @@
       <b>Space</b> play/pause &nbsp;·&nbsp; <b>M</b> mode &nbsp;·&nbsp; <b>T</b> theme &nbsp;·&nbsp; <b>L</b> lyrics &nbsp;·&nbsp; <b>[ ]</b> offset &nbsp;·&nbsp; <b>C</b> clean screen
     </footer>
   </aside>
+
+  <button id="panelResize" role="separator" aria-orientation="vertical"
+          aria-valuemin="240" aria-valuemax="640" aria-valuenow="300"
+          aria-label="Resize panel — drag, arrow keys, or double-click to reset" tabindex="0"></button>
 
   <main id="stage">
     <div id="phone"><canvas id="cv" width="1080" height="1920"></canvas></div>
@@ -257,6 +291,15 @@
         <button data-grain="word">Words</button>
       </div>
       <button id="lyrEdSyncBtn" class="mini-btn">Start syncing</button>
+    </div>
+
+    <div class="led-bar led-transport">
+      <input type="range" id="lyrEdSeek" min="0" max="1000" value="0" aria-label="Seek" autocomplete="off">
+      <div class="seg" id="lyrEdSpeed" role="group" aria-label="Playback speed">
+        <button data-rate="0.5">0.5&times;</button>
+        <button data-rate="0.75">0.75&times;</button>
+        <button data-rate="1" class="on">1&times;</button>
+      </div>
     </div>
 
     <button id="lyrEdStamp" class="led-stamp">

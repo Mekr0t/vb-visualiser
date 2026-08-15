@@ -1,12 +1,14 @@
 import { W, H } from './config.js';
 import { state } from './state.js';
+import { applyAutoPalette } from './palette.js';
 
-// Picks the cover art to display (custom upload wins if enabled) and
-// rebuilds the blurred album-art background to match
+// Picks the cover art to display (custom upload wins if enabled), rebuilds the
+// blurred album-art background, and re-derives the Auto theme from it.
 export function refreshArt(){
   const img = (state.useCustomArt && state.customArt) ? state.customArt : state.tagArt;
   state.art = img || null;
   if(img) buildArtBg(img); else state.artBgCanvas = null;
+  applyAutoPalette(img || null);
 }
 
 // Prerender a blurred cover-fit background from album art.

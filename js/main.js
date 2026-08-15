@@ -155,6 +155,20 @@ document.querySelectorAll('#modeSeg button').forEach(b=>b.addEventListener('clic
 document.querySelectorAll('#modeSeg button')
   .forEach(b=>b.classList.toggle('on',b.dataset.mode===state.mode));
 
+// Mode stays clickable while the visualiser is off — you may well be setting
+// it up before switching back on — but it's dimmed to show it isn't doing
+// anything right now.
+function paintVisualiser(){
+  $('tVisualiser').checked=state.visualiser;
+  $('modeSeg').classList.toggle('inert',!state.visualiser);
+  paintSectionSummaries();
+}
+$('tVisualiser').addEventListener('change',e=>{
+  state.visualiser=e.target.checked;
+  paintVisualiser();
+});
+paintVisualiser();
+
 const themeRow=$('themeRow');
 Object.entries(THEMES).forEach(([key,t])=>{
   const b=document.createElement('button');
@@ -587,6 +601,11 @@ document.addEventListener('keydown',e=>{
     $('tLyrics').checked=state.lyrics;
     queueSavePrefs();
   }
+  else if(e.key==='v'||e.key==='V'){
+    state.visualiser=!state.visualiser;
+    paintVisualiser();
+    queueSavePrefs();
+  }
   else if(e.key==='['){ nudgeOffset(-100); }
   else if(e.key===']'){ nudgeOffset(+100); }
   else if(e.key==='c'||e.key==='C'){
@@ -613,7 +632,7 @@ function paintSectionSummaries(){
   $('sumLyrStyle').textContent=`${f?f.label:''} · ${state.lyrSize}%`;
   const t=THEMES[state.theme];
   const mode=state.mode.charAt(0).toUpperCase()+state.mode.slice(1);
-  $('sumVisuals').textContent=`${mode} · ${t?t.label:''}`;
+  $('sumVisuals').textContent=`${state.visualiser?mode:'Off'} · ${t?t.label:''}`;
   $('sumBg').textContent = state.videoBg ? 'Video'
     : state.customBg ? 'Image'
     : state.artBg ? 'Album art'

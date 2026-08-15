@@ -601,9 +601,14 @@ function frame(now){
     ctx.fillRect(-80,-80,W+160,H+160);
   }
 
-  if(state.mode==='bars') drawBars(L.bars);
-  else if(state.mode==='orbit') drawOrbit(L.orbit);
-  else drawRing(L.ring);
+  // Switched off leaves background + lyrics + overlays — the plain lyric-video
+  // look. Particles and flash keep their own toggles and still fire from where
+  // the visual would have been.
+  if(state.visualiser){
+    if(state.mode==='bars') drawBars(L.bars);
+    else if(state.mode==='orbit') drawOrbit(L.orbit);
+    else drawRing(L.ring);
+  }
 
   if(state.particles && fx) drawParticles(ctx);
   if(lyricsOn){

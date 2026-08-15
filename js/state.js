@@ -3,6 +3,7 @@ import { reduceMotion } from './config.js';
 // Single shared app state, mutated by UI bindings and audio/asset loaders.
 export const state = {
   mode:'bars', theme:'studio',
+  visualiser:true,     // false = no spectrum at all, just background + lyrics + overlays
   flash:true, particles:!reduceMotion, shake:false, card:true,
   artBg:false, customBg:false, wm:true,
   lyrics:true,         // master "show lyrics" switch (only draws when lyrics are loaded)

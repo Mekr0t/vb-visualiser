@@ -20,7 +20,7 @@ import { state } from './state.js';
 const KEY='vb.prefs.v1';
 
 const KEYS=[
-  'mode','theme','flash','particles','shake','card','artBg','wm','safe','lyrics',
+  'mode','theme','visualiser','flash','particles','shake','card','artBg','wm','safe','lyrics',
   'sensV','bgDarkness','shakeIntensity','wmText','recFps','panelW',
   'lyrFont','lyrSize','lyrPos','lyrOutline','lyrColor','lyrThemeColor','lyrCaps','lyrAnim',
   'customAccents','customBgColor','openSections'

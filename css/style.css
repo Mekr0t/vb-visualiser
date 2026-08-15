@@ -239,6 +239,9 @@ input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:3
 .seg button:hover{color:var(--text)}
 .seg button.on{background:var(--accent);color:var(--accent-ink);font-weight:700}
 .seg button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+/* Still usable — you may be picking a mode before switching back on — just
+   visibly not in effect right now. */
+.seg.inert{opacity:.45}
 
 .themes{display:flex;gap:6px;flex-wrap:wrap}
 .theme-btn{

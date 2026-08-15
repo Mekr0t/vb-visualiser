@@ -25,7 +25,9 @@ exists only to mark the project as `"type": "module"` for tooling.
   Drag & drop routes by file type: audio loads as the track, images become
   the custom background, `.lrc`/`.txt` become lyrics.
 - **Three modes** — Bars, Orbit (spectrum around rotating cover disc),
-  Ring (waveform).
+  Ring (waveform) — or **off** entirely (`V`), leaving background + lyrics +
+  overlays for the plain lyric-video look. Beat flash and particles keep
+  their own toggles and still fire from where the visual would have been.
 - **Six themes** — Studio (default), Neon, Ember, Soda, plus two that aren't
   fixed. **Auto** derives a palette from the cover art: it downscales the
   image, throws away near-black, near-white and near-grey pixels (album art
@@ -161,6 +163,7 @@ exists only to mark the project as `"type": "module"` for tooling.
 |---|---|
 | Space | Play / pause |
 | M | Cycle visual mode |
+| V | Toggle the visualiser on / off |
 | T | Cycle theme |
 | L | Toggle lyrics |
 | Enter | Stamp the current line / word (lyrics editor) |

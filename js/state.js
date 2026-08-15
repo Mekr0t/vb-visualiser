@@ -24,6 +24,9 @@ export const state = {
   wmText:'VB', title:'', artist:'',
   fileName:'',         // audio file name — keys the hand-sync autosave
   panelW:300,          // console width in px (240–640), dragged by the handle
+  // Which console sections are expanded. Track/Playback/Lyrics are the ones
+  // you touch every session; the rest stay folded until wanted.
+  openSections:['sec-track','sec-playback','sec-lyrics'],
   recFps:30,           // 30 | 60, capture rate for the video export
   recRange:false,      // true = export only recFrom..recTo instead of the whole track
   recFrom:0, recTo:0,  // seconds

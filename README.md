@@ -133,6 +133,17 @@ exists only to mark the project as `"type": "module"` for tooling.
 - **Resizable console (new)** — drag the panel edge (240–640 px), or focus
   it and use arrow keys; double-click resets. Width persists. The preview
   sizes itself from `--panel-w`, so the 9:16 frame tracks the drag.
+- **Collapsible sections (new)** — eleven `<details>` groups rather than one
+  unbroken scroll of ~60 controls (3400 px fully expanded, 720 px folded).
+  Track, Playback and Lyrics open by default; which are open persists.
+  Native `<summary>` so keyboard and screen-reader behaviour comes free.
+  A folded section still shows what's set inside it where that isn't
+  obvious from the canvas — *Visuals* reads "Ring · Ember", *Lyrics style*
+  "Bebas · 130%", *Background* which layer is winning.
+  Regrouped along the way: all three background types sit together instead
+  of being split across two sections, beat sensitivity moved next to the
+  things it drives, and the old catch-all "Layers" became *Beat reactions*
+  and *Overlays*.
 - **Settings stick (new)** — mode, theme, layers, sliders, watermark text,
   lyric styling and the capture frame rate are remembered on the device, so
   you set your handle once rather than every session. Deliberately *not*

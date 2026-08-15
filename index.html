@@ -42,8 +42,9 @@
       <div class="tagline">9:16 music visuals for TikTok &amp; Reels</div>
     </div>
 
-    <div class="sec">
-      <div class="sec-label">Track</div>
+    <details class="sec" id="sec-track" open>
+      <summary class="sec-label">Track</summary>
+      <div class="sec-body">
       <div id="dropzone" tabindex="0" role="button" aria-label="Choose an audio file">
         <strong>Drop MP3 / WAV anywhere</strong><br>or tap to choose a file
       </div>
@@ -57,10 +58,12 @@
         <label for="artistInput">Artist</label>
         <input type="text" id="artistInput" placeholder="Artist" autocomplete="off">
       </div>
-    </div>
+      </div>
+    </details>
 
-    <div class="sec">
-      <div class="sec-label">Playback</div>
+    <details class="sec" id="sec-playback" open>
+      <summary class="sec-label">Playback</summary>
+      <div class="sec-body">
       <div class="transport">
         <button id="playBtn" aria-label="Play">
           <svg id="iconPlay" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
@@ -72,10 +75,12 @@
         </div>
       </div>
       <div id="status" role="status" aria-live="polite"></div>
-    </div>
+      </div>
+    </details>
 
-    <div class="sec">
-      <div class="sec-label">Lyrics</div>
+    <details class="sec" id="sec-lyrics" open>
+      <summary class="sec-label">Lyrics</summary>
+      <div class="sec-body">
       <label class="toggle">Show lyrics
         <input type="checkbox" id="tLyrics" checked autocomplete="off"><span class="sw2"></span>
       </label>
@@ -96,10 +101,12 @@
       <button class="mini-btn" id="lrcPasteBtn">Paste lyrics / LRC</button>
       <textarea id="lrcPasteArea" hidden placeholder="[00:12.00] First line…&#10;[00:15.40] Second line…&#10;(plain text works too — timing gets approximated)"></textarea>
       <button class="mini-btn" id="lrcApplyBtn" hidden>Apply pasted lyrics</button>
-    </div>
+      </div>
+    </details>
 
-    <div class="sec">
-      <div class="sec-label">Lyrics style</div>
+    <details class="sec" id="sec-lyrstyle">
+      <summary class="sec-label">Lyrics style <span class="sec-sum" id="sumLyrStyle"></span></summary>
+      <div class="sec-body">
       <div class="field">
         <label for="lyrFont">Font</label>
         <select id="lyrFont" autocomplete="off"></select>
@@ -127,10 +134,12 @@
       <label class="toggle">ALL CAPS
         <input type="checkbox" id="tLyrCaps" autocomplete="off"><span class="sw2"></span>
       </label>
-    </div>
+      </div>
+    </details>
 
-    <div class="sec">
-      <div class="sec-label">Look</div>
+    <details class="sec" id="sec-visuals">
+      <summary class="sec-label">Visuals <span class="sec-sum" id="sumVisuals"></span></summary>
+      <div class="sec-body">
       <div class="seg" id="modeSeg" role="group" aria-label="Visual mode">
         <button data-mode="bars" class="on">Bars</button>
         <button data-mode="orbit">Orbit</button>
@@ -151,10 +160,12 @@
           <button class="mini-btn cc-grab" id="ccFromArt" title="Fill these from the cover art">From art</button>
         </div>
       </div>
-    </div>
+      </div>
+    </details>
 
-    <div class="sec">
-      <div class="sec-label">Layers</div>
+    <details class="sec" id="sec-beat">
+      <summary class="sec-label">Beat reactions</summary>
+      <div class="sec-body">
       <label class="toggle">Beat flash
         <input type="checkbox" id="tFlash" checked autocomplete="off"><span class="sw2"></span>
       </label>
@@ -168,17 +179,24 @@
         <div class="lbl"><span>Shake intensity</span><span id="shakeVal">50%</span></div>
         <input type="range" id="shakeInt" min="0" max="100" value="50" aria-label="Shake intensity" autocomplete="off">
       </div>
+      <div class="slider-row">
+        <div class="lbl"><span>Beat sensitivity</span><span id="sensVal">60%</span></div>
+        <input type="range" id="sens" min="0" max="100" value="60" aria-label="Beat sensitivity" autocomplete="off">
+      </div>
+      <div class="hint">Sensitivity decides how many beats are detected; everything above reacts to them.</div>
+      <label class="toggle">Safe mode
+        <input type="checkbox" id="tSafe" autocomplete="off"><span class="sw2"></span>
+      </label>
+      <div class="hint">Safe mode turns off particles, shake and glow for weaker machines.</div>
+      </div>
+    </details>
+
+    <details class="sec" id="sec-overlays">
+      <summary class="sec-label">Overlays</summary>
+      <div class="sec-body">
       <label class="toggle">Song card
         <input type="checkbox" id="tCard" checked autocomplete="off"><span class="sw2"></span>
       </label>
-      <label class="toggle">Album-art background
-        <input type="checkbox" id="tArtBg" autocomplete="off"><span class="sw2"></span>
-      </label>
-      <div class="slider-row">
-        <div class="lbl"><span>Background darkness</span><span id="bgDarkVal">50%</span></div>
-        <input type="range" id="bgDark" min="0" max="150" value="50" aria-label="Background darkness" autocomplete="off">
-      </div>
-      <div class="hint">Beat flash briefly brightens the background image.</div>
       <label class="toggle">Watermark
         <input type="checkbox" id="tWm" checked autocomplete="off"><span class="sw2"></span>
       </label>
@@ -186,18 +204,21 @@
         <label for="wmInput">Watermark text</label>
         <input type="text" id="wmInput" value="VB" autocomplete="off">
       </div>
-      <div class="slider-row">
-        <div class="lbl"><span>Beat sensitivity</span><span id="sensVal">60%</span></div>
-        <input type="range" id="sens" min="0" max="100" value="60" aria-label="Beat sensitivity" autocomplete="off">
       </div>
-      <label class="toggle">Safe mode
-        <input type="checkbox" id="tSafe" autocomplete="off"><span class="sw2"></span>
-      </label>
-      <div class="hint">Safe mode turns off particles, shake and glow for weaker machines.</div>
-    </div>
+    </details>
 
-    <div class="sec">
-      <div class="sec-label">Assets</div>
+    <details class="sec" id="sec-bg">
+      <summary class="sec-label">Background <span class="sec-sum" id="sumBg"></span></summary>
+      <div class="sec-body">
+      <div class="hint">Topmost enabled layer wins: video, then image, then album art.</div>
+      <label class="toggle">Album-art background
+        <input type="checkbox" id="tArtBg" autocomplete="off"><span class="sw2"></span>
+      </label>
+      <div class="slider-row">
+        <div class="lbl"><span>Darkness</span><span id="bgDarkVal">50%</span></div>
+        <input type="range" id="bgDark" min="0" max="150" value="50" aria-label="Background darkness" autocomplete="off">
+      </div>
+      <div class="hint">Applies to whichever background is showing. Beat flash briefly brightens it.</div>
       <label class="toggle">Custom background
         <input type="checkbox" id="tCustomBg" autocomplete="off"><span class="sw2"></span>
       </label>
@@ -252,8 +273,13 @@
         </div>
         <button class="mini-btn" id="vidFrameReset">Reset framing</button>
       </div>
-      <div class="hint">Loops silently behind everything, following the track's play, pause and seek. Sits above the image background when both are on.</div>
+      <div class="hint">Loops silently, following the track's play, pause and seek.</div>
+      </div>
+    </details>
 
+    <details class="sec" id="sec-cover">
+      <summary class="sec-label">Cover art</summary>
+      <div class="sec-body">
       <label class="toggle">Custom album cover
         <input type="checkbox" id="tCoverArt" autocomplete="off"><span class="sw2"></span>
       </label>
@@ -279,10 +305,12 @@
         <button class="mini-btn" id="coverFrameReset">Reset framing</button>
       </div>
       <div class="hint">Framing applies to the song card, the Orbit disc and the blurred album-art background.</div>
-    </div>
+      </div>
+    </details>
 
-    <div class="sec">
-      <div class="sec-label">Record</div>
+    <details class="sec" id="sec-export">
+      <summary class="sec-label">Export</summary>
+      <div class="sec-body">
       <button id="recBtn">Record video</button>
       <div id="recStatus" class="hint" role="status" aria-live="polite"></div>
       <div class="seg" id="fpsSeg" role="group" aria-label="Frame rate">
@@ -307,12 +335,16 @@
       <div class="hint">Captures the 1080&times;1920 canvas itself, so the console, your cursor and any notifications stay out of the file. Records in real time — keep this tab visible.</div>
       <button id="cleanBtn" class="mini-btn">Clean screen</button>
       <div class="hint">Full-screen preview with the UI hidden. Tap anywhere to come back.</div>
-    </div>
+      </div>
+    </details>
 
-    <div class="sec">
+    <details class="sec" id="sec-app">
+      <summary class="sec-label">App</summary>
+      <div class="sec-body">
       <button class="mini-btn" id="resetPrefsBtn">Reset settings to defaults</button>
       <div class="hint">Look, layers and lyric styling are remembered on this device. Track details, uploads and lyric sync offset are not.</div>
-    </div>
+      </div>
+    </details>
 
     <footer>
       <b>Space</b> play/pause &nbsp;·&nbsp; <b>M</b> mode &nbsp;·&nbsp; <b>T</b> theme &nbsp;·&nbsp; <b>L</b> lyrics &nbsp;·&nbsp; <b>[ ]</b> offset &nbsp;·&nbsp; <b>C</b> clean screen

@@ -23,7 +23,7 @@ const KEYS=[
   'mode','theme','flash','particles','shake','card','artBg','wm','safe','lyrics',
   'sensV','bgDarkness','shakeIntensity','wmText','recFps','panelW',
   'lyrFont','lyrSize','lyrPos','lyrOutline','lyrColor','lyrThemeColor','lyrCaps','lyrAnim',
-  'customAccents','customBgColor'
+  'customAccents','customBgColor','openSections'
 ];
 
 const isHex=v=>typeof v==='string' && /^#[0-9a-f]{6}$/i.test(v);
@@ -40,6 +40,9 @@ const VALID={
   lyrColor:      isHex,
   customBgColor: isHex,
   customAccents: v=>Array.isArray(v) && v.length===3 && v.every(isHex),
+  // Ids only; unknown ones are harmless (they just match no section) but a
+  // non-array here would break the open/closed pass on boot.
+  openSections:  v=>Array.isArray(v) && v.every(s=>typeof s==='string'),
   wmText:        v=>typeof v==='string' && v.length<=40,
   recFps:        v=>v===30||v===60,
   panelW:        num(240,640),

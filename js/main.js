@@ -147,6 +147,7 @@ function setMode(m){
   state.mode=m;
   document.querySelectorAll('#modeSeg button').forEach(b=>b.classList.toggle('on',b.dataset.mode===m));
   queueSavePrefs();
+  paintSectionSummaries();   // buttons don't fire the console's input/change hook
 }
 document.querySelectorAll('#modeSeg button').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.mode)));
 // The markup hardcodes Bars as active; repaint for a saved mode. Painting
@@ -189,6 +190,7 @@ function setTheme(k){
   buildSpokeColors();
   paintThemes();
   queueSavePrefs();
+  paintSectionSummaries();
 }
 
 /* --- custom theme pickers --- */
@@ -593,6 +595,31 @@ document.addEventListener('keydown',e=>{
   else if(e.key==='Escape') exitClean();
 });
 
+/* ---------------- collapsible sections ---------------- */
+const sections=[...document.querySelectorAll('#console details.sec')];
+sections.forEach(d=>{
+  d.open=state.openSections.includes(d.id);
+  d.addEventListener('toggle',()=>{
+    state.openSections=sections.filter(x=>x.open).map(x=>x.id);
+    queueSavePrefs();
+  });
+});
+
+// A folded section should still say what's set inside it, or folding just
+// hides information. Only for the ones where the answer isn't obvious from
+// the canvas at a glance.
+function paintSectionSummaries(){
+  const f=LYRIC_FONTS[state.lyrFont];
+  $('sumLyrStyle').textContent=`${f?f.label:''} · ${state.lyrSize}%`;
+  const t=THEMES[state.theme];
+  const mode=state.mode.charAt(0).toUpperCase()+state.mode.slice(1);
+  $('sumVisuals').textContent=`${mode} · ${t?t.label:''}`;
+  $('sumBg').textContent = state.videoBg ? 'Video'
+    : state.customBg ? 'Image'
+    : state.artBg ? 'Album art'
+    : 'None';
+}
+
 /* ---------------- resizable console ---------------- */
 const PANEL_MIN=240, PANEL_MAX=640, PANEL_DEFAULT=300;
 const resizer=$('panelResize');
@@ -642,8 +669,10 @@ resizer.addEventListener('keydown',e=>{
 // One delegated pair beats threading a save call through twenty handlers:
 // every control in the panel is an input/select/checkbox, and the save is
 // debounced so dragging a slider doesn't hammer localStorage.
-$('console').addEventListener('input',queueSavePrefs);
-$('console').addEventListener('change',queueSavePrefs);
+const onConsoleEdit=()=>{ queueSavePrefs(); paintSectionSummaries(); };
+$('console').addEventListener('input',onConsoleEdit);
+$('console').addEventListener('change',onConsoleEdit);
+paintSectionSummaries();
 
 // The pagehide save below would otherwise write the current settings straight
 // back out as the page unloads, quietly undoing the reset.

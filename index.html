@@ -203,12 +203,82 @@
       </label>
       <button class="mini-btn" id="bgBtn">Upload background image</button>
       <input type="file" id="bgInput" accept="image/*" hidden>
+      <div class="framing" id="bgFrame" hidden>
+        <div class="seg fit-seg" id="bgFitSeg" role="group" aria-label="Background fit">
+          <button data-fit="cover" class="on">Fill</button>
+          <button data-fit="contain">Fit whole</button>
+        </div>
+        <div class="slider-row">
+          <div class="lbl"><span>Zoom</span><span id="bgZoomVal">100%</span></div>
+          <input type="range" id="bgZoom" min="100" max="400" value="100" aria-label="Background zoom" autocomplete="off">
+        </div>
+        <div class="slider-row">
+          <div class="lbl"><span>Move across</span><span id="bgXVal">0</span></div>
+          <input type="range" id="bgX" min="-100" max="100" value="0" aria-label="Background horizontal position" autocomplete="off">
+        </div>
+        <div class="slider-row">
+          <div class="lbl"><span>Move up / down</span><span id="bgYVal">0</span></div>
+          <input type="range" id="bgY" min="-100" max="100" value="0" aria-label="Background vertical position" autocomplete="off">
+        </div>
+        <button class="mini-btn" id="bgFrameReset">Reset framing</button>
+      </div>
+      <label class="toggle">Video background
+        <input type="checkbox" id="tVideoBg" autocomplete="off"><span class="sw2"></span>
+      </label>
+      <button class="mini-btn" id="vidBtn">Upload video</button>
+      <input type="file" id="vidInput" accept="video/*" hidden>
+      <div id="vidStatus" class="hint" role="status" aria-live="polite"></div>
+      <div class="framing" id="vidFrameCtl" hidden>
+        <div class="seg fit-seg" id="vidFitSeg" role="group" aria-label="Video fit">
+          <button data-fit="cover" class="on">Fill</button>
+          <button data-fit="contain">Fit whole</button>
+        </div>
+        <div class="slider-row">
+          <div class="lbl"><span>Zoom</span><span id="vidZoomVal">100%</span></div>
+          <input type="range" id="vidZoom" min="100" max="400" value="100" aria-label="Video zoom" autocomplete="off">
+        </div>
+        <div class="slider-row">
+          <div class="lbl"><span>Move across</span><span id="vidXVal">0</span></div>
+          <input type="range" id="vidX" min="-100" max="100" value="0" aria-label="Video horizontal position" autocomplete="off">
+        </div>
+        <div class="slider-row">
+          <div class="lbl"><span>Move up / down</span><span id="vidYVal">0</span></div>
+          <input type="range" id="vidY" min="-100" max="100" value="0" aria-label="Video vertical position" autocomplete="off">
+        </div>
+        <div class="seg fit-seg" id="vidRateSeg" role="group" aria-label="Video speed">
+          <button data-rate="0.25">0.25&times;</button>
+          <button data-rate="0.5">0.5&times;</button>
+          <button data-rate="1" class="on">1&times;</button>
+        </div>
+        <button class="mini-btn" id="vidFrameReset">Reset framing</button>
+      </div>
+      <div class="hint">Loops silently behind everything, following the track's play, pause and seek. Sits above the image background when both are on.</div>
+
       <label class="toggle">Custom album cover
         <input type="checkbox" id="tCoverArt" autocomplete="off"><span class="sw2"></span>
       </label>
       <button class="mini-btn" id="coverBtn">Upload cover art</button>
       <input type="file" id="coverInput" accept="image/*" hidden>
-      <div class="hint">Replaces the track's cover art on the song card and Orbit disc.</div>
+      <div class="framing" id="coverFrameCtl" hidden>
+        <div class="seg fit-seg" id="coverFitSeg" role="group" aria-label="Cover fit">
+          <button data-fit="cover" class="on">Fill</button>
+          <button data-fit="contain">Fit whole</button>
+        </div>
+        <div class="slider-row">
+          <div class="lbl"><span>Zoom</span><span id="coverZoomVal">100%</span></div>
+          <input type="range" id="coverZoom" min="100" max="400" value="100" aria-label="Cover zoom" autocomplete="off">
+        </div>
+        <div class="slider-row">
+          <div class="lbl"><span>Move across</span><span id="coverXVal">0</span></div>
+          <input type="range" id="coverX" min="-100" max="100" value="0" aria-label="Cover horizontal position" autocomplete="off">
+        </div>
+        <div class="slider-row">
+          <div class="lbl"><span>Move up / down</span><span id="coverYVal">0</span></div>
+          <input type="range" id="coverY" min="-100" max="100" value="0" aria-label="Cover vertical position" autocomplete="off">
+        </div>
+        <button class="mini-btn" id="coverFrameReset">Reset framing</button>
+      </div>
+      <div class="hint">Framing applies to the song card, the Orbit disc and the blurred album-art background.</div>
     </div>
 
     <div class="sec">

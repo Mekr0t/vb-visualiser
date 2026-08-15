@@ -277,6 +277,15 @@ input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:3
 .mini-btn:hover{background:#262932;border-color:rgba(255,255,255,.16)}
 .mini-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 
+/* Framing controls, indented under the upload they belong to */
+.framing[hidden]{display:none}
+.framing{
+  display:flex;flex-direction:column;gap:9px;
+  padding:10px 0 4px 10px;
+  border-left:2px solid var(--line);
+}
+.fit-seg button{min-height:32px;font-size:12px}
+
 .slider-row{display:flex;flex-direction:column;gap:6px}
 .slider-row .lbl{display:flex;justify-content:space-between;font-size:12px;color:var(--dim)}
 

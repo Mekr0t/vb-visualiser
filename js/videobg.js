@@ -1,0 +1,93 @@
+import { state } from './state.js';
+import { audio } from './audio.js';
+
+/*
+  Video background.
+
+  Just a <video> kept off-screen and blitted into the canvas each frame, which
+  means it needs nothing special from the recorder — captureStream is already
+  reading the canvas, so whatever lands there lands in the export.
+
+  Three rules it can't break:
+  - always muted. The track is the audio; a second source would be recorded on
+    top of it.
+  - always follows the audio's transport. Play, pause and seek all mirror
+    across, so a take started twice produces the same frames both times.
+  - never blocks. A video that won't decode leaves the previous background
+    alone and says so, rather than dropping the stage to black.
+*/
+
+export const video = document.createElement('video');
+video.muted = true;            // non-negotiable — see above
+video.loop = true;
+video.playsInline = true;
+video.preload = 'auto';
+
+let url = null;
+let statusFn = () => {};
+export function onVideoStatus(fn){ statusFn = fn; }
+
+// True once there's a decoded frame to draw. Anything earlier would paint a
+// blank rectangle over whatever background was already working.
+export function videoReady(){
+  return !!(state.videoBg && video.readyState >= 2 && video.videoWidth > 0);
+}
+
+export function loadVideo(file, done){
+  if(!file) return;
+  const next = URL.createObjectURL(file);
+  const cleanup = () => { if(url) URL.revokeObjectURL(url); url = next; };
+
+  video.onloadeddata = () => {
+    cleanup();
+    state.videoBg = true;
+    video.playbackRate = state.vidRate;
+    syncToAudio();
+    statusFn(`${video.videoWidth}×${video.videoHeight} · ${fmt(video.duration)}`);
+    if(done) done();
+  };
+  video.onerror = () => {
+    URL.revokeObjectURL(next);
+    statusFn(`Couldn't decode "${file.name}" — try MP4 (H.264) or WebM`, true);
+  };
+  video.src = next;
+  video.load();
+}
+
+function fmt(s){
+  if(!isFinite(s)) return '?';
+  s = Math.max(0, Math.floor(s));
+  return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
+}
+
+export function clearVideo(){
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+  if(url){ URL.revokeObjectURL(url); url = null; }
+  state.videoBg = false;
+  statusFn('');
+}
+
+export function setVideoRate(r){
+  state.vidRate = r;
+  if(video.src) video.playbackRate = r;
+}
+
+// Mirrors the audio's position onto the video. Modulo its own duration, since
+// a 6-second loop behind a 3-minute song has wrapped many times over.
+function syncToAudio(){
+  if(!video.src || !isFinite(video.duration) || video.duration <= 0) return;
+  const t = (audio.currentTime || 0) % video.duration;
+  if(Math.abs(video.currentTime - t) > 0.35) video.currentTime = t;
+  if(!audio.paused) video.play().catch(()=>{});
+}
+
+export function initVideoBg(){
+  audio.addEventListener('play', ()=>{ if(state.videoBg) video.play().catch(()=>{}); });
+  audio.addEventListener('pause', ()=>video.pause());
+  // Seeking is where drift would otherwise show, and it's also how a recording
+  // starts — so this is what makes two takes of the same range identical.
+  audio.addEventListener('seeked', syncToAudio);
+  audio.addEventListener('emptied', ()=>video.pause());
+}

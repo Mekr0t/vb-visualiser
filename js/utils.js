@@ -69,19 +69,51 @@ export function wrapFit(c,text,maxW,weight,family,startPx,minPx,maxRows){
   return {rows:[ellip(c,text,maxW)], px:minPx};
 }
 
-// Draws img filling the x/y/w/h box, cropping the overflow instead of
-// stretching it — cover art is often not square and squashing it looks awful.
-// Callers clip to whatever shape they want first (rounded rect, circle…).
+// Draws img into the x/y/w/h box under an explicit framing, never stretching:
+//   fit   'cover'   fill the box, crop what overflows
+//         'contain' fit the whole image in, leaving gaps
+//   zoom  1 = exactly that fit, higher crops in further
+//   ox/oy -1..1 pan, 0 = centred. Positive moves the *view* toward the right
+//         and bottom of the picture — i.e. +1 shows its right/bottom edge,
+//         which is what dragging a slider rightwards is expected to do.
+// Panning is limited to the overflow on each axis, so you can't drag the image
+// off its own edge and open a gap you didn't ask for.
+export function drawImageFramed(c,img,x,y,w,h,frame){
+  // A <video>'s .width/.height are its *attributes* — usually 0 — so the
+  // intrinsic size has to come from videoWidth/naturalWidth first or every
+  // video would be framed against a zero-sized source.
+  const iw=img.videoWidth || img.naturalWidth || img.width;
+  const ih=img.videoHeight || img.naturalHeight || img.height;
+  if(!iw || !ih) return;
+  const f=frame||{};
+  const fit=f.fit==='contain'
+    ? Math.min(w/iw, h/ih)
+    : Math.max(w/iw, h/ih);
+  const s=fit*(f.zoom||1);
+  const dw=iw*s, dh=ih*s;
+  const slackX=Math.max(0,(dw-w)/2), slackY=Math.max(0,(dh-h)/2);
+  c.drawImage(img,
+    x+(w-dw)/2 - (f.ox||0)*slackX,
+    y+(h-dh)/2 - (f.oy||0)*slackY,
+    dw, dh);
+}
+
+// Plain centred cover-fit — the default framing.
 export function drawImageCover(c,img,x,y,w,h){
-  const s=Math.max(w/img.width, h/img.height);
-  const dw=img.width*s, dh=img.height*s;
-  c.drawImage(img, x+(w-dw)/2, y+(h-dh)/2, dw, dh);
+  drawImageFramed(c,img,x,y,w,h,null);
 }
 
 // Browsers leave file.type empty for plenty of legitimate audio files
 // (.m4a, .flac, .opus on some platforms), so fall back to the extension.
 const AUDIO_EXT=/\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|weba|webm|aiff?)$/i;
 export const isAudioFile = f => !!f && (f.type.startsWith('audio') || AUDIO_EXT.test(f.name));
+
+// .webm and .ogg are both containers — they can hold either. Trust the MIME
+// type when the browser gives us one, and only guess from the extension when
+// it doesn't. Callers test video first, since that's the ambiguous direction.
+const VIDEO_EXT=/\.(mp4|mov|m4v|webm|mkv|ogv)$/i;
+export const isVideoFile = f => !!f &&
+  (f.type ? f.type.startsWith('video') : VIDEO_EXT.test(f.name));
 
 export function fmtTime(s){
   if(!isFinite(s)) return '0:00';

@@ -1,8 +1,9 @@
 import { THEMES, MODES, LYRIC_FONTS, LYRIC_ANIMS } from './config.js';
 import { state } from './state.js';
-import { $, loadImageFile, fmtTime, isAudioFile } from './utils.js';
+import { $, loadImageFile, fmtTime, isAudioFile, isVideoFile } from './utils.js';
+import { video, videoReady, loadVideo, setVideoRate, initVideoBg, onVideoStatus } from './videobg.js';
 import { audio, graph, ensureAudioGraph, loadFile, setStatus } from './audio.js';
-import { buildCustomBg, refreshArt } from './assets.js';
+import { buildCustomBg, refreshArt, reframeBackgrounds } from './assets.js';
 import { onPaletteChange } from './palette.js';
 import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, openLyricsModal, closeLyricsModal, runModalSearch, lyrStatus, restoreSync, saveSync, onLyricsChange, wordsFullyTimed } from './lyrics.js';
 import { initEditor, openEditor, closeEditor, isEditorOpen, stampCursor, paintPlayhead, moveEditorCursor } from './editor.js';
@@ -75,10 +76,13 @@ document.addEventListener('drop',e=>{
   if(!f) return;
   // Route by what the file actually is. Anything unrecognised says so rather
   // than disappearing into a silent early return.
+  // Video is tested before audio: .webm and .ogg are containers that can hold
+  // either, and the audio extension list claims them.
   if(/\.(lrc|txt)$/i.test(f.name)) ingestLrcFile(f);
+  else if(isVideoFile(f)) useAsVideoBg(f);
   else if(isAudioFile(f)) handleTrackFile(f);
   else if(f.type.startsWith('image')) useAsBackground(f);
-  else setStatus(`Can't use "${f.name}" — drop audio, an image, or a .lrc`,true);
+  else setStatus(`Can't use "${f.name}" — drop audio, video, an image, or a .lrc`,true);
 });
 
 /* ---------------- meta inputs ---------------- */
@@ -214,10 +218,12 @@ $('ccFromArt').addEventListener('click',()=>{
   queueSavePrefs();
 });
 
-// Re-derived whenever the cover art changes.
+// Re-derived whenever the cover art changes. Cover framing applies to ID3 art
+// too, not just uploads, so its controls follow whether any art exists at all.
 onPaletteChange(()=>{
   if(state.theme==='auto') buildSpokeColors();
   paintThemes();
+  showFraming('coverFrameCtl', !!state.art);
 });
 
 syncCustomToTheme();
@@ -402,12 +408,66 @@ $('shakeVal').textContent=state.shakeIntensity+'%';
 // checked — force them off regardless of what the browser remembers.
 $('tCustomBg').checked=state.customBg;
 $('tCoverArt').checked=state.useCustomArt;
+/* --- framing for the two uploaded images --- */
+// A crop belongs to the picture it was made for, so every new upload starts
+// from a clean frame rather than inheriting the last one's zoom and pan.
+function resetFraming(p){
+  Object.assign(state,{[p+'Fit']:'cover',[p+'Zoom']:100,[p+'X']:0,[p+'Y']:0});
+  if(p==='vid') state.vidRate=1;
+  paintFraming(p);
+  reframeBackgrounds();
+}
+
+function paintFraming(p){
+  $(p+'Zoom').value=state[p+'Zoom'];
+  $(p+'ZoomVal').textContent=state[p+'Zoom']+'%';
+  $(p+'X').value=state[p+'X'];  $(p+'XVal').textContent=state[p+'X'];
+  $(p+'Y').value=state[p+'Y'];  $(p+'YVal').textContent=state[p+'Y'];
+  document.querySelectorAll('#'+p+'FitSeg button')
+    .forEach(b=>b.classList.toggle('on',b.dataset.fit===state[p+'Fit']));
+  // Panning does nothing when the whole image already fits, so don't offer it
+  const panless = state[p+'Fit']==='contain' && state[p+'Zoom']<=100;
+  $(p+'X').disabled=panless;
+  $(p+'Y').disabled=panless;
+  if(p==='vid'){
+    document.querySelectorAll('#vidRateSeg button')
+      .forEach(b=>b.classList.toggle('on',+b.dataset.rate===state.vidRate));
+  }
+}
+
+function wireFraming(p){
+  // Video is drawn live from the element, so only the prerendered image
+  // backgrounds need rebuilding when their framing moves.
+  const apply=()=>{ paintFraming(p); if(p!=='vid') reframeBackgrounds(); };
+  ['Zoom','X','Y'].forEach(k=>{
+    $(p+k).addEventListener('input',e=>{ state[p+k]=+e.target.value; apply(); });
+  });
+  document.querySelectorAll('#'+p+'FitSeg button').forEach(b=>{
+    b.addEventListener('click',()=>{ state[p+'Fit']=b.dataset.fit; apply(); });
+  });
+  $(p+'FrameReset').addEventListener('click',()=>resetFraming(p));
+  if(p==='vid'){
+    document.querySelectorAll('#vidRateSeg button').forEach(b=>{
+      b.addEventListener('click',()=>{ setVideoRate(+b.dataset.rate); paintFraming('vid'); });
+    });
+  }
+  paintFraming(p);
+}
+wireFraming('bg');
+wireFraming('cover');
+wireFraming('vid');
+// Declared, not assigned, so the palette hook below can call it whenever the
+// art arrives regardless of where that lands relative to this section.
+function showFraming(id,on){ $(id).hidden=!on; }
+
 $('bgBtn').addEventListener('click',()=>$('bgInput').click());
 $('bgInput').addEventListener('change',e=>{
   loadImageFile(e.target.files[0], img=>{
+    resetFraming('bg');
     buildCustomBg(img);
     state.customBg=true;
     $('tCustomBg').checked=true;
+    showFraming('bgFrame',true);
   });
 });
 $('tCustomBg').addEventListener('change',e=>{
@@ -418,13 +478,42 @@ $('tCustomBg').addEventListener('change',e=>{
   }
   state.customBg=e.target.checked;
 });
+/* --- video background --- */
+onVideoStatus((msg,warn)=>{
+  $('vidStatus').textContent=msg||'';
+  $('vidStatus').classList.toggle('warn',!!warn);
+});
+function useAsVideoBg(file){
+  resetFraming('vid');
+  loadVideo(file,()=>{
+    $('tVideoBg').checked=true;
+    showFraming('vidFrameCtl',true);
+  });
+}
+$('vidBtn').addEventListener('click',()=>$('vidInput').click());
+$('vidInput').addEventListener('change',e=>{ if(e.target.files[0]) useAsVideoBg(e.target.files[0]); });
+$('tVideoBg').checked=state.videoBg;
+$('tVideoBg').addEventListener('change',e=>{
+  if(e.target.checked && !video.src){
+    e.target.checked=false;
+    $('vidInput').click();       // nothing loaded yet — open the picker
+    return;
+  }
+  state.videoBg=e.target.checked;
+  if(state.videoBg && !audio.paused) video.play().catch(()=>{});
+  else video.pause();
+});
+initVideoBg();
+
 $('coverBtn').addEventListener('click',()=>$('coverInput').click());
 $('coverInput').addEventListener('change',e=>{
   loadImageFile(e.target.files[0], img=>{
     state.customArt=img;
     state.useCustomArt=true;
     $('tCoverArt').checked=true;
+    resetFraming('cover');
     refreshArt();
+    showFraming('coverFrameCtl',true);
   });
 });
 $('tCoverArt').addEventListener('change',e=>{

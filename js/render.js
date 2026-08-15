@@ -1,6 +1,8 @@
 import { W, H, THEMES, LYRIC_FONTS, LYRIC_ANIMS, reduceMotion } from './config.js';
 import { state } from './state.js';
-import { $, mixHex, withAlpha, rr, ellip, wrapFit, fmtTime, easeOut, clamp, drawImageCover } from './utils.js';
+import { $, mixHex, withAlpha, rr, ellip, wrapFit, fmtTime, easeOut, clamp, drawImageFramed } from './utils.js';
+import { coverFrame, vidFrame } from './assets.js';
+import { video, videoReady } from './videobg.js';
 import { audio, graph } from './audio.js';
 import { dyn, detectBeat } from './beat.js';
 import { spawnBurst, stepParticles, drawParticles, clearParticles } from './particles.js';
@@ -106,7 +108,7 @@ function drawArtDisc(cx,cy,r){
   ctx.rotate(dyn.rotA);
   ctx.beginPath(); ctx.arc(0,0,r,0,Math.PI*2); ctx.clip();
   if(state.art){
-    drawImageCover(ctx,state.art,-r,-r,r*2,r*2);
+    drawImageFramed(ctx,state.art,-r,-r,r*2,r*2,coverFrame());
   }else{
     // vinyl placeholder
     ctx.fillStyle='#15161C'; ctx.fillRect(-r,-r,r*2,r*2);
@@ -458,7 +460,7 @@ function drawCard(){
   ctx.save();
   rr(ctx,ax,ay,as,as,22); ctx.clip();
   if(state.art){
-    drawImageCover(ctx,state.art,ax,ay,as,as);
+    drawImageFramed(ctx,state.art,ax,ay,as,as,coverFrame());
   }else{
     ctx.fillStyle='#181B24'; ctx.fillRect(ax,ay,as,as);
     ctx.fillStyle=THEMES[state.theme].accents[1];
@@ -515,6 +517,19 @@ function drawWatermark(){
 
 let lastGlow=-1;
 
+// The still backgrounds bake their bottom fade in at prerender time. Video
+// needs it drawn live, so the gradient is built once and reused rather than
+// re-created sixty times a second for a thing that never changes.
+let footerGrad=null;
+function footerFade(){
+  if(!footerGrad){
+    footerGrad=ctx.createLinearGradient(0,H*0.6,0,H);
+    footerGrad.addColorStop(0,'rgba(0,0,0,0)');
+    footerGrad.addColorStop(1,'rgba(0,0,0,0.5)');
+  }
+  return footerGrad;
+}
+
 function frame(now){
   const theme=THEMES[state.theme];
   const fx = !state.safe; // effects allowed
@@ -553,8 +568,16 @@ function frame(now){
   // background (expanded past the edges to cover shake offsets)
   ctx.fillStyle=theme.bg;
   ctx.fillRect(-80,-80,W+160,H+160);
-  const bgActive = (state.customBg && state.customBgCanvas) || (state.artBg && state.artBgCanvas);
-  if(state.customBg && state.customBgCanvas){
+  const vidOn = videoReady();
+  const bgActive = vidOn || (state.customBg && state.customBgCanvas) || (state.artBg && state.artBgCanvas);
+  if(vidOn){
+    // Framed against the overscan rect so screen shake can't expose an edge.
+    // The still backgrounds bake this in when they prerender; a live video
+    // has to be framed and faded every frame instead.
+    drawImageFramed(ctx,video,-80,-80,W+160,H+160,vidFrame());
+    ctx.fillStyle=footerFade();
+    ctx.fillRect(-80,H*0.6,W+160,H*0.4+80);
+  }else if(state.customBg && state.customBgCanvas){
     ctx.drawImage(state.customBgCanvas,-80,-80,W+160,H+160);
   }else if(state.artBg && state.artBgCanvas){
     ctx.drawImage(state.artBgCanvas,-80,-80,W+160,H+160);

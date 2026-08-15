@@ -98,6 +98,24 @@ exists only to mark the project as `"type": "module"` for tooling.
 - **Overlays** — Spotify-style song card, watermark text, custom
   background image, custom cover art, album-art blurred background
   with live darkness control (beat flash punches through).
+- **Video background (new)** — drop or upload a clip and it loops silently
+  behind everything, with the same Fill/Fit, zoom and position controls as a
+  still, plus 0.25× / 0.5× / 1× speed for the slow-motion look. It is always
+  muted (the track is the audio; a second source would be recorded over it)
+  and it mirrors the audio's play, pause and seek — so two takes of the same
+  range produce the same frames. Nothing special is needed to export it:
+  `captureStream` is already reading the canvas. Sits above the image
+  background when both are enabled. Video is routed before audio on drop,
+  since `.webm` and `.ogg` are containers that can hold either.
+- **Framing (new)** — uploaded backgrounds and cover art are no longer just
+  centre-cropped to fit. Each gets **Fill** or **Fit whole**, zoom, and
+  horizontal/vertical position; the pan sliders disable themselves when the
+  whole image already fits, since there'd be nothing to move. Panning is
+  clamped to the overflow so you can't drag an image off its own edge and
+  open a gap. Cover framing applies to the song card, the Orbit disc *and*
+  the blurred backdrop together, so a crop you chose isn't undone behind
+  you. Framing resets on each new upload — a crop belongs to the picture it
+  was made for.
 - **Record video (new)** — exports the finished clip from the browser, no
   screen recorder involved. `cv.captureStream()` pulls frames straight off
   the 1080×1920 canvas and the Web Audio graph feeds a
@@ -152,6 +170,7 @@ js/utils.js         Canvas + color + misc helpers
 js/audio.js         <audio> element, Web Audio graph, file/tag loading
 js/assets.js        Prerendered backgrounds, effective-cover-art logic
 js/palette.js       Auto theme extracted from the cover art
+js/videobg.js       Looping muted video background, slaved to the audio
 js/beat.js          Spectral-flux onset detection (per-frame dynamics)
 js/particles.js     Burst + ambient particle system
 js/lyrics.js        LRC parsing, LRCLIB fetch/search, timing, editing, autosave

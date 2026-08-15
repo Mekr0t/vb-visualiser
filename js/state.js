@@ -36,5 +36,18 @@ export const state = {
   customArt:null,      // Image uploaded by the user, or null
   useCustomArt:false,  // prefer customArt over tagArt when true
   artBgCanvas:null,    // prerendered blurred album-art background
-  customBgCanvas:null  // prerendered custom background
+  customBgCanvas:null, // prerendered custom background
+  customBgImage:null,  // source of the above, kept so framing can re-render it
+  // Framing for the two uploaded images. fit 'cover' fills and crops,
+  // 'contain' fits the whole thing in. zoom is a %, x/y are -100..100 pans.
+  // Reset whenever a new image is picked — carrying one image's crop onto
+  // the next one is never what was meant.
+  bgFit:'cover',    bgZoom:100,    bgX:0,    bgY:0,
+  coverFit:'cover', coverZoom:100, coverX:0, coverY:0,
+  // Video background. Its own framing rather than sharing the image one —
+  // switching between a portrait still and a landscape clip should not carry
+  // the crop across. vidRate drives the slow-motion look.
+  videoBg:false,
+  vidFit:'cover',   vidZoom:100,   vidX:0,   vidY:0,
+  vidRate:1
 };

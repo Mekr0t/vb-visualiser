@@ -395,6 +395,121 @@ export function countEstimated(){
   return lyr.lines.filter(l=>l.wordsEst && wordsFullyTimed(l)).length;
 }
 
+/* ---------------- refining estimates against the audio ---------------- */
+
+/*
+  Assigns a line's words to actual onsets, in order, one each.
+
+  Snapping each word to whatever onset is nearest its estimate doesn't work:
+  when a line is sung much faster than its window suggests — the common case,
+  since LRCLIB windows run to the next line, not to the end of the singing —
+  every word after the first lands outside any sensible tolerance and keeps its
+  wrong estimate.
+
+  Two things fix that. Expected positions are rescaled onto the span the onsets
+  actually occupy rather than the whole line window, which absorbs the global
+  stretch. Then a small dynamic program picks the monotonic one-onset-per-word
+  assignment with the lowest total cost, so the choice is made for the line as a
+  whole instead of greedily per word. Cost is distance from the rescaled
+  expectation, less a bonus for onset strength.
+
+  Returns times for every word, or null when there are fewer onsets than words
+  (a whispered or buried line) so the caller can keep the estimate instead.
+*/
+function assignToOnsets(onsets, syl, winStart, winEnd){
+  const N=syl.length;
+  const cand=[], stren=[];
+  for(let i=0;i<onsets.times.length;i++){
+    const t=onsets.times[i];
+    if(t>=winStart-0.05 && t<=winEnd){ cand.push(t); stren.push(onsets.strength[i]); }
+  }
+  const M=cand.length;
+  if(M<N || !N) return null;
+
+  const total=syl.reduce((a,b)=>a+b,0)||N;
+  const spanA=cand[0], spanB=cand[M-1];
+  const span=Math.max(0.25, spanB-spanA);
+  const exp=[]; let acc=0;
+  for(let j=0;j<N;j++){ exp.push(spanA+(acc/total)*(spanB-spanA)); acc+=syl[j]; }
+
+  let maxS=1e-6; for(const s of stren) if(s>maxS) maxS=s;
+  const cost=(j,i)=>Math.abs(cand[i]-exp[j])/span - 0.25*(stren[i]/maxS);
+
+  const INF=1e9;
+  const dp=Array.from({length:N},()=>new Float64Array(M).fill(INF));
+  const from=Array.from({length:N},()=>new Int32Array(M).fill(-1));
+  for(let i=0;i<M;i++) dp[0][i]=cost(0,i);
+  for(let j=1;j<N;j++){
+    let bestPrev=INF, bestIdx=-1;
+    for(let i=0;i<M;i++){
+      if(i>0 && dp[j-1][i-1]<bestPrev){ bestPrev=dp[j-1][i-1]; bestIdx=i-1; }
+      if(bestIdx>=0){ dp[j][i]=bestPrev+cost(j,i); from[j][i]=bestIdx; }
+    }
+  }
+  let end=-1, best=INF;
+  for(let i=N-1;i<M;i++) if(dp[N-1][i]<best){ best=dp[N-1][i]; end=i; }
+  if(end<0) return null;
+
+  const out=new Array(N);
+  for(let j=N-1;j>=0;j--){ out[j]=cand[end]; end=from[j][end]; }
+  return out;
+}
+
+/*
+  Pulls estimated word times onto nearby vocal onsets. The estimate stays the
+  prior — each word only moves if there's a real onset close to where it was
+  predicted — so ambiguous passages degrade to the syllable spacing instead of
+  being dragged somewhere worse by a stray drum hit.
+
+  Because every word snaps independently, this handles the two things the
+  estimate can't: a held note (the next word waits for the onset that actually
+  follows it) and a tempo change mid-line (each word tracks its own local
+  timing rather than a line-wide average).
+*/
+export function snapWordsToOnsets(onsets){
+  if(!onsets || !onsets.times.length) return 0;
+  const idx=lyr.lines.map((l,i)=>i).filter(i=>lyr.lines[i].time!=null);
+  let refined=0;
+
+  idx.forEach((i,k)=>{
+    const line=lyr.lines[i];
+    if(!line.wordsEst || !line.words || !line.words.length) return;
+    const nextI=idx[k+1];
+    const end=nextI!=null ? lyr.lines[nextI].time : line.time+LAST_LINE_HOLD;
+    const words=line.words;
+    const syl=words.map(w=>syllables(w.text));
+    // Look for the line's onsets only as far as it could plausibly still be
+    // being sung. A line window runs to the *next line*, so it often spans an
+    // instrumental gap, and a stray hit out there would otherwise stretch the
+    // assignment span and drag the last word with it.
+    const total=syl.reduce((a,b)=>a+b,0)||words.length;
+    const searchEnd=Math.min(end, line.time+total*MAX_SEC_PER_SYLLABLE);
+    // Prefer the tight window, widen only if it doesn't hold enough onsets to
+    // give every word one. That resolves the two ways a far-off onset shows up:
+    // an instrumental hit past the end of the line (tight window excludes it)
+    // versus a genuinely held final note (tight window comes up short, so we
+    // widen and the DP takes it).
+    const placed=assignToOnsets(onsets, syl, line.time, searchEnd)
+              || assignToOnsets(onsets, syl, line.time, end);
+    if(!placed) return;                  // too few either way — estimate stands
+
+    let moved=false, prev=-Infinity;
+    words.forEach((w,j)=>{
+      let t=placed[j];
+      if(j===0 && t<line.time) t=line.time;   // never before the line appears
+      if(t<=prev+0.03) t=prev+0.03;
+      if(t>=end) t=Math.max(prev+0.03, end-0.02);
+      if(Math.abs(t-w.time)>0.005) moved=true;
+      w.time=t;
+      prev=t;
+    });
+    if(moved) refined++;
+  });
+
+  if(refined){ lyr.edited=true; rebuildTimed(); }
+  return refined;
+}
+
 // Guarantees line i has word segments that match its current text. Re-splits
 // after a text edit (which nulls `words`) so the chips can't describe words
 // that are no longer there.

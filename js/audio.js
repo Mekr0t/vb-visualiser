@@ -72,6 +72,7 @@ export function loadFile(file){
   audio.src = currentURL;
   state.hasTrack = true;
   state.fileName = file.name;
+  state.audioFile = file;   // kept for offline analysis (onset detection)
   state.tagArt = null;
   refreshArt();
 

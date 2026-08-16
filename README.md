@@ -90,6 +90,27 @@ exists only to mark the project as `"type": "module"` for tooling.
   guessing inside a guess isn't worth having. Estimated lines are flagged
   amber in the editor (real ones are teal) so you know what to check;
   tapping any word in a line clears its flag.
+  The estimate is then **refined against the audio**: the track is decoded
+  offline, band-limited to the vocal range and reduced to an energy envelope,
+  vocal onsets are picked out of it, and each line's words are assigned to
+  real onsets by a small dynamic program. Syllable weighting alone assumes a
+  steady rate inside a line, so it drifts on held notes and mid-line tempo
+  changes; matching actual onsets doesn't care about rate. On synthetic
+  material with known ground truth this takes a held-note line from 320 ms to
+  30 ms of mean error and a fast run from 840 ms to 20 ms. Still no backend,
+  no ASR — a couple of hundred milliseconds of `OfflineAudioContext`.
+  Onsets must be preceded by a real drop in energy, which is what separates a
+  new word from **melisma** — "wo-o-o-ow" makes an onset per inflection, and
+  since each word takes exactly one onset those extras get eaten by the
+  following words and the line races to its end. Sustained-vowel runs are
+  filtered out (2350 ms → 20 ms on that case). A melisma re-articulated hard
+  enough to genuinely break the vowel still reads as separate words; that
+  needs pitch continuity or a vocal stem, so those lines are for the editor.
+  Which passes run is a **switch**, not a fixed pipeline: *Audio* wins on most
+  lines, *Syllables* is instant and evenly paced and is the better answer when
+  the audio pass misreads a section. Re-estimating replaces the previous
+  machine placement either way, so flipping between them is non-destructive —
+  hand-tapped lines are never touched by either.
   Also: click any timestamp to set it from the playhead, ±100 ms nudges,
   inline text editing, add/delete lines, and **Export .lrc** (word timings
   included as enhanced tags, so it round-trips).
@@ -198,6 +219,7 @@ js/utils.js         Canvas + color + misc helpers
 js/audio.js         <audio> element, Web Audio graph, file/tag loading
 js/assets.js        Prerendered backgrounds, effective-cover-art logic
 js/palette.js       Auto theme extracted from the cover art
+js/onsets.js        Offline vocal-onset detection for word timing
 js/videobg.js       Looping muted video background, slaved to the audio
 js/beat.js          Spectral-flux onset detection (per-frame dynamics)
 js/particles.js     Burst + ambient particle system
@@ -225,10 +247,11 @@ would scramble the lyrics the moment a timestamp went backwards.
 
 - **v2.5** — ~~inline lyrics editor~~ done (tap-to-time, line and word grain)
 - **v3** — ~~in-browser export~~ done (`captureStream` + `MediaRecorder`)
-- **Next** — refine estimated word timings against the audio: decode once
-  through `OfflineAudioContext`, find onsets in the vocal band inside each
-  line's window and snap word boundaries to them. Still no backend. Worth it
-  only if the syllable estimate proves not good enough in practice.
+- **Next** — ~~refine word timings against the audio~~ done (onset snapping).
+  Beyond that, the remaining accuracy is in source separation: onsets from a
+  full mix still include percussion, and an isolated vocal stem would remove
+  most of what's left. That needs a real model, so it's the first thing here
+  that would justify a backend.
 - **Later** — offline/faster-than-realtime export via WebCodecs, which needs
   the render loop decoupled from the audio clock so frames can be produced
   on demand rather than as they play. Worth it only if waiting out the song

@@ -6,7 +6,8 @@ import { audio, graph, ensureAudioGraph, loadFile, setStatus } from './audio.js'
 import { buildCustomBg, refreshArt, reframeBackgrounds } from './assets.js';
 import { onPaletteChange } from './palette.js';
 import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, openLyricsModal, closeLyricsModal, runModalSearch, lyrStatus, restoreSync, saveSync, onLyricsChange, wordsFullyTimed,
-estimateWordTimes, countEstimated } from './lyrics.js';
+estimateWordTimes, countEstimated, snapWordsToOnsets } from './lyrics.js';
+import { getOnsets, clearOnsetCache } from './onsets.js';
 import { initEditor, openEditor, closeEditor, isEditorOpen, stampCursor, paintPlayhead, moveEditorCursor } from './editor.js';
 import { initRecorder, isRecording, stopRecording } from './recorder.js';
 import { buildSpokeColors, startRenderLoop } from './render.js';
@@ -39,6 +40,7 @@ function handleTrackFile(f){
     return;
   }
   metaReady=false; tagsSettled=false;
+  clearOnsetCache();     // onsets belong to the track that was analysed
   clearLyrics();
   loadFile(f);
 }
@@ -303,17 +305,71 @@ $('lyrOff').addEventListener('input',e=>{
 $('lyrOff').value=lyr.offsetMs;
 $('lyrOffVal').textContent='0.00 s';
 
-$('lyrEstimateBtn').addEventListener('click',()=>{
+// Syllable weighting places the words; the audio pass then pulls them onto
+// what the singer actually did. The second pass wins on held notes and tempo
+// changes but can be misled by ad-libs and hard melisma, so which passes run
+// is a choice rather than a fixed pipeline.
+let estimating=false;
+function paintEstMode(){
+  document.querySelectorAll('#estModeSeg button')
+    .forEach(b=>b.classList.toggle('on',b.dataset.mode===state.estimateMode));
+  $('estModeHint').textContent = state.estimateMode==='audio'
+    ? 'Snaps to the vocal in the recording. Best on most lines; ad-libs and heavy melisma can throw it.'
+    : 'Word lengths only — instant, and evenly paced. Steadier when the audio pass gets a line wrong.';
+}
+document.querySelectorAll('#estModeSeg button').forEach(b=>{
+  b.addEventListener('click',()=>{
+    if(estimating) return;
+    state.estimateMode=b.dataset.mode;
+    paintEstMode();
+    queueSavePrefs();
+  });
+});
+paintEstMode();
+
+$('lyrEstimateBtn').addEventListener('click',async()=>{
+  if(estimating) return;
   if(!lyr.loaded){ lyrStatus('Load some lyrics first',true); return; }
   if(lyr.plain){
     lyrStatus('Line timing is approximated — estimating words inside it would only compound the guess',true);
     return;
   }
+
   const n=estimateWordTimes();
-  lyrStatus(n
-    ? `Estimated word timings for ${n} line${n===1?'':'s'} — check them in Edit & sync`
-    : 'Every line already has real word timings',!n);
+  if(!n && !countEstimated()){
+    lyrStatus('Every line already has real word timings');
+    paintAnimHint();
+    return;
+  }
   paintAnimHint();
+
+  if(state.estimateMode!=='audio'){
+    lyrStatus(`Estimated ${n} line${n===1?'':'s'} from syllables`);
+    return;
+  }
+  if(!state.audioFile){
+    lyrStatus(`Estimated ${n} line${n===1?'':'s'} from syllables — load the track to refine against the audio`,true);
+    return;
+  }
+
+  estimating=true;
+  const btn=$('lyrEstimateBtn');
+  const label=btn.textContent;
+  btn.disabled=true; btn.textContent='Analysing audio…';
+  lyrStatus(`Estimated ${n} line${n===1?'':'s'} — analysing the vocal for onsets…`);
+  try{
+    const onsets=await getOnsets(state.audioFile);
+    const refined=snapWordsToOnsets(onsets);
+    lyrStatus(refined
+      ? `Snapped ${refined} line${refined===1?'':'s'} to ${onsets.times.length} vocal onsets — check them in Edit & sync`
+      : `Estimated ${n} line${n===1?'':'s'}; the audio didn't shift anything`);
+  }catch(err){
+    lyrStatus(`Estimated ${n} line${n===1?'':'s'} from syllables — audio analysis failed (${err.message})`,true);
+  }finally{
+    estimating=false;
+    btn.disabled=false; btn.textContent=label;
+    paintAnimHint();
+  }
 });
 
 initEditor();

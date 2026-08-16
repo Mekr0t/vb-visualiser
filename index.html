@@ -95,7 +95,12 @@
         <select id="lyrAnim" autocomplete="off"></select>
       </div>
       <div id="lyrAnimHint" class="hint"></div>
+      <div class="seg fit-seg" id="estModeSeg" role="group" aria-label="Word timing method">
+        <button data-mode="syllables">Syllables</button>
+        <button data-mode="audio" class="on">Audio</button>
+      </div>
       <button class="mini-btn" id="lyrEstimateBtn">Estimate word timings</button>
+      <div id="estModeHint" class="hint"></div>
       <button class="mini-btn" id="lyrEditBtn">Edit &amp; sync lyrics…</button>
       <button class="mini-btn" id="lrcFileBtn">Upload .lrc file</button>
       <input type="file" id="lrcInput" accept=".lrc,.txt,text/plain" hidden>

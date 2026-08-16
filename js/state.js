@@ -19,11 +19,14 @@ export const state = {
   // How the active line animates. Everything past 'sweep' needs word timings
   // and falls back to a plain line without them. See LYRIC_ANIMS.
   lyrAnim:'none',
+  // 'syllables' = word lengths only, 'audio' = that, then snapped to onsets
+  estimateMode:'audio',
   // Backing values for the Custom theme; mirrored into THEMES.custom on change.
   customAccents:['#7FE3FF','#FF7AC8','#FFD166'],
   customBgColor:'#101018',
   wmText:'VB', title:'', artist:'',
   fileName:'',         // audio file name — keys the hand-sync autosave
+  audioFile:null,      // the File itself, for offline onset analysis
   panelW:300,          // console width in px (240–640), dragged by the handle
   // Which console sections are expanded. Track/Playback/Lyrics are the ones
   // you touch every session; the rest stay folded until wanted.

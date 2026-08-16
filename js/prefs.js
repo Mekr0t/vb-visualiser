@@ -23,7 +23,7 @@ const KEYS=[
   'mode','theme','visualiser','flash','particles','shake','card','artBg','wm','safe','lyrics',
   'sensV','bgDarkness','shakeIntensity','wmText','recFps','panelW',
   'lyrFont','lyrSize','lyrPos','lyrOutline','lyrColor','lyrThemeColor','lyrCaps','lyrAnim',
-  'customAccents','customBgColor','openSections'
+  'customAccents','customBgColor','openSections','estimateMode'
 ];
 
 const isHex=v=>typeof v==='string' && /^#[0-9a-f]{6}$/i.test(v);
@@ -37,6 +37,7 @@ const VALID={
   theme:         v=>Object.prototype.hasOwnProperty.call(THEMES,v),
   lyrFont:       v=>Object.prototype.hasOwnProperty.call(LYRIC_FONTS,v),
   lyrAnim:       v=>Object.prototype.hasOwnProperty.call(LYRIC_ANIMS,v),
+  estimateMode:  v=>v==='syllables'||v==='audio',
   lyrColor:      isHex,
   customBgColor: isHex,
   customAccents: v=>Array.isArray(v) && v.length===3 && v.every(isHex),

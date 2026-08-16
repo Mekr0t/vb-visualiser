@@ -18,6 +18,21 @@ Any static server works (VS Code Live Server, `npx serve`, GitHub Pages,
 Netlify). There is no build step and no npm install — `package.json`
 exists only to mark the project as `"type": "module"` for tooling.
 
+## Tests
+
+Open `test.html` on the same server. No framework, no install, no network —
+test audio is synthesised in the page, so it runs offline. The tab title
+shows the result, so you don't have to read the page to know.
+
+It covers the invariants that aren't obvious from reading the code and that
+break everything downstream when violated: word segments rejoining to exactly
+the drawn text, line times staying ordered while lyric order never re-sorts,
+prefs refusing malformed storage, estimates never overwriting hand-tapped
+work, the framing/pan maths, and onset detection including melisma rejection.
+
+Not covered, deliberately: anything needing `requestAnimationFrame` (a hidden
+tab pauses it), LRCLIB, or the DOM wiring in `main.js`.
+
 ## Features (v2.0)
 
 - **Local audio** — MP3/WAV via drag & drop anywhere or file picker.

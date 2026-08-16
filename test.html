@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VB Visualizer — smoke tests</title>
+<!-- ============================================================
+     Smoke tests. Open http://localhost:8000/test.html — no build,
+     no framework, no network, nothing to install.
+
+     These cover the invariants that aren't obvious from reading the
+     code and that quietly break everything downstream when violated:
+     word segments rejoining to exactly the drawn text, line times
+     staying ordered while lyric order never re-sorts, prefs refusing
+     malformed storage, estimates never overwriting hand-tapped work,
+     and the framing/pan maths.
+
+     Deliberately NOT covered: anything needing requestAnimationFrame
+     (a hidden tab pauses it), LRCLIB, or a real audio file. Test
+     audio is synthesised here so the suite runs offline.
+     ============================================================ -->
+<style>
+  :root{color-scheme:dark}
+  body{
+    margin:0;padding:28px;
+    background:#0d0e12;color:#e8e6e1;
+    font:14px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;
+  }
+  h1{font-size:16px;letter-spacing:.12em;text-transform:uppercase;color:#9aa0a6;margin:0 0 18px}
+  #summary{
+    position:sticky;top:0;
+    background:#0d0e12;padding:12px 0 16px;margin-bottom:8px;
+    border-bottom:1px solid #24262e;font-size:18px;font-weight:700;
+  }
+  .ok{color:#5ad1a5}
+  .bad{color:#ff6b6b}
+  .grp{margin:20px 0 6px;color:#d9a44a;font-weight:700;letter-spacing:.08em}
+  .t{display:flex;gap:10px;padding:2px 0;align-items:baseline}
+  .t .mark{width:14px;flex-shrink:0}
+  .t .name{flex:1;min-width:0}
+  .t .why{color:#9aa0a6;font-size:12.5px}
+  .t.fail{background:rgba(255,107,107,.10);border-radius:4px;padding:3px 6px;margin:2px -6px}
+  .stub{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+</style>
+</head>
+<body>
+
+<!-- Several modules resolve DOM nodes when their functions run. These stand in
+     for the real console so the modules can be imported in isolation. -->
+<div class="stub" aria-hidden="true">
+  <canvas id="cv" width="1080" height="1920"></canvas>
+  <div id="status"></div><div id="filename"></div>
+  <input id="titleInput"><input id="artistInput">
+  <div id="lyrStatus"></div>
+  <div id="lyrModal" hidden><input id="lyrModalQuery"><div id="lyrModalStatus"></div><div id="lyrModalResults"></div></div>
+</div>
+
+<h1>VB Visualizer — smoke tests</h1>
+<div id="summary">running…</div>
+<div id="out"></div>
+
+<script type="module">
+import * as U   from './js/utils.js';
+import * as L   from './js/lyrics.js';
+import * as P   from './js/prefs.js';
+import * as PAL from './js/palette.js';
+import * as ON  from './js/onsets.js';
+import { state } from './js/state.js';
+import { audio } from './js/audio.js';
+import { THEMES, LYRIC_FONTS, LYRIC_ANIMS, MODES } from './js/config.js';
+
+const out=document.getElementById('out');
+let pass=0, fail=0;
+
+function group(name){
+  const d=document.createElement('div');
+  d.className='grp'; d.textContent=name;
+  out.appendChild(d);
+}
+function ok(name, cond, why=''){
+  const good=!!cond;
+  good?pass++:fail++;
+  const d=document.createElement('div');
+  d.className='t'+(good?'':' fail');
+  d.innerHTML=`<span class="mark ${good?'ok':'bad'}">${good?'✓':'✕'}</span>`+
+              `<span class="name"></span><span class="why"></span>`;
+  d.querySelector('.name').textContent=name;
+  d.querySelector('.why').textContent=good?'':String(why);
+  out.appendChild(d);
+}
+const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const near=(a,b,tol=0.001)=>Math.abs(a-b)<=tol;
+
+/* Drives lyrics timing without a real media element. */
+let clock=0;
+Object.defineProperty(audio,'currentTime',{configurable:true,get:()=>clock});
+const at=t=>{ clock=t; return L.getDisplay(); };
+
+/* ---------------------------------------------------------------- utils */
+group('utils — time parsing');
+ok('m:ss', U.parseTime('1:25')===85, U.parseTime('1:25'));
+ok('bare seconds under a minute', U.parseTime('45')===45, U.parseTime('45'));
+ok('bare seconds over a minute behave the same', U.parseTime('85')===85, U.parseTime('85'));
+ok('fractions', U.parseTime('1:25.5')===85.5, U.parseTime('1:25.5'));
+ok('rejects seconds >59 with a colon', U.parseTime('1:75')===null, U.parseTime('1:75'));
+ok('rejects a one-digit seconds field', U.parseTime('2:5')===null, U.parseTime('2:5'));
+ok('rejects junk', U.parseTime('abc')===null && U.parseTime('')===null);
+
+group('utils — file routing');
+const f=(n,t)=>new File([''],n,{type:t});
+ok('mp3 is audio, not video',
+   U.isAudioFile(f('a.mp3','audio/mpeg')) && !U.isVideoFile(f('a.mp3','audio/mpeg')));
+ok('mp4 is video', U.isVideoFile(f('a.mp4','video/mp4')));
+ok('video/webm routes to video', U.isVideoFile(f('a.webm','video/webm')));
+ok('audio/webm does NOT route to video', !U.isVideoFile(f('a.webm','audio/webm')));
+ok('extension decides only when MIME is absent', U.isVideoFile(f('a.webm','')));
+ok('m4a with no MIME still reads as audio', U.isAudioFile(f('a.m4a','')));
+
+group('utils — image framing');
+{
+  const src=document.createElement('canvas'); src.width=400; src.height=100;
+  const s=src.getContext('2d');
+  s.fillStyle='#222'; s.fillRect(0,0,400,100);
+  s.fillStyle='#f00'; s.fillRect(0,0,40,100);       // left marker
+  s.fillStyle='#0f0'; s.fillRect(360,0,40,100);     // right marker
+  const img=new Image();
+  await new Promise(r=>{img.onload=r;img.src=src.toDataURL();});
+
+  const probe=frame=>{
+    const c=document.createElement('canvas'); c.width=100; c.height=200;
+    const x=c.getContext('2d');
+    x.fillStyle='#000'; x.fillRect(0,0,100,200);
+    U.drawImageFramed(x,img,0,0,100,200,frame);
+    const px=(a,b)=>{const d=x.getImageData(a,b,1,1).data;return `${d[0]},${d[1]},${d[2]}`;};
+    return {mid:px(50,100), top:px(50,4), bot:px(50,196), left:px(3,100), right:px(97,100)};
+  };
+  ok('pan right reveals the right edge', probe({fit:'cover',ox:1}).mid==='0,255,0');
+  ok('pan left reveals the left edge',  probe({fit:'cover',ox:-1}).mid==='255,0,0');
+  ok('centred shows the middle',        probe({fit:'cover'}).mid==='34,34,34');
+  const con=probe({fit:'contain'});
+  ok('contain letterboxes', con.top==='0,0,0' && con.bot==='0,0,0');
+  ok('contain shows the whole width', con.left==='255,0,0' && con.right==='0,255,0');
+  ok('zoom crops further', probe({fit:'contain',zoom:2}).left!=='255,0,0');
+  // A <video> reports its size on videoWidth/videoHeight and leaves .width at
+  // 0, so an unloaded one measures zero. That must be skipped rather than
+  // drawn — otherwise it paints over whatever background was already working.
+  // (The loaded path is exercised by the app itself; a real decoded clip is
+  // more than a smoke test should carry.)
+  const empty=document.createElement('canvas'); empty.width=0; empty.height=0;
+  let threw=null;
+  const target=document.createElement('canvas').getContext('2d');
+  try{ U.drawImageFramed(target,empty,0,0,10,10,null); }catch(e){ threw=e.name; }
+  ok('a zero-sized source is skipped, not drawn', threw===null, threw);
+}
+
+group('utils — text fitting');
+{
+  const cx=document.createElement('canvas').getContext('2d');
+  const long='OH YOU THINK I AM DIFFICULT I WILL SHOW YOU HOW MY TEETH FEEL';
+  const one=U.wrapFit(cx,long,880,700,'sans-serif',54,30,1);
+  const two=U.wrapFit(cx,long,880,700,'sans-serif',54,30,2);
+  ok('more rows allows a larger font', two.px>one.px, `${one.px} vs ${two.px}`);
+  ok('every row fits the width',
+     two.rows.every(r=>{cx.font=`700 ${two.px}px sans-serif`;return cx.measureText(r).width<=881;}));
+}
+
+/* --------------------------------------------------------------- lyrics */
+group('lyrics — parsing');
+ok('meta tags are skipped', eq(L.parseLRC('[ar:X]\n[ti:Y]\n[00:12.00]hi').map(l=>l.text),['hi']));
+ok('minutes past 99 parse', L.parseLRC('[100:05.00]late')[0].time===6005);
+ok('[offset:+ms] shifts earlier', L.parseLRC('[offset:+500]\n[00:10.00]x')[0].time===9.5);
+ok('[offset:-ms] shifts later',  L.parseLRC('[offset:-250]\n[00:10.00]x')[0].time===10.25);
+ok('word tags never reach the drawn text',
+   L.parseLRC('[00:10.00]<00:10.00>Hey <00:10.50>you')[0].text==='Hey you');
+{
+  const l=L.parseLRC('[00:10.00]<00:10.00>Hey <00:10.50>you')[0];
+  ok('word tags become timings', eq(l.words.map(w=>w.time),[10,10.5]));
+  ok('word segments rejoin to EXACTLY the drawn text',
+     l.words.map(w=>w.text).join('')===l.text, l.words.map(w=>w.text).join('|'));
+}
+ok('a line reused at several timestamps gets no word timings',
+   L.parseLRC('[00:10.00][01:10.00]<00:10.00>chorus').every(l=>l.words===null));
+
+group('lyrics — word splitting');
+for(const s of ['Hey there you','One  double  spaced',"Don't stop—believe it",'single'])
+  ok(`splitWords rejoins: "${s}"`, L.splitWords(s).map(w=>w.text).join('')===s);
+ok('empty line yields no words', L.splitWords('').length===0);
+
+group('lyrics — syllables');
+for(const [w,n] of [['the',1],['hello',2],['incredible',4],['table',2],['little',2],
+                    ['beautiful',3],['celebration',4],['a',1],['你好世界',4]])
+  ok(`syllables("${w}") = ${n}`, L.syllables(w)===n, L.syllables(w));
+
+group('lyrics — display');
+state.hasTrack=true; state.lyrics=true;
+{
+  L.ingestLyricsText('[00:10.00]<00:10.00>Hey <00:12.00>there\n[00:14.00]next','t');
+  const chars=[10,11,12,13].map(t=>at(t).chars);
+  ok('sweep advances per word, not linearly', eq(chars.map(c=>+c.toFixed(2)),[0,2,4,6.5]), chars);
+  ok('display exposes word segments', !!at(11).words);
+}
+{
+  L.ingestLyricsText('[00:10.00]sing\n[00:14.00]\n[00:30.00]more','t');
+  const d=at(20);
+  ok('a blank timestamped line clears the stack to just what is coming',
+     d.active==='' && d.prev==='' && d.next==='more');
+}
+{
+  L.ingestLyricsText('[00:10.00]a\n[00:20.00]last','t');
+  ok('the last line shows during its hold', at(25).active==='last');
+  ok('the last line retires after it', at(40).active==='');
+}
+{
+  L.ingestLyricsText('[00:10.00]one two\n[00:20.00]x','t');
+  L.clearTimes(); L.ensureWords(0); L.setWordTime(0,0,10);
+  ok('a half-timed line falls back instead of half-sweeping', at(11).chars===null);
+}
+{
+  L.ingestLyricsText('just\nplain','pasted');
+  ok('pasted lyrics are flagged as approximated', at(60).plain===true);
+}
+
+group('lyrics — editing invariants');
+{
+  L.ingestLyricsText('[00:10.00]first\n[00:20.00]second','t');
+  L.setLineTime(1,2);                       // try to move it before line 0
+  ok('a line cannot start before the line above it', L.lyr.lines[1].time>=L.lyr.lines[0].time);
+  ok('lyric order is never re-sorted', eq(L.lyr.lines.map(l=>l.text),['first','second']));
+}
+{
+  L.ingestLyricsText('[00:08.00]one two three\n[00:20.00]x','t');
+  L.ensureWords(0);
+  L.setWordTime(0,0,6);                     // tap earlier than the line's start
+  ok('tapping the first word moves its line back with it',
+     near(L.lyr.lines[0].time,6) && near(L.lyr.lines[0].words[0].time,6),
+     `${L.lyr.lines[0].time} / ${L.lyr.lines[0].words[0].time}`);
+  L.setWordTime(0,1,5.5);                   // try to put word 1 before word 0
+  ok('a word cannot precede the word before it',
+     L.lyr.lines[0].words[1].time>=L.lyr.lines[0].words[0].time);
+}
+{
+  L.ingestLyricsText('[00:10.00]<00:10.00>Hey <00:12.00>there\n[00:20.00]x','t');
+  L.setLineTime(0,10.5);                    // nudge +500 ms
+  ok('nudging a line carries its word timings, not drops them',
+     eq(L.lyr.lines[0].words.map(w=>+w.time.toFixed(2)),[10.5,12.5]),
+     L.lyr.lines[0].words.map(w=>w.time));
+}
+{
+  L.ingestLyricsText('[00:10.00]<00:10.00>Hey <00:12.00>there\n[00:20.00]x','t');
+  L.setLineText(0,'Hey there friend');
+  ok('editing text invalidates stale word segments', L.lyr.lines[0].words===null);
+  ok('ensureWords re-splits to match the new text',
+     L.ensureWords(0).map(w=>w.text).join('')===L.lyr.lines[0].text);
+}
+
+group('lyrics — estimation');
+{
+  L.ingestLyricsText('[00:10.00]I see incredible celebration\n[00:20.00]next','t');
+  const n=L.estimateWordTimes();
+  const w=L.lyr.lines[0].words;
+  const dur=i=>(i+1<w.length?w[i+1].time:20)-w[i].time;
+  ok('estimation fills the lines', n>0);
+  ok('longer words get more of the window', dur(2)>dur(0), `${dur(0)} vs ${dur(2)}`);
+  ok('words stay inside the line window', w.every(x=>x.time>=10 && x.time<20));
+  ok('word times are ordered', w.every((x,i)=>i===0||x.time>=w[i-1].time));
+  ok('estimated lines are flagged for checking', L.lyr.lines[0].wordsEst===true);
+}
+{
+  L.ingestLyricsText('[00:10.00]go\n[01:00.00]much later','t');
+  L.estimateWordTimes();
+  ok('a short line before a long gap is not smeared across it',
+     L.lyr.lines[0].words[0].time<12, L.lyr.lines[0].words[0].time);
+}
+{
+  L.ingestLyricsText('[00:10.00]<00:10.00>Hey <00:13.00>there\n[00:20.00]next','t');
+  const before=JSON.stringify(L.lyr.lines[0].words);
+  L.estimateWordTimes();
+  ok('real word timings are never overwritten',
+     JSON.stringify(L.lyr.lines[0].words)===before);
+}
+{
+  L.ingestLyricsText('plain\nlyrics','pasted');
+  ok('estimation refuses when the LINE timing was itself a guess',
+     L.estimateWordTimes()===0);
+}
+ok('snapping is a safe no-op with no onsets',
+   L.snapWordsToOnsets(null)===0 && L.snapWordsToOnsets({times:[],strength:[]})===0);
+
+group('lyrics — .lrc round trip');
+{
+  state.title='T'; state.artist='A';
+  L.ingestLyricsText('[00:10.00]<00:10.00>Hey <00:11.25>there\n[00:20.00]Run now','t');
+  L.ensureWords(1); L.setWordTime(1,0,20);          // line 1 only half timed
+  const lrc=L.toLRC();
+  const back=L.parseLRC(lrc);
+  ok('line times survive the round trip', near(back[0].time,10) && near(back[1].time,20));
+  ok('word times survive the round trip',
+     eq(back[0].words.map(w=>+w.time.toFixed(2)),[10,11.25]));
+  ok('a half-timed line exports plain, never invented word tags', back[1].words===null);
+}
+
+/* ---------------------------------------------------------------- prefs */
+group('prefs — persistence and validation');
+{
+  const KEY='vb.prefs.v1';
+  const keep=localStorage.getItem(KEY);
+  state.lyrSize=125; P.savePrefs(); state.lyrSize=100; P.loadPrefs();
+  ok('a value round trips', state.lyrSize===125, state.lyrSize);
+
+  const good={mode:state.mode,theme:state.theme,lyrFont:state.lyrFont,
+              lyrColor:state.lyrColor,sensV:state.sensV,lyrAnim:state.lyrAnim,
+              estimateMode:state.estimateMode,openSections:state.openSections.slice()};
+  const attacks={
+    'unknown theme':{theme:'chartreuse'},
+    'unknown mode':{mode:'hypercube'},
+    'unknown font':{lyrFont:'comic'},
+    'unknown animation':{lyrAnim:'explode'},
+    'unknown estimate mode':{estimateMode:'psychic'},
+    'malformed colour':{lyrColor:'red; drop table'},
+    'out-of-range number':{sensV:99999},
+    'wrong types':{flash:'yes',wmText:42},
+    'openSections not an array':{openSections:'nope'},
+    'not an object':'"a string"',
+    'malformed JSON':'{{{',
+  };
+  for(const [label,data] of Object.entries(attacks)){
+    Object.assign(state,good); state.openSections=good.openSections.slice();
+    localStorage.setItem(KEY, typeof data==='string'?data:JSON.stringify(data));
+    let threw=null;
+    try{ P.loadPrefs(); }catch(e){ threw=e.message; }
+    const unchanged = state.theme===good.theme && state.mode===good.mode &&
+      state.lyrFont===good.lyrFont && state.lyrColor===good.lyrColor &&
+      state.sensV===good.sensV && state.lyrAnim===good.lyrAnim &&
+      state.estimateMode===good.estimateMode && Array.isArray(state.openSections);
+    ok(`rejects ${label}`, !threw && unchanged, threw||'value leaked through');
+  }
+  // a valid partial save still applies
+  Object.assign(state,good);
+  localStorage.setItem(KEY,JSON.stringify({theme:'ember',lyrSize:120}));
+  P.loadPrefs();
+  ok('a partial save applies its valid keys', state.theme==='ember' && state.lyrSize===120);
+  // the old karaoke-sweep checkbox migrates to the animation picker
+  Object.assign(state,good); state.lyrAnim='none';
+  localStorage.setItem(KEY,JSON.stringify({sweep:true}));
+  P.loadPrefs();
+  ok('legacy sweep flag migrates to lyrAnim', state.lyrAnim==='sweep', state.lyrAnim);
+
+  if(keep===null) localStorage.removeItem(KEY); else localStorage.setItem(KEY,keep);
+  Object.assign(state,good);
+}
+
+group('config — every referenced key exists');
+ok('modes are all real', MODES.every(m=>typeof m==='string'));
+ok('themes include auto and custom', 'auto' in THEMES && 'custom' in THEMES);
+ok('every theme has a bg and three accents',
+   Object.values(THEMES).every(t=>/^#[0-9a-f]{6}$/i.test(t.bg) && t.accents.length===3));
+ok('every lyric font declares its weights',
+   Object.values(LYRIC_FONTS).every(f=>f.stack && f.active && f.ghost));
+ok('word-based animations are marked as such',
+   LYRIC_ANIMS.pop.word===true && LYRIC_ANIMS.sweep.word===false);
+
+/* -------------------------------------------------------------- palette */
+group('palette — extracted themes stay usable');
+{
+  const lum=h=>{const n=parseInt(h.slice(1),16);
+    return ((n>>16&255)*0.299+(n>>8&255)*0.587+(n&255)*0.114)/255;};
+  const sat=h=>{const n=parseInt(h.slice(1),16),r=n>>16&255,g=n>>8&255,b=n&255;
+    const mx=Math.max(r,g,b),mn=Math.min(r,g,b);return mx?(mx-mn)/mx:0;};
+  const art=async draw=>{
+    const c=document.createElement('canvas'); c.width=c.height=200;
+    draw(c.getContext('2d'));
+    const i=new Image(); await new Promise(r=>{i.onload=r;i.src=c.toDataURL();});
+    return PAL.extractPalette(i);
+  };
+  const vivid=await art(x=>{x.fillStyle='#0a0a12';x.fillRect(0,0,200,200);
+    x.fillStyle='#e8264f';x.fillRect(10,10,120,120);
+    x.fillStyle='#22d3a7';x.fillRect(80,90,110,100);});
+  const mono=await art(x=>{const g=x.createLinearGradient(0,0,200,200);
+    g.addColorStop(0,'#111');g.addColorStop(1,'#eee');x.fillStyle=g;x.fillRect(0,0,200,200);});
+  ok('a vivid cover keeps its saturation', sat(vivid.accents[0])>=0.5, vivid.accents);
+  ok('accents clear the dark-stage brightness floor',
+     vivid.accents.every(a=>lum(a)>0.26), vivid.accents.map(a=>lum(a).toFixed(2)));
+  ok('background is genuinely dark', lum(vivid.bg)<0.12, vivid.bg);
+  ok('a greyscale cover invents no colour',
+     mono.mono===true && mono.accents.every(a=>sat(a)===0), mono.accents);
+  ok('greys spread far enough apart to read',
+     lum(mono.accents[0])-lum(mono.accents[2])>0.25);
+}
+
+/* --------------------------------------------------------------- onsets */
+group('onsets — detection on synthesised audio');
+{
+  // 900 Hz bursts sit inside the 300–4000 Hz analysis band
+  const wav=(hits,{bass=false,melisma=null}={})=>{
+    const sr=22050,dur=12,n=sr*dur,pcm=new Float32Array(n);
+    for(const h of hits){
+      const s=Math.floor(h*sr),len=Math.floor(0.28*sr);
+      for(let i=0;i<len&&s+i<n;i++)
+        pcm[s+i]+=Math.sin(2*Math.PI*900*i/sr)*Math.exp(-i/(sr*0.05))*0.8;
+    }
+    if(melisma){                       // one sustained vowel, inflected N times
+      const [from,to,bumps]=melisma;
+      const a=Math.floor(from*sr),b=Math.floor(to*sr);
+      for(let i=a;i<b;i++){
+        const p=(i-a)/(b-a); let amp=0.55;
+        for(let k=0;k<bumps;k++) amp+=0.32*Math.exp(-Math.pow((p-(k+0.5)/bumps)/0.045,2));
+        pcm[i]+=Math.sin(2*Math.PI*900*(i-a)/sr)*amp*0.8;
+      }
+    }
+    if(bass) for(let i=0;i<n;i++) pcm[i]+=Math.sin(2*Math.PI*60*i/sr)*0.25;
+    const buf=new ArrayBuffer(44+n*2),dv=new DataView(buf);
+    const wr=(o,s)=>{for(let i=0;i<s.length;i++)dv.setUint8(o+i,s.charCodeAt(i));};
+    wr(0,'RIFF');dv.setUint32(4,36+n*2,true);wr(8,'WAVEfmt ');
+    dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);
+    dv.setUint32(24,sr,true);dv.setUint32(28,sr*2,true);dv.setUint16(32,2,true);
+    dv.setUint16(34,16,true);wr(36,'data');dv.setUint32(40,n*2,true);
+    for(let i=0;i<n;i++) dv.setInt16(44+i*2,Math.max(-1,Math.min(1,pcm[i]))*22000,true);
+    return new File([buf],'t.wav',{type:'audio/wav'});
+  };
+  const hits=[0.5,0.8,1.1,1.4,3.0,5.5,5.7,5.9,6.1,6.3,9.0];
+  const check=async(label,file)=>{
+    ON.clearOnsetCache();
+    const on=await ON.getOnsets(file);
+    const errs=hits.map(h=>Math.min(...[...on.times].map(t=>Math.abs(t-h))));
+    const spurious=[...on.times].filter(t=>!hits.some(h=>Math.abs(t-h)<0.08)).length;
+    ok(`${label}: every onset found`, errs.every(e=>e<0.08), `worst ${Math.round(Math.max(...errs)*1000)} ms`);
+    ok(`${label}: no false positives`, spurious===0, `${spurious} spurious`);
+  };
+  await check('sparse vocal', wav(hits));
+  await check('over heavy bass', wav(hits,{bass:true}));
+
+  // melisma: a sustained vowel inflected five times is ONE articulation
+  ON.clearOnsetCache();
+  const mel=await ON.getOnsets(wav([3.4],{melisma:[0.5,2.6,5]}));
+  ok('melisma inflections are not counted as new words',
+     mel.times.length===2, `${mel.times.length} onsets, expected 2`);
+
+  // and the assignment that consumes them
+  state.hasTrack=true;
+  L.ingestLyricsText('[00:00.40]wow yeah\n[00:06.00]end','t');
+  L.estimateWordTimes();
+  L.snapWordsToOnsets(mel);
+  const w=L.lyr.lines[0].words;
+  ok('the word after a melisma is not dragged into it',
+     Math.abs(w[1].time-3.4)<0.15, `yeah at ${w[1].time.toFixed(2)}, expected ~3.4`);
+  ok('assigned word times stay ordered', w.every((x,i)=>i===0||x.time>=w[i-1].time));
+}
+
+/* --------------------------------------------------------------- report */
+const sum=document.getElementById('summary');
+sum.innerHTML = fail
+  ? `<span class="bad">${fail} failing</span> · <span class="ok">${pass} passing</span>`
+  : `<span class="ok">all ${pass} passing</span>`;
+document.title = (fail?`✕ ${fail} failing — `:`✓ ${pass} passing — `)+'VB smoke tests';
+window.__testResults={pass,fail};
+</script>
+</body>
+</html>

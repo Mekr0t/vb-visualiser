@@ -444,7 +444,12 @@ $('tLyrCaps').addEventListener('change',e=>state.lyrCaps=e.target.checked);
 // Same refresh-desync guard as the other sliders: force DOM back to state.
 [['lyrSize','lyrSizeVal','lyrSize'],
  ['lyrPos','lyrPosVal','lyrPos'],
- ['lyrOutline','lyrOutlineVal','lyrOutline']].forEach(([id,valId,key])=>{
+ ['lyrOutline','lyrOutlineVal','lyrOutline'],
+ ['fxTrails','fxTrailsVal','fxTrails'],
+ ['fxZoom','fxZoomVal','fxZoom'],
+ ['fxGlitch','fxGlitchVal','fxGlitch'],
+ ['fxVignette','fxVignetteVal','fxVignette'],
+ ['fxGrain','fxGrainVal','fxGrain']].forEach(([id,valId,key])=>{
   const el=$(id), out=$(valId);
   el.value=state[key];
   out.textContent=state[key]+'%';
@@ -714,6 +719,10 @@ function paintSectionSummaries(){
     : state.customBg ? 'Image'
     : state.artBg ? 'Album art'
     : 'None';
+  const on=[['Trails',state.fxTrails],['Zoom',state.fxZoom],['Glitch',state.fxGlitch],
+            ['Vignette',state.fxVignette],['Grain',state.fxGrain]]
+    .filter(([,v])=>v>0).map(([n])=>n);
+  $('sumFx').textContent = on.length ? on.join(' · ') : 'None';
 }
 
 /* ---------------- resizable console ---------------- */

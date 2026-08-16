@@ -83,70 +83,70 @@ function getWave(n){
 
 /* ---------------- visual modes ---------------- */
 
-function drawBars(g){
+function drawBars(g,c=ctx){
   const n=56, spec=getSpectrum(n);
   const x0=90, x1=W-90, span=x1-x0;
   const cy=g.cy;
   const bw=span/n*0.6, gap=span/n;
   const acc=THEMES[state.theme].accents;
-  const grad=ctx.createLinearGradient(0,cy-g.amp-20,0,cy+g.amp+20);
+  const grad=c.createLinearGradient(0,cy-g.amp-20,0,cy+g.amp+20);
   grad.addColorStop(0,acc[0]);
   grad.addColorStop(0.5,acc[1]);
   grad.addColorStop(1,acc[2]);
-  ctx.fillStyle=grad;
+  c.fillStyle=grad;
   for(let i=0;i<n;i++){
     const h=spec[i]*g.amp*(1+dyn.pulse*0.15)+8;
     const x=x0+i*gap+(gap-bw)/2;
-    rr(ctx,x,cy-h,bw,h*2,bw/2);
-    ctx.fill();
+    rr(c,x,cy-h,bw,h*2,bw/2);
+    c.fill();
   }
 }
 
-function drawArtDisc(cx,cy,r){
-  ctx.save();
-  ctx.translate(cx,cy);
-  ctx.rotate(dyn.rotA);
-  ctx.beginPath(); ctx.arc(0,0,r,0,Math.PI*2); ctx.clip();
+function drawArtDisc(cx,cy,r,c){
+  c.save();
+  c.translate(cx,cy);
+  c.rotate(dyn.rotA);
+  c.beginPath(); c.arc(0,0,r,0,Math.PI*2); c.clip();
   if(state.art){
-    drawImageFramed(ctx,state.art,-r,-r,r*2,r*2,coverFrame());
+    drawImageFramed(c,state.art,-r,-r,r*2,r*2,coverFrame());
   }else{
     // vinyl placeholder
-    ctx.fillStyle='#15161C'; ctx.fillRect(-r,-r,r*2,r*2);
-    ctx.strokeStyle='rgba(255,255,255,0.07)';
-    ctx.lineWidth=2;
+    c.fillStyle='#15161C'; c.fillRect(-r,-r,r*2,r*2);
+    c.strokeStyle='rgba(255,255,255,0.07)';
+    c.lineWidth=2;
     for(let g=r*0.35;g<r;g+=14){
-      ctx.beginPath(); ctx.arc(0,0,g,0,Math.PI*2); ctx.stroke();
+      c.beginPath(); c.arc(0,0,g,0,Math.PI*2); c.stroke();
     }
-    ctx.fillStyle=THEMES[state.theme].accents[1];
-    ctx.beginPath(); ctx.arc(0,0,r*0.24,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle='#0B0D12';
-    ctx.beginPath(); ctx.arc(0,0,r*0.05,0,Math.PI*2); ctx.fill();
+    c.fillStyle=THEMES[state.theme].accents[1];
+    c.beginPath(); c.arc(0,0,r*0.24,0,Math.PI*2); c.fill();
+    c.fillStyle='#0B0D12';
+    c.beginPath(); c.arc(0,0,r*0.05,0,Math.PI*2); c.fill();
   }
-  ctx.restore();
-  ctx.strokeStyle='rgba(255,255,255,0.22)';
-  ctx.lineWidth=4;
-  ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.stroke();
+  c.restore();
+  c.strokeStyle='rgba(255,255,255,0.22)';
+  c.lineWidth=4;
+  c.beginPath(); c.arc(cx,cy,r,0,Math.PI*2); c.stroke();
 }
 
-function drawOrbit(g){
+function drawOrbit(g,c=ctx){
   const n=110, spec=getSpectrum(n);
   const cx=W/2, cy=g.cy;
   const r0=g.r0*(1+dyn.pulse*0.05);
-  ctx.lineCap='round';
-  ctx.lineWidth=6;
+  c.lineCap='round';
+  c.lineWidth=6;
   for(let i=0;i<n;i++){
     const a=(i/n)*Math.PI*2 - Math.PI/2 + dyn.rotA*0.35;
     const len=spec[i]*g.len*(1+dyn.pulse*0.35)+6;
-    ctx.strokeStyle=spokeColors[i];
-    ctx.beginPath();
-    ctx.moveTo(cx+Math.cos(a)*r0,        cy+Math.sin(a)*r0);
-    ctx.lineTo(cx+Math.cos(a)*(r0+len),  cy+Math.sin(a)*(r0+len));
-    ctx.stroke();
+    c.strokeStyle=spokeColors[i];
+    c.beginPath();
+    c.moveTo(cx+Math.cos(a)*r0,        cy+Math.sin(a)*r0);
+    c.lineTo(cx+Math.cos(a)*(r0+len),  cy+Math.sin(a)*(r0+len));
+    c.stroke();
   }
-  drawArtDisc(cx,cy,g.disc*(1+dyn.pulse*0.03));
+  drawArtDisc(cx,cy,g.disc*(1+dyn.pulse*0.03),c);
 }
 
-function drawRing(g){
+function drawRing(g,c=ctx){
   const n=200, wave=getWave(n);
   const cx=W/2, cy=g.cy;
   const base=g.base;
@@ -157,37 +157,37 @@ function drawRing(g){
     sm[i]=(wave[(i-1+n)%n]+wave[i]+wave[(i+1)%n])/3;
   }
   function ringPath(scale,amp){
-    ctx.beginPath();
+    c.beginPath();
     for(let i=0;i<=n;i++){
       const k=i%n;
       const a=(k/n)*Math.PI*2 - Math.PI/2;
       const r=(base+sm[k]*amp)*scale*(1+dyn.pulse*0.12);
       const x=cx+Math.cos(a)*r, y=cy+Math.sin(a)*r;
-      i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
+      i===0?c.moveTo(x,y):c.lineTo(x,y);
     }
-    ctx.closePath();
+    c.closePath();
   }
-  const rg=ctx.createRadialGradient(cx,cy,0,cx,cy,base+160);
+  const rg=c.createRadialGradient(cx,cy,0,cx,cy,base+160);
   rg.addColorStop(0,withAlpha(acc[2],0.16));
   rg.addColorStop(1,'rgba(0,0,0,0)');
-  ctx.fillStyle=rg;
-  ringPath(1,g.amp); ctx.fill();
+  c.fillStyle=rg;
+  ringPath(1,g.amp); c.fill();
 
-  ctx.strokeStyle=withAlpha(acc[2],0.35);
-  ctx.lineWidth=3;
-  ringPath(0.72,g.amp*0.73); ctx.stroke();
+  c.strokeStyle=withAlpha(acc[2],0.35);
+  c.lineWidth=3;
+  ringPath(0.72,g.amp*0.73); c.stroke();
 
-  ctx.save();
+  c.save();
   if(!state.safe){
-    ctx.shadowColor=acc[0];
-    ctx.shadowBlur=24;
+    c.shadowColor=acc[0];
+    c.shadowBlur=24;
   }
-  const lg=ctx.createLinearGradient(cx-base,cy,cx+base,cy);
+  const lg=c.createLinearGradient(cx-base,cy,cx+base,cy);
   lg.addColorStop(0,acc[0]); lg.addColorStop(1,acc[1]);
-  ctx.strokeStyle=lg;
-  ctx.lineWidth=6;
-  ringPath(1,g.amp); ctx.stroke();
-  ctx.restore();
+  c.strokeStyle=lg;
+  c.lineWidth=6;
+  ringPath(1,g.amp); c.stroke();
+  c.restore();
 }
 
 /* ---------------- lyrics layer ---------------- */
@@ -513,6 +513,95 @@ function drawWatermark(){
   ctx.restore();
 }
 
+/* ---------------- post effects ---------------- */
+
+/* Trails need the spectrum on a layer of its own. Echoing the whole composited
+   frame would ghost the lyrics and the song card into unreadable double
+   images, so the visual and its particles go to this buffer, which is faded
+   rather than cleared between frames, and the result is composited over the
+   background before the text is drawn. Only allocated if trails are used. */
+let trailCv=null, trailCtx=null;
+function trailLayer(){
+  if(!trailCv){
+    trailCv=document.createElement('canvas');
+    trailCv.width=W; trailCv.height=H;
+    trailCtx=trailCv.getContext('2d');
+  }
+  return trailCtx;
+}
+function fadeTrails(amount){
+  const t=trailLayer();
+  // destination-out lowers the alpha of what's already there, so trails decay
+  // to transparent and let the background through instead of smearing to black
+  t.save();
+  t.globalCompositeOperation='destination-out';
+  t.fillStyle=`rgba(0,0,0,${amount})`;
+  t.fillRect(0,0,W,H);
+  t.restore();
+}
+
+// Horizontal bands of the finished frame, shoved sideways. Reads the canvas
+// back onto itself — no buffer needed, and the browser snapshots the source
+// region per call so overlapping reads and writes don't smear.
+function glitchSlices(power){
+  const bands=2+Math.floor(power*5);
+  for(let i=0;i<bands;i++){
+    const h=18+Math.random()*90;
+    const y=Math.random()*(H-h);
+    const off=(Math.random()*2-1)*power*130;
+    if(Math.abs(off)<1) continue;
+    ctx.drawImage(cv, 0,y,W,h, off,y,W,h);
+  }
+}
+
+// Cached because it only changes with the slider, not per frame.
+let vigGrad=null, vigFor=-1;
+function vignette(strength){
+  if(vigFor!==strength){
+    vigFor=strength;
+    const g=ctx.createRadialGradient(W/2,H/2,H*0.30,W/2,H/2,H*0.72);
+    g.addColorStop(0,'rgba(0,0,0,0)');
+    g.addColorStop(1,`rgba(0,0,0,${(0.85*strength).toFixed(3)})`);
+    vigGrad=g;
+  }
+  ctx.fillStyle=vigGrad;
+  ctx.fillRect(0,0,W,H);
+}
+
+/* One noise tile, generated once and re-tiled from a random offset each frame
+   so it reads as moving grain rather than a static texture.
+
+   The tile is transparent-centred — half the pixels lift, half darken, both
+   with varying alpha — and composited normally. The obvious choice, grey noise
+   under 'overlay', is very nearly a no-op on a dark stage: overlay computes
+   2 × backdrop × source below mid-grey, and this background sits around 0.06,
+   so the grain would be mathematically invisible exactly where it's wanted. */
+let grainTile=null, grainPattern=null;
+function grain(strength){
+  if(!grainTile){
+    const S=128;
+    grainTile=document.createElement('canvas');
+    grainTile.width=S; grainTile.height=S;
+    const g=grainTile.getContext('2d');
+    const img=g.createImageData(S,S);
+    for(let i=0;i<img.data.length;i+=4){
+      const v=Math.random();
+      const lift=v>0.5;
+      const a=Math.abs(v-0.5)*2;
+      img.data[i]=img.data[i+1]=img.data[i+2]=lift?255:0;
+      img.data[i+3]=(a*255)|0;
+    }
+    g.putImageData(img,0,0);
+    grainPattern=ctx.createPattern(grainTile,'repeat');
+  }
+  ctx.save();
+  ctx.globalAlpha=0.30*strength;
+  ctx.translate(-Math.random()*128,-Math.random()*128);
+  ctx.fillStyle=grainPattern;
+  ctx.fillRect(0,0,W+128,H+128);
+  ctx.restore();
+}
+
 /* ---------------- frame loop ---------------- */
 
 let lastGlow=-1;
@@ -565,6 +654,13 @@ function frame(now){
   ctx.save();
   ctx.translate(dx,dy);
 
+  // Beat zoom punches the whole frame. Only ever scales up — going below 1
+  // would pull the canvas edges inside the overscan and expose them.
+  if(fx && state.fxZoom>0 && dyn.pulse>0.01){
+    const z=1+dyn.pulse*(state.fxZoom/100)*0.14;
+    ctx.translate(W/2,H/2); ctx.scale(z,z); ctx.translate(-W/2,-H/2);
+  }
+
   // background (expanded past the edges to cover shake offsets)
   ctx.fillStyle=theme.bg;
   ctx.fillRect(-80,-80,W+160,H+160);
@@ -604,13 +700,26 @@ function frame(now){
   // Switched off leaves background + lyrics + overlays — the plain lyric-video
   // look. Particles and flash keep their own toggles and still fire from where
   // the visual would have been.
-  if(state.visualiser){
-    if(state.mode==='bars') drawBars(L.bars);
-    else if(state.mode==='orbit') drawOrbit(L.orbit);
-    else drawRing(L.ring);
+  const trailing = fx && state.fxTrails>0;
+  const layer = trailing ? trailLayer() : ctx;
+  if(trailing){
+    // Longer trails = slower decay. Squared so the slider's top half does the
+    // dramatic part, which is where it's actually useful.
+    const t=state.fxTrails/100;
+    fadeTrails(Math.max(0.03, 0.42*(1-t)*(1-t)+0.03));
+  }else if(trailCv){
+    // Nothing fades the buffer while trails are off, so whatever was in it
+    // would sit there frozen and reappear the moment they're switched back on.
+    trailCtx.clearRect(0,0,W,H);
   }
+  if(state.visualiser){
+    if(state.mode==='bars') drawBars(L.bars, layer);
+    else if(state.mode==='orbit') drawOrbit(L.orbit, layer);
+    else drawRing(L.ring, layer);
+  }
+  if(state.particles && fx) drawParticles(layer);
+  if(trailing) ctx.drawImage(trailCv,0,0);
 
-  if(state.particles && fx) drawParticles(ctx);
   if(lyricsOn){
     ctx.save();
     ctx.translate(-dx,-dy); // cancel the screen-shake offset — lyrics stay put
@@ -621,6 +730,14 @@ function frame(now){
   if(state.wm) drawWatermark();
 
   ctx.restore();
+
+  // Post pass, on the finished frame and outside the shake/zoom transform so
+  // the grade sits still while the picture moves under it.
+  if(fx){
+    if(state.fxGlitch>0 && dyn.flash>0.35) glitchSlices((state.fxGlitch/100)*dyn.flash);
+    if(state.fxVignette>0) vignette(state.fxVignette/100);
+    if(state.fxGrain>0) grain(state.fxGrain/100);
+  }
 
   // page ambient glow synced to theme + beat (throttled; static faint in safe mode)
   const gl = state.safe ? 0.05 : 0.09+(state.flash?dyn.flash*0.22:0);

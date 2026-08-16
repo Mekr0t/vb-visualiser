@@ -28,10 +28,14 @@ It covers the invariants that aren't obvious from reading the code and that
 break everything downstream when violated: word segments rejoining to exactly
 the drawn text, line times staying ordered while lyric order never re-sorts,
 prefs refusing malformed storage, estimates never overwriting hand-tapped
-work, the framing/pan maths, and onset detection including melisma rejection.
+work, the framing/pan maths, onset detection including melisma rejection, and
+the post-effect passes.
 
-Not covered, deliberately: anything needing `requestAnimationFrame` (a hidden
-tab pauses it), LRCLIB, or the DOM wiring in `main.js`.
+The effects group drives the frame loop by hand rather than through
+`requestAnimationFrame` — a hidden tab throttles timers to a couple of frames
+a second, far too coarse to observe anything that accumulates over frames.
+
+Not covered, deliberately: LRCLIB, and the DOM wiring in `main.js`.
 
 ## Features (v2.0)
 
@@ -147,6 +151,16 @@ tab pauses it), LRCLIB, or the DOM wiring in `main.js`.
   lyrics were previously invisible against light artwork, and the beat
   flash makes it worse by design (it brightens the background exactly when
   the text needs the most separation).
+- **Effects (new)** — five post passes, all off by default: **trails**,
+  **beat zoom**, **glitch on beat**, **vignette** and **film grain**. Trails
+  echo the visualiser *only* — the spectrum and its particles go to a layer
+  that's faded rather than cleared between frames, so the lyrics and song card
+  composite over the top and stay sharp instead of smearing into unreadable
+  double images. Zoom and glitch fire on detected beats; glitch displaces
+  horizontal bands of the finished frame by reading the canvas back onto
+  itself, so it needs no buffer. Grain is transparent-centred noise composited
+  normally rather than grey noise under `overlay`, which is very nearly a
+  no-op on a dark stage. Safe mode switches the whole pass off.
 - **Overlays** — Spotify-style song card, watermark text, custom
   background image, custom cover art, album-art blurred background
   with live darkness control (beat flash punches through).

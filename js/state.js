@@ -4,6 +4,9 @@ import { reduceMotion } from './config.js';
 export const state = {
   mode:'bars', theme:'studio',
   visualiser:true,     // false = no spectrum at all, just background + lyrics + overlays
+  // Post effects, 0–100, all off by default. Trails and glitch are the two
+  // that need a frame buffer; the rest are single draws.
+  fxTrails:0, fxZoom:0, fxGlitch:0, fxVignette:0, fxGrain:0,
   flash:true, particles:!reduceMotion, shake:false, card:true,
   artBg:false, customBg:false, wm:true,
   lyrics:true,         // master "show lyrics" switch (only draws when lyrics are loaded)

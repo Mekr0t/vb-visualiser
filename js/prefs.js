@@ -22,6 +22,7 @@ const KEY='vb.prefs.v1';
 const KEYS=[
   'mode','theme','visualiser','flash','particles','shake','card','artBg','wm','safe','lyrics',
   'sensV','bgDarkness','shakeIntensity','wmText','recFps','panelW',
+  'fxTrails','fxZoom','fxGlitch','fxVignette','fxGrain',
   'lyrFont','lyrSize','lyrPos','lyrOutline','lyrColor','lyrThemeColor','lyrCaps','lyrAnim',
   'customAccents','customBgColor','openSections','estimateMode'
 ];
@@ -53,6 +54,11 @@ const VALID={
   lyrSize:       num(70,140),
   lyrPos:        num(0,100),
   lyrOutline:    num(0,100),
+  fxTrails:      num(0,100),
+  fxZoom:        num(0,100),
+  fxGlitch:      num(0,100),
+  fxVignette:    num(0,100),
+  fxGrain:       num(0,100),
 };
 
 // Applies saved settings onto `state` before any UI wiring runs, so the

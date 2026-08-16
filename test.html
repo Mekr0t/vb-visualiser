@@ -445,6 +445,97 @@ group('onsets — detection on synthesised audio');
   ok('assigned word times stay ordered', w.every((x,i)=>i===0||x.time>=w[i-1].time));
 }
 
+/* -------------------------------------------------------------- effects */
+group('effects — post pass');
+{
+  // The frame loop is driven by hand rather than by rAF: a hidden tab throttles
+  // timers to a couple of frames a second, which is far too coarse to observe
+  // anything that accumulates.
+  const R=await import('./js/render.js');
+  let pending=null;
+  const realRAF=window.requestAnimationFrame;
+  window.requestAnimationFrame=cb=>{ pending=cb; return 1; };
+  R.startRenderLoop();
+  const step=n=>{ const t0=performance.now();
+    for(let i=0;i<n;i++){ const cb=pending; pending=null; if(!cb) return; cb(t0+i*16); } };
+
+  const cv=document.getElementById('cv'), cctx=cv.getContext('2d');
+  const px=(x,y)=>{const d=cctx.getImageData(x,y,1,1).data;return d[0]+d[1]+d[2];};
+  const ink=(x,y,w,h,thr=60)=>{const d=cctx.getImageData(x,y,w,h).data;let n=0;
+    for(let i=0;i<d.length;i+=4) if(Math.max(d[i],d[i+1],d[i+2])>thr)n++;return n;};
+  const variance=()=>{const d=cctx.getImageData(60,1500,180,50).data;
+    let s=0,ss=0,n=0; for(let i=0;i<d.length;i+=4){s+=d[i];ss+=d[i]*d[i];n++;}
+    return ss/n-(s/n)**2;};
+
+  const keep={...state};
+  Object.assign(state,{hasTrack:true,lyrics:false,card:false,wm:false,particles:false,
+    flash:false,mode:'bars',safe:false,visualiser:true,theme:'studio',
+    fxTrails:0,fxZoom:0,fxGlitch:0,fxVignette:0,fxGrain:0,customBg:false,artBg:false});
+
+  step(15);
+  const baseCorner=px(14,14), baseInk=ink(90,300,900,1000), baseVar=variance();
+
+  state.fxVignette=100; step(4);
+  ok('vignette darkens the corners', px(14,14)<baseCorner, `${baseCorner} → ${px(14,14)}`);
+  ok('vignette leaves the centre alone', Math.abs(px(540,960)-baseCorner)<10);
+  state.fxVignette=0; step(4);
+  ok('vignette is reversible', Math.abs(px(14,14)-baseCorner)<6);
+
+  // grey noise under 'overlay' is ~a no-op on a near-black stage; this guards
+  // against regressing to that
+  state.fxGrain=100; step(4);
+  ok('grain is visible against a dark background', variance()>baseVar+2, variance().toFixed(1));
+  state.fxGrain=0; step(4);
+  ok('grain is reversible', variance()<baseVar+2);
+
+  // The idle spectrum is a function of performance.now(), which barely moves
+  // inside a synchronous step loop — so let real time pass between batches,
+  // otherwise the same shape is drawn over itself and nothing accumulates.
+  const stepOverTime=async(batches,per)=>{
+    for(let i=0;i<batches;i++){ step(per); await new Promise(r=>setTimeout(r,12)); }
+  };
+  state.fxTrails=95; await stepOverTime(14,3);
+  ok('trails accumulate the visual', ink(90,300,900,1000)>baseInk*1.1,
+     `${baseInk} → ${ink(90,300,900,1000)}`);
+  state.fxTrails=0; await stepOverTime(6,3);
+  ok('trails clear when switched off',
+     Math.abs(ink(90,300,900,1000)-baseInk)<baseInk*0.15);
+
+  // Trails echo the visual layer only. With the visualiser off nothing enters
+  // the trail buffer, so switching trails on must leave a lyrics-only frame
+  // essentially untouched — if the lyrics were being routed through the buffer
+  // they'd smear and the ink would climb.
+  {
+    const Ly=await import('./js/lyrics.js');
+    clock=12; state.lyrics=true; state.visualiser=false; state.lyrOutline=0;
+    state.fxTrails=0;
+    Ly.ingestLyricsText('[00:10.00]sharp lyric text here\n[00:40.00]x','t');
+    await new Promise(r=>setTimeout(r,320));   // let the line finish fading in
+    step(4);
+    const lyricInk=()=>ink(120,1150,840,420,50);
+    const sharp=lyricInk();
+    ok('the lyric is actually on screen to test against', sharp>500, `${sharp} px`);
+    state.fxTrails=95; await stepOverTime(12,3);
+    const withTrails=lyricInk();
+    ok('trails leave the lyrics untouched',
+       Math.abs(withTrails-sharp) < sharp*0.10, `${sharp} → ${withTrails}`);
+    state.fxTrails=0;
+    state.visualiser=true; state.lyrics=false; step(6);
+  }
+
+  // Grain is off for the corner assertions: at full strength it randomly lifts
+  // individual pixels, which makes a single-pixel probe flaky.
+  state.fxVignette=100; state.fxGrain=100; state.safe=true; step(6);
+  ok('safe mode disables the whole post pass',
+     px(14,14)===baseCorner && variance()<baseVar+2, `corner ${px(14,14)}`);
+  state.fxGrain=0; state.safe=false; step(6);
+  ok('leaving safe mode restores it', px(14,14)<baseCorner, `corner ${px(14,14)}`);
+
+  Object.assign(state,keep);
+  step(4);
+  window.requestAnimationFrame=realRAF;
+}
+
 /* --------------------------------------------------------------- report */
 const sum=document.getElementById('summary');
 sum.innerHTML = fail

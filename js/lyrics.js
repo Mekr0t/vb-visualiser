@@ -321,6 +321,80 @@ export function splitWords(text){
   return parts ? parts.map(p=>({time:null, text:p})) : [];
 }
 
+const CJK=/[぀-ヿ㐀-䶿一-鿿가-힯]/g;
+
+// Rough syllable count, used only to decide how much of a line each word
+// deserves. Latin gets the classic vowel-group heuristic; CJK scripts run
+// about one syllable per character; anything else falls back to a length
+// proxy. All of them are wrong in detail, but the distribution only needs
+// long words to rank above short ones.
+export function syllables(word){
+  const raw=word.trim();
+  if(!raw) return 0;
+  const cjk=raw.match(CJK);
+  if(cjk) return cjk.length;
+  const w=raw.toLowerCase().replace(/[^a-z]/g,'');
+  if(!w) return Math.max(1,Math.round(raw.length/3));
+  if(w.length<=3) return 1;
+  const groups=w.replace(/e$/,'').match(/[aeiouy]+/g);
+  let n=groups?groups.length:1;
+  if(/[^aeiouy]le$/.test(w)) n++;   // "ta-ble", "lit-tle"
+  return Math.max(1,n);
+}
+
+// Nobody sings one syllable slower than this for long, so a two-word line
+// sitting in front of a 15-second instrumental gets its words placed at the
+// start of the window rather than smeared across the whole gap.
+const MAX_SEC_PER_SYLLABLE=0.5;
+
+/*
+  Fills in word timings by weighting each word's share of its line's window by
+  syllable count. The line boundaries are real — they came from LRCLIB or from
+  tapping — so only the distribution inside them is a guess, and inside a
+  three-second line a rough guess is enough for the word animations to read.
+
+  Lines that already carry real word timings (enhanced .lrc, or hand-tapped)
+  are left alone. Returns how many lines it filled.
+*/
+export function estimateWordTimes(){
+  if(lyr.plain) return 0;      // guessing inside a guess; caller explains why
+  const idx=lyr.lines.map((l,i)=>i).filter(i=>lyr.lines[i].time!=null);
+  let filled=0;
+
+  idx.forEach((i,k)=>{
+    const line=lyr.lines[i];
+    if(!line.text.trim()) return;                       // instrumental marker
+    if(wordsFullyTimed(line) && !line.wordsEst) return; // real timings already
+    const words=splitWords(line.text);
+    if(!words.length) return;
+
+    const start=line.time;
+    const nextI=idx[k+1];
+    const hardEnd=nextI!=null ? lyr.lines[nextI].time : start+LAST_LINE_HOLD;
+    const syl=words.map(w=>syllables(w.text));
+    const total=syl.reduce((a,b)=>a+b,0) || words.length;
+    const end=Math.min(hardEnd, start+total*MAX_SEC_PER_SYLLABLE);
+    const span=Math.max(0.2, end-start);
+
+    let acc=0;
+    words.forEach((w,j)=>{ w.time=start+(acc/total)*span; acc+=syl[j]; });
+    line.words=words;
+    line.wordsEst=true;        // marked so the editor can flag it for checking
+    filled++;
+  });
+
+  if(filled){
+    lyr.edited=true;           // deliberately not markEdited(): the source is
+    lyr.loaded=lyr.lines.length>0;   // still LRCLIB, this only adds detail
+    rebuildTimed();
+  }
+  return filled;
+}
+
+export function countEstimated(){
+  return lyr.lines.filter(l=>l.wordsEst && wordsFullyTimed(l)).length;
+}
+
 // Guarantees line i has word segments that match its current text. Re-splits
 // after a text edit (which nulls `words`) so the chips can't describe words
 // that are no longer there.
@@ -353,6 +427,7 @@ export function setWordTime(li,wi,t){
     if(line.words[k].time!=null){ floor=Math.max(floor,line.words[k].time); break; }
   }
   line.words[wi].time=Math.max(0,Math.max(t,floor));
+  line.wordsEst=false;    // touched by hand, so no longer flagged as a guess
   markEdited();
   rebuildTimed();
 }
@@ -369,6 +444,7 @@ export function clearWordTimes(i){
   const line=lyr.lines[i];
   if(!line || !line.words) return;
   for(const w of line.words) w.time=null;
+  line.wordsEst=false;
   markEdited();
   rebuildTimed();
 }
@@ -464,7 +540,7 @@ export function saveSync(){
   try{
     localStorage.setItem(key, JSON.stringify({
       v:1, savedAt:Date.now(), source:lyr.source,
-      lines:lyr.lines.map(l=>({t:l.time, x:l.text, w:l.words}))
+      lines:lyr.lines.map(l=>({t:l.time, x:l.text, w:l.words, e:l.wordsEst||undefined}))
     }));
     prune();
     return true;
@@ -478,7 +554,8 @@ export function restoreSync(){
   let rec=null;
   try{ rec=JSON.parse(localStorage.getItem(key)||'null'); }catch(_){}
   if(!rec || !Array.isArray(rec.lines) || !rec.lines.length) return false;
-  lyr.lines=rec.lines.map(l=>({time:l.t==null?null:l.t, text:l.x||'', words:l.w||null}));
+  lyr.lines=rec.lines.map(l=>({time:l.t==null?null:l.t, text:l.x||'',
+                               words:l.w||null, wordsEst:!!l.e}));
   lyr.loaded=true;
   lyr.plain=false;
   lyr.edited=true;

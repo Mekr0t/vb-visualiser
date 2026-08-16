@@ -584,10 +584,10 @@ body.clean #phone{
   padding:3px 6px;border-radius:8px;
   border:1px solid transparent;
 }
-/* A quiet marker that this line's sweep is word-accurate, not stretched */
-.led-row.word-timed .led-time{
-  box-shadow:inset 2px 0 0 var(--soft);
-}
+/* Quiet markers on the timestamp: teal = real word timings, amber = estimated
+   and worth checking. Tapping any word in the line clears the amber. */
+.led-row.word-timed .led-time{box-shadow:inset 2px 0 0 var(--soft)}
+.led-row.word-est .led-time{box-shadow:inset 2px 0 0 var(--accent)}
 .led-row.playing{background:rgba(255,255,255,.05)}
 .led-row.cursor{border-color:var(--accent);background:rgba(217,164,74,.10)}
 .led-row.bad .led-time{color:#FF8A6A}

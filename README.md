@@ -76,6 +76,20 @@ exists only to mark the project as `"type": "module"` for tooling.
   fixing, and 0.5× / 0.75× playback for sections too fast to tap at speed —
   `playbackRate` doesn't shift the clock, so slowing down costs nothing in
   accuracy, and it resets on close so it can't leak into an export.
+- **Estimated word timings (new)** — LRCLIB gives correct *line* timings for
+  most mainstream tracks, so **Estimate word timings** divides each line's
+  real window among its words by syllable count rather than evenly:
+  "incredible" takes four times the share of "and". That's enough to make
+  the word animations read on any line-synced track, without a backend, ASR
+  or tapping anything. Latin words use the vowel-group heuristic, CJK counts
+  characters, everything else falls back to a length proxy. A short line in
+  front of a long instrumental is capped at a plausible singing rate instead
+  of being smeared across the gap. Lines that already carry real word
+  timings — enhanced `.lrc` or hand-tapped — are left alone, and the whole
+  thing refuses to run when the *line* timing was itself approximated, since
+  guessing inside a guess isn't worth having. Estimated lines are flagged
+  amber in the editor (real ones are teal) so you know what to check;
+  tapping any word in a line clears its flag.
   Also: click any timestamp to set it from the playhead, ±100 ms nudges,
   inline text editing, add/delete lines, and **Export .lrc** (word timings
   included as enhanced tags, so it round-trips).
@@ -211,6 +225,10 @@ would scramble the lyrics the moment a timestamp went backwards.
 
 - **v2.5** — ~~inline lyrics editor~~ done (tap-to-time, line and word grain)
 - **v3** — ~~in-browser export~~ done (`captureStream` + `MediaRecorder`)
+- **Next** — refine estimated word timings against the audio: decode once
+  through `OfflineAudioContext`, find onsets in the vocal band inside each
+  line's window and snap word boundaries to them. Still no backend. Worth it
+  only if the syllable estimate proves not good enough in practice.
 - **Later** — offline/faster-than-realtime export via WebCodecs, which needs
   the render loop decoupled from the audio clock so frames can be produced
   on demand rather than as they play. Worth it only if waiting out the song

@@ -5,7 +5,8 @@ import { video, videoReady, loadVideo, setVideoRate, initVideoBg, onVideoStatus 
 import { audio, graph, ensureAudioGraph, loadFile, setStatus } from './audio.js';
 import { buildCustomBg, refreshArt, reframeBackgrounds } from './assets.js';
 import { onPaletteChange } from './palette.js';
-import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, openLyricsModal, closeLyricsModal, runModalSearch, lyrStatus, restoreSync, saveSync, onLyricsChange, wordsFullyTimed } from './lyrics.js';
+import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, openLyricsModal, closeLyricsModal, runModalSearch, lyrStatus, restoreSync, saveSync, onLyricsChange, wordsFullyTimed,
+estimateWordTimes, countEstimated } from './lyrics.js';
 import { initEditor, openEditor, closeEditor, isEditorOpen, stampCursor, paintPlayhead, moveEditorCursor } from './editor.js';
 import { initRecorder, isRecording, stopRecording } from './recorder.js';
 import { buildSpokeColors, startRenderLoop } from './render.js';
@@ -274,14 +275,21 @@ Object.entries(LYRIC_ANIMS).forEach(([key,a])=>{
 function paintAnimHint(){
   const a=LYRIC_ANIMS[state.lyrAnim]||LYRIC_ANIMS.none;
   const haveWords=lyr.lines.some(l=>wordsFullyTimed(l));
+  const est=countEstimated();
   $('lyrAnimHint').textContent = !a.word
     ? (state.lyrAnim==='sweep'
         ? 'Fills each line as it plays — follows word timings when the line has them.'
         : 'The active line is drawn plain.')
     : haveWords
-      ? 'Driven by word timings.'
-      : 'Needs word timings — tap them in Edit & sync (Words), or load an enhanced .lrc.';
+      ? (est ? `Driven by word timings — ${est} line${est===1?'':'s'} estimated.`
+             : 'Driven by word timings.')
+      : 'Needs word timings — estimate them below, or tap them in Edit & sync (Words).';
   $('lyrAnimHint').classList.toggle('warn', !!a.word && !haveWords);
+  // Estimation needs real line timings to divide up; there's nothing honest
+  // to do with lyrics whose line timing was itself approximated.
+  const btn=$('lyrEstimateBtn');
+  btn.disabled = !lyr.loaded || lyr.plain;
+  btn.textContent = est ? 'Re-estimate word timings' : 'Estimate word timings';
 }
 lyrAnimSel.value=state.lyrAnim;
 lyrAnimSel.addEventListener('change',e=>{ state.lyrAnim=e.target.value; paintAnimHint(); });
@@ -294,6 +302,19 @@ $('lyrOff').addEventListener('input',e=>{
 });
 $('lyrOff').value=lyr.offsetMs;
 $('lyrOffVal').textContent='0.00 s';
+
+$('lyrEstimateBtn').addEventListener('click',()=>{
+  if(!lyr.loaded){ lyrStatus('Load some lyrics first',true); return; }
+  if(lyr.plain){
+    lyrStatus('Line timing is approximated — estimating words inside it would only compound the guess',true);
+    return;
+  }
+  const n=estimateWordTimes();
+  lyrStatus(n
+    ? `Estimated word timings for ${n} line${n===1?'':'s'} — check them in Edit & sync`
+    : 'Every line already has real word timings',!n);
+  paintAnimHint();
+});
 
 initEditor();
 $('lyrEditBtn').addEventListener('click',openEditor);

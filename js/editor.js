@@ -167,7 +167,8 @@ export function renderEditor(){
   const frag=document.createDocumentFragment();
   lyr.lines.forEach((line,i)=>{
     const row=buildRow(line,i);
-    row.classList.toggle('word-timed',wordsFullyTimed(line));
+    row.classList.toggle('word-timed',wordsFullyTimed(line)&&!line.wordsEst);
+    row.classList.toggle('word-est',wordsFullyTimed(line)&&!!line.wordsEst);
     rows.push(row);
     frag.appendChild(row);
   });
@@ -191,7 +192,8 @@ function syncRowsToModel(){
     rows[i].querySelector('.led-time').textContent=fmtStamp(l.time);
     const input=rows[i].querySelector('.led-text');
     if(input!==document.activeElement && input.value!==l.text) input.value=l.text;
-    rows[i].classList.toggle('word-timed',wordsFullyTimed(l));
+    rows[i].classList.toggle('word-timed',wordsFullyTimed(l)&&!l.wordsEst);
+    rows[i].classList.toggle('word-est',wordsFullyTimed(l)&&!!l.wordsEst);
   });
   paintCursor();
   paintWordChips();

@@ -624,6 +624,56 @@ group('effects — post pass');
        run(120,16) > at60*1.8);
   }
 
+  /* ---- typography mode ---- */
+  group('visualiser — typography');
+  {
+    let t2=performance.now();
+    const tick=n=>{ for(let i=0;i<n;i++){ t2+=16;
+      const cb=pending; pending=null; if(!cb) return; cb(t2); } };
+
+    ok('type is a selectable mode', MODES.includes('type'));
+    Object.assign(state,{mode:'type',visualiser:true,lyrics:false,card:false,wm:false,
+      particles:false,flash:false,safe:false,theme:'studio',
+      title:'MIDNIGHT',artist:'Someone',wmText:'@handle',typeSource:'title',
+      fxTrails:0,fxZoom:0,fxGlitch:0,fxVignette:0,fxGrain:0});
+    tick(8);
+
+    const inBand=ink(60,650,960,300), above=ink(60,180,960,180);
+    ok('draws inside the type band', inBand>500 && above<inBand*0.25, `${above}/${inBand}`);
+
+    // A solid block would be one lit run across a scanline; letters give many.
+    const runs=y=>{ const d=cctx.getImageData(60,y,960,1).data;
+      let n=0,on=false;
+      for(let x=0;x<960;x++){ const i=x*4;
+        const lit=Math.max(d[i],d[i+1],d[i+2])>60;
+        if(lit&&!on){n++;on=true;} if(!lit)on=false; }
+      return n; };
+    ok('the spectrum is clipped to letterforms', runs(790)>=4, `${runs(790)} runs`);
+
+    // The glyph mask is drawn white first. Compositing the fill with source-in
+    // would erase each bar with the next; drawing it at partial alpha over the
+    // mask would leave the letters washed white. Neither may happen.
+    const d=cctx.getImageData(60,650,960,300).data;
+    let white=0,tinted=0;
+    for(let i=0;i<d.length;i+=4){
+      const r=d[i],g2=d[i+1],b=d[i+2];
+      if(Math.max(r,g2,b)<60) continue;
+      if(r>235&&g2>235&&b>235) white++; else tinted++;
+    }
+    ok('letters are tinted by the spectrum, not left white',
+       tinted>white*3, `${white} white vs ${tinted} tinted`);
+
+    const shapeInk=()=>{ tick(4); return ink(60,700,960,180); };
+    state.typeSource='title';     const a=shapeInk();
+    state.typeSource='artist';    const b=shapeInk();
+    state.typeSource='watermark'; const c=shapeInk();
+    ok('the source selector changes what is spelled out',
+       new Set([a,b,c]).size>=2, `${a}/${b}/${c}`);
+
+    state.typeSource='title'; state.title=''; state.wmText='VB'; tick(4);
+    ok('still draws before a track is loaded', ink(60,650,960,300)>200);
+  }
+
   graph.analyser=realAnalyser;
   graph.timeData=realTime;
   graph.freqData=realFreq;

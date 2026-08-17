@@ -44,15 +44,33 @@ export function setStatus(msg,warn){
   el.classList.toggle('warn',!!warn);
 }
 
-// Optional ID3 reader (title / artist / cover art). App works fine without it.
-let tagsReady=false;
-(function(){
+/* Optional ID3 reader (title / artist / cover art). The app works without it,
+   but a plain `ready` flag meant losing the race to the CDN was silent and
+   total: drop a file before the script lands — a cold load, a slow link, a
+   blocked CDN — and the whole tag branch was skipped, so title, artist and
+   the embedded cover art all fell back to the filename, and the Auto palette
+   had nothing to sample. A promise lets the reader wait for it instead of
+   happening to check at the wrong moment.
+
+   It never rejects: a missing or blocked CDN resolves to null and the filename
+   fallback stands, which is the same outcome as before minus the race. The
+   timeout is for the third case, a CDN that accepts the connection and then
+   says nothing — onerror never fires there, so without it every track load
+   would hang on the tag read forever. */
+const TAGS_SRC='https://cdnjs.cloudflare.com/ajax/libs/jsmediatags/3.9.5/jsmediatags.min.js';
+const TAGS_LOAD_TIMEOUT=4000;
+const tagsLib=new Promise(resolve=>{
   const s=document.createElement('script');
-  s.src='https://cdnjs.cloudflare.com/ajax/libs/jsmediatags/3.9.5/jsmediatags.min.js';
-  s.onload=()=>{tagsReady=true;};
-  s.onerror=()=>{tagsReady=false;};
+  s.src=TAGS_SRC;
+  // Pinned: this is the app's only third-party code, and it is handed every
+  // audio file the user opens.
+  s.integrity='sha384-JpTt7qxVx1X/pHeYiCfqFdKRu2HF1MBGr1kEXtbNIGwwryGWMbbW78onU3bdkAHZ';
+  s.crossOrigin='anonymous';
+  s.onload=()=>resolve(window.jsmediatags||null);
+  s.onerror=()=>resolve(null);
   document.head.appendChild(s);
-})();
+  setTimeout(()=>resolve(null),TAGS_LOAD_TIMEOUT);
+});
 
 let currentURL=null;
 // Bumped per load so a slow tag read from an abandoned track can't overwrite
@@ -93,10 +111,12 @@ export function loadFile(file){
     if(token===loadToken) audio.dispatchEvent(new Event('vb:tagsdone'));
   };
 
-  if(tagsReady && window.jsmediatags){
+  tagsLib.then(lib=>{
+    if(token!==loadToken) return;       // a newer track already took over
+    if(!lib){ tagsDone(); return; }     // no reader — filename fallback stands
     // A big file (or a wedged read) must not stall the follow-ups forever.
     setTimeout(tagsDone, 2500);
-    window.jsmediatags.read(file,{
+    lib.read(file,{
       onSuccess(tag){
         if(token!==loadToken) return;   // a newer track already took over
         const t=tag.tags;
@@ -121,9 +141,7 @@ export function loadFile(file){
       },
       onError(){ tagsDone(); }          // keep filename fallback
     });
-  }else{
-    tagsDone();
-  }
+  });
 
   ensureAudioGraph();
   graph.actx.resume();

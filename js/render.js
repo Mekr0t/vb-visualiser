@@ -1,7 +1,7 @@
 import { W, H, THEMES, LYRIC_FONTS, LYRIC_ANIMS, reduceMotion } from './config.js';
 import { state } from './state.js';
 import { $, mixHex, withAlpha, rr, ellip, wrapFit, fmtTime, easeOut, clamp, drawImageFramed } from './utils.js';
-import { coverFrame, vidFrame } from './assets.js';
+import { coverFrame, vidFrame, OVERSCAN } from './assets.js';
 import { video, videoReady } from './videobg.js';
 import { audio, graph } from './audio.js';
 import { dyn, detectBeat } from './beat.js';
@@ -9,6 +9,14 @@ import { spawnBurst, stepParticles, drawParticles, clearParticles } from './part
 import { getDisplay, lyr } from './lyrics.js';
 
 const cv = $('cv'), ctx = cv.getContext('2d');
+
+/* The overscan rect everything behind the visual is painted into, so screen
+   shake can never expose an edge. assets.js prerenders the still backgrounds
+   at exactly this size and this file blits them at it: the two numbers must
+   agree or every background is drawn stretched — a bug that has been fixed
+   here once already. So it's imported and derived rather than restated as a
+   literal in each of the seven places below. */
+const OX=-OVERSCAN, OY=-OVERSCAN, OW=W+OVERSCAN*2, OH=H+OVERSCAN*2;
 
 /* ---------------- theme-derived caches ---------------- */
 
@@ -33,20 +41,55 @@ function layout(lyricsOn){
     orbit:{cy:680, r0:225, disc:172, len:235},
     ring :{cy:680, base:265, amp:118},
     wave :{cy:660, amp:300},
+    type :{cy:600, size:150, band:280},
   } : {
     bars :{cy:810, amp:620},
     orbit:{cy:830, r0:280, disc:218, len:300},
     ring :{cy:830, base:330, amp:150},
     wave :{cy:820, amp:430},
+    type :{cy:790, size:215, band:430},
   };
 }
 
-/* ---------------- spectrum sampling ---------------- */
+/* ---------------- spectrum sampling ----------------
 
-// Real data when playing, gentle synthetic motion otherwise
+   Three states, and every mode answers to the same three, which they used not
+   to: the spectrum read the analyser whenever a track was loaded while the
+   waveform also required it to be playing. Pausing therefore flattened Bars,
+   Orbit and Type to a dead line — the analyser's own data decays to silence
+   within a few frames of the source stopping — while Ring and Wave carried on
+   dancing to the synthetic idle signal.
+
+     playing            real analyser data
+     paused, loaded     hold the last frame drawn — a still of where you
+                        paused. Reading the analyser gives silence and the
+                        synthetic fallback would animate to music that isn't
+                        playing; neither is true of a paused track.
+     no track           synthetic idle motion, so the stage looks alive
+                        before a file is dropped.
+
+   Each size keeps its own buffer, which is what makes "hold" possible at all
+   (and incidentally stops the per-frame allocation). `held` tracks whether a
+   buffer has ever been filled for real, so a track that's loaded but not yet
+   played still idles rather than showing a frame of zeroes. */
+const specBufs=new Map(), waveBufs=new Map();
+function bufFor(bufs,n){
+  let b=bufs.get(n);
+  if(!b){ b={out:new Float32Array(n), held:false}; bufs.set(n,b); }
+  return b;
+}
+// A new track's first frames must not show the previous one frozen.
+function dropHeld(){
+  for(const b of specBufs.values()) b.held=false;
+  for(const b of waveBufs.values()) b.held=false;
+}
+audio.addEventListener('emptied',dropHeld);
+
+const playing = () => state.hasTrack && !audio.paused;
+
 function getSpectrum(n){
-  const out=new Float32Array(n);
-  if(graph.analyser && state.hasTrack){
+  const b=bufFor(specBufs,n), out=b.out;
+  if(graph.analyser && playing()){
     graph.analyser.getByteFrequencyData(graph.freqData);
     const fd=graph.freqData;
     const usable=Math.floor(fd.length*0.62);
@@ -56,29 +99,33 @@ function getSpectrum(n){
       for(let j=idx;j<Math.min(idx+3,usable);j++){s+=fd[j];c++;}
       out[i]=Math.max(s/c/255, 0.02);
     }
-  }else{
+    b.held=true;
+  }else if(!b.held || !state.hasTrack){
     const t=performance.now()/1000;
     for(let i=0;i<n;i++){
       const a=Math.sin(t*1.4+i*0.55)*0.5+0.5;
-      const b=Math.sin(t*0.53+i*0.21+1.7)*0.5+0.5;
-      out[i]=(a*0.6+b*0.4)*(1-(i/n)*0.55)*0.45+0.04;
+      const bb=Math.sin(t*0.53+i*0.21+1.7)*0.5+0.5;
+      out[i]=(a*0.6+bb*0.4)*(1-(i/n)*0.55)*0.45+0.04;
     }
+    b.held=false;
   }
-  return out;
+  return out;                     // paused on a loaded track: last live frame
 }
 function getWave(n){
-  const out=new Float32Array(n);
-  if(graph.analyser && state.hasTrack && !audio.paused){
+  const b=bufFor(waveBufs,n), out=b.out;
+  if(graph.analyser && playing()){
     graph.analyser.getByteTimeDomainData(graph.timeData);
     const td=graph.timeData;
     for(let i=0;i<n;i++){
       out[i]=(td[Math.floor(i/n*td.length)]-128)/128;
     }
-  }else{
+    b.held=true;
+  }else if(!b.held || !state.hasTrack){
     const t=performance.now()/1000;
     for(let i=0;i<n;i++){
       out[i]=Math.sin(i/n*Math.PI*6+t*2)*0.18*Math.sin(t*0.8+i*0.02);
     }
+    b.held=false;
   }
   return out;
 }
@@ -213,6 +260,13 @@ audio.addEventListener('seeked',resetWave);
 audio.addEventListener('emptied',resetWave);
 
 function pushWaveColumn(now){
+  // A paused track holds its history rather than scrolling on. getWave returns
+  // the frozen last frame now, so pushing would smear that one column across
+  // the whole view; before it returned the synthetic idle signal, which wrote
+  // invented peaks into a history a seek is careful to clear. Resetting the
+  // clock stops a burst of catch-up columns on resume. With no track at all
+  // the idle signal keeps scrolling, which is the point of it.
+  if(state.hasTrack && audio.paused){ waveLastPush=now; return; }
   let due=Math.floor((now-waveLastPush)/WAVE_HOP);
   if(due<=0) return;
   // First frame, or a long stall: restart the clock rather than pushing
@@ -268,6 +322,92 @@ function drawWave(g,c=ctx){
   c.fillRect(x0,cy-1,span,2);
   c.fillStyle=withAlpha(acc[0],0.55);
   c.fillRect(x1-2,cy-amp*0.6,3,amp*1.2);
+}
+
+/* ---------------- typography mode ---------------- */
+/* The type *is* the visualiser: big letters cut out of a live spectrum, so
+   the bars only exist inside the glyphs.
+
+   It deliberately spells out the title/artist rather than the current lyric
+   line. Reacting the lyrics themselves would mean two copies of the same words
+   on screen at once — this one and the lyric stack below it — and suppressing
+   the stack would cost the word animations, which are the better feature. */
+let typeCv=null, typeCtx=null;
+function typeLayer(){
+  if(!typeCv){
+    typeCv=document.createElement('canvas');
+    typeCv.width=W; typeCv.height=H;
+    typeCtx=typeCv.getContext('2d');
+  }
+  return typeCtx;
+}
+
+function typeText(){
+  const src=state.typeSource;
+  const pick = src==='artist' ? state.artist
+             : src==='watermark' ? state.wmText
+             : state.title;
+  // Always something to draw: an empty stage would make the mode look broken
+  // before a track is loaded.
+  return (pick && pick!=='Unknown artist' ? pick : (state.title||state.wmText||'VB')).trim();
+}
+
+function drawType(g,c=ctx){
+  const text=typeText();
+  if(!text) return;
+  const font=LYRIC_FONTS[state.lyrFont]||LYRIC_FONTS.grotesk;
+  const acc=THEMES[state.theme].accents;
+  const t=typeLayer();
+  t.setTransform(1,0,0,1,0,0);
+  t.clearRect(0,0,W,H);
+
+  // 1. the glyphs, as a mask
+  t.textAlign='center';
+  t.textBaseline='middle';
+  const scale=1+dyn.pulse*0.04;
+  const {rows,px}=wrapFit(t, text, W-140, font.active, font.stack,
+                          g.size*(font.scale||1), g.size*0.35, 2);
+  const lineH=px*1.12;
+  const top=g.cy-((rows.length-1)/2)*lineH;
+  t.fillStyle='#fff';
+  rows.forEach((r,i)=>t.fillText(r, W/2, top+i*lineH));
+
+  /* 2. Everything after this lands only inside the glyphs.
+
+     source-atop rather than source-in: source-in erases the destination
+     wherever the new draw *isn't*, so with one fill per bar each column would
+     wipe out the one before it and only the last would survive. source-atop
+     paints into the existing shape and leaves the rest of it alone. */
+  t.globalCompositeOperation='source-atop';
+
+  // An opaque muted base first — it has to cover the white mask completely,
+  // or the mask shows through anything drawn at partial alpha and the letters
+  // come out washed out. Then the spectrum rises from the bottom of the band,
+  // so the type fills and empties with the music instead of just recolouring.
+  const bandTop=g.cy-g.band/2, bandH=g.band;
+  t.fillStyle=mixHex(THEMES[state.theme].bg, acc[2], 0.42);
+  t.fillRect(0,0,W,H);
+
+  const n=64, spec=getSpectrum(n);
+  const colW=W/n;
+  const grad=t.createLinearGradient(0,bandTop+bandH,0,bandTop);
+  grad.addColorStop(0,acc[2]);
+  grad.addColorStop(0.5,acc[1]);
+  grad.addColorStop(1,acc[0]);
+  t.fillStyle=grad;
+  for(let i=0;i<n;i++){
+    const h=spec[i]*bandH*(1+dyn.pulse*0.25);
+    t.fillRect(i*colW, bandTop+bandH-h, colW+1, h);
+  }
+  t.globalCompositeOperation='source-over';
+
+  if(scale===1){ c.drawImage(typeCv,0,0); }
+  else{
+    c.save();
+    c.translate(W/2,g.cy); c.scale(scale,scale); c.translate(-W/2,-g.cy);
+    c.drawImage(typeCv,0,0);
+    c.restore();
+  }
 }
 
 /* ---------------- lyrics layer ---------------- */
@@ -738,7 +878,17 @@ function footerFade(){
   return footerGrad;
 }
 
+let lastFrame=0;
+
 function frame(now){
+  /* How much motion this frame is worth, in 60 fps frames — see dyn.step.
+     Clamped at both ends: a stall (tab switch, a slow first frame, a blocked
+     main thread) would otherwise catch up on half a second in one go, firing a
+     whole beat's decay and flinging the particles off screen. Better to lose
+     the missing time than to lurch through it. */
+  dyn.step = lastFrame ? clamp((now-lastFrame)/(1000/60), 0, 4) : 1;
+  lastFrame = now;
+
   const theme=THEMES[state.theme];
   const fx = !state.safe; // effects allowed
 
@@ -758,7 +908,8 @@ function frame(now){
     if(state.shake && fx && !reduceMotion) dyn.shakeAmp=Math.min(1,0.55+strength*0.6);
   }
 
-  if(!audio.paused || !state.hasTrack) dyn.rotA += reduceMotion?0.0006:(0.0018+dyn.pulse*0.012);
+  if(!audio.paused || !state.hasTrack)
+    dyn.rotA += (reduceMotion?0.0006:(0.0018+dyn.pulse*0.012))*dyn.step;
   if(state.particles && fx) stepParticles(); else clearParticles();
 
   // screen shake offset (drawn area is expanded so edges never show)
@@ -767,7 +918,7 @@ function frame(now){
     const shakePx=32*(state.shakeIntensity/50); // 50% slider = 2x original baseline
     dx=(Math.random()*2-1)*dyn.shakeAmp*shakePx;
     dy=(Math.random()*2-1)*dyn.shakeAmp*shakePx;
-    dyn.shakeAmp*=0.86;
+    dyn.shakeAmp*=Math.pow(0.86,dyn.step);
   }else{
     dyn.shakeAmp=0;
   }
@@ -784,20 +935,20 @@ function frame(now){
 
   // background (expanded past the edges to cover shake offsets)
   ctx.fillStyle=theme.bg;
-  ctx.fillRect(-80,-80,W+160,H+160);
+  ctx.fillRect(OX,OY,OW,OH);
   const vidOn = videoReady();
   const bgActive = vidOn || (state.customBg && state.customBgCanvas) || (state.artBg && state.artBgCanvas);
   if(vidOn){
     // Framed against the overscan rect so screen shake can't expose an edge.
     // The still backgrounds bake this in when they prerender; a live video
     // has to be framed and faded every frame instead.
-    drawImageFramed(ctx,video,-80,-80,W+160,H+160,vidFrame());
+    drawImageFramed(ctx,video,OX,OY,OW,OH,vidFrame());
     ctx.fillStyle=footerFade();
-    ctx.fillRect(-80,H*0.6,W+160,H*0.4+80);
+    ctx.fillRect(OX,H*0.6,OW,H*0.4+OVERSCAN);
   }else if(state.customBg && state.customBgCanvas){
-    ctx.drawImage(state.customBgCanvas,-80,-80,W+160,H+160);
+    ctx.drawImage(state.customBgCanvas,OX,OY,OW,OH);
   }else if(state.artBg && state.artBgCanvas){
-    ctx.drawImage(state.artBgCanvas,-80,-80,W+160,H+160);
+    ctx.drawImage(state.artBgCanvas,OX,OY,OW,OH);
   }
   if(bgActive){
     // slider sets a base dim level; each beat flash briefly punches through it
@@ -805,7 +956,7 @@ function frame(now){
     const dimAlpha = Math.min(1, Math.max(0, baseDark - dyn.flash*0.55));
     if(dimAlpha>0.01){
       ctx.fillStyle = `rgba(0,0,0,${dimAlpha})`;
-      ctx.fillRect(-80,-80,W+160,H+160);
+      ctx.fillRect(OX,OY,OW,OH);
     }
   }
 
@@ -815,7 +966,7 @@ function frame(now){
     g.addColorStop(0,withAlpha(theme.accents[1],dyn.flash*0.22));
     g.addColorStop(1,'rgba(0,0,0,0)');
     ctx.fillStyle=g;
-    ctx.fillRect(-80,-80,W+160,H+160);
+    ctx.fillRect(OX,OY,OW,OH);
   }
 
   // Switched off leaves background + lyrics + overlays — the plain lyric-video
@@ -843,7 +994,8 @@ function frame(now){
     if(state.mode==='bars') drawBars(L.bars, layer);
     else if(state.mode==='orbit') drawOrbit(L.orbit, layer);
     else if(state.mode==='ring') drawRing(L.ring, layer);
-    else drawWave(L.wave, layer);
+    else if(state.mode==='wave') drawWave(L.wave, layer);
+    else drawType(L.type, layer);
   }
   if(state.particles && fx) drawParticles(layer);
   if(trailing){

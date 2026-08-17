@@ -248,7 +248,12 @@ function moveCursor(delta){
   if(!lyr.lines.length) return;
   if(grain==='line'){
     cursor=Math.min(lyr.lines.length-1,Math.max(0,cursor+delta));
-    renderEditor();
+    // Only the highlight moves — in line grain no row's contents change and
+    // no word strip is on screen to relocate, so repaint the class rather
+    // than rebuilding every row. The rebuild cost 9 ms a keypress on a 90-line
+    // sheet, inside a 16 ms frame budget, during the one interaction where
+    // timing precision is the whole point. stampLineCursor already does this.
+    paintCursor();
   }else{
     const words=ensureWords(cursor);
     const next=wCursor+delta;

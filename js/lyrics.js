@@ -167,8 +167,12 @@ const LAST_LINE_HOLD = 8;
 // True once every word in the line carries a time. A half-tapped line is
 // deliberately not "word-timed": sweeping the timed prefix and then stalling
 // looks broken, so it falls back to the whole-line fill until it's finished.
+// Array.isArray rather than a truth test: this runs over every line on every
+// lyrics change, so it's the first thing a malformed `words` would reach, and
+// throwing here would take out whatever triggered the change.
 export function wordsFullyTimed(line){
-  return !!(line && line.words && line.words.length && line.words.every(w=>w.time!=null));
+  return !!(line && Array.isArray(line.words) && line.words.length
+            && line.words.every(w=>w && w.time!=null));
 }
 
 // Fractional characters revealed for a word-timed line, or null when the line
@@ -516,8 +520,9 @@ export function snapWordsToOnsets(onsets){
 export function ensureWords(i){
   const line=lyr.lines[i];
   if(!line) return [];
-  const rejoined=line.words ? line.words.map(w=>w.text).join('') : null;
-  if(!line.words || rejoined!==line.text) line.words=splitWords(line.text);
+  const usable=Array.isArray(line.words);
+  const rejoined=usable ? line.words.map(w=>(w&&w.text)||'').join('') : null;
+  if(!usable || rejoined!==line.text) line.words=splitWords(line.text);
   return line.words;
 }
 
@@ -662,19 +667,56 @@ export function saveSync(){
   }catch(_){ return false; }   // private mode / quota — editing still works
 }
 
+/* Everything is validated on the way in, for the same reason prefs.js does it:
+   a stale or hand-edited entry must not be able to wedge the app. It matters
+   more here than there. restoreSync runs from the `loadedmetadata` handler, so
+   anything that throws inside it takes the LRCLIB auto-fetch down with it and
+   the track loads with no lyrics and no explanation — and a record whose shape
+   is merely *wrong* rather than fatal blows up later, in the editor, on a line
+   the user is halfway through tapping.
+
+   A record that doesn't validate is rejected whole rather than repaired: half
+   a restored sync is worse than none, because it looks like it worked. It's
+   left in storage rather than deleted — unreadable here isn't proof it's
+   worthless, and throwing away minutes of tapping is not this function's call. */
+function readSavedLines(raw){
+  if(!Array.isArray(raw) || !raw.length) return null;
+  const time=v=>(typeof v==='number' && isFinite(v)) ? v : null;
+  const out=[];
+  for(const l of raw){
+    if(!l || typeof l!=='object' || Array.isArray(l)) return null;
+    const text = typeof l.x==='string' ? l.x : '';
+    let words=null;
+    if(l.w!=null){
+      if(!Array.isArray(l.w)) return null;
+      for(const w of l.w){
+        if(!w || typeof w!=='object' || typeof w.text!=='string') return null;
+      }
+      words=l.w.map(w=>({time:time(w.time), text:w.text}));
+      // Segments that don't rejoin to the line no longer describe it, and the
+      // sweep measures character offsets against exactly this text. Drop them
+      // and keep the line — ensureWords will re-split it on demand.
+      if(words.map(w=>w.text).join('')!==text) words=null;
+    }
+    out.push({time:time(l.t), text, words, wordsEst:!!l.e});
+  }
+  return out;
+}
+
 // Returns true when a saved hand-sync was restored for the loaded track.
 export function restoreSync(){
   const key=syncKey();
   if(!key) return false;
   let rec=null;
   try{ rec=JSON.parse(localStorage.getItem(key)||'null'); }catch(_){}
-  if(!rec || !Array.isArray(rec.lines) || !rec.lines.length) return false;
-  lyr.lines=rec.lines.map(l=>({time:l.t==null?null:l.t, text:l.x||'',
-                               words:l.w||null, wordsEst:!!l.e}));
+  if(!rec || typeof rec!=='object') return false;
+  const lines=readSavedLines(rec.lines);
+  if(!lines) return false;
+  lyr.lines=lines;
   lyr.loaded=true;
   lyr.plain=false;
   lyr.edited=true;
-  lyr.source=rec.source||'hand-synced';
+  lyr.source=typeof rec.source==='string' ? rec.source : 'hand-synced';
   rebuildTimed();
   return true;
 }

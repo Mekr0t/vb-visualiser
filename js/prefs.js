@@ -22,7 +22,7 @@ const KEY='vb.prefs.v1';
 const KEYS=[
   'mode','theme','visualiser','flash','particles','shake','card','artBg','wm','safe','lyrics',
   'sensV','bgDarkness','shakeIntensity','wmText','recFps','panelW',
-  'fxTrails','fxZoom','fxGlitch','fxVignette','fxGrain',
+  'fxTrails','fxZoom','fxGlitch','fxVignette','fxGrain','typeSource',
   'lyrFont','lyrSize','lyrPos','lyrOutline','lyrColor','lyrThemeColor','lyrCaps','lyrAnim',
   'customAccents','customBgColor','openSections','estimateMode'
 ];
@@ -39,6 +39,7 @@ const VALID={
   lyrFont:       v=>Object.prototype.hasOwnProperty.call(LYRIC_FONTS,v),
   lyrAnim:       v=>Object.prototype.hasOwnProperty.call(LYRIC_ANIMS,v),
   estimateMode:  v=>v==='syllables'||v==='audio',
+  typeSource:    v=>v==='title'||v==='artist'||v==='watermark',
   lyrColor:      isHex,
   customBgColor: isHex,
   customAccents: v=>Array.isArray(v) && v.length===3 && v.every(isHex),

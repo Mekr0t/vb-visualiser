@@ -50,8 +50,14 @@ export function spawnBurst(strength, geo){
 export function clearParticles(){ parts.length=0; }
 
 export function stepParticles(){
+  // Velocities, drag and lifetimes are all per 60 fps frame, so they're scaled
+  // by how much of one this frame is worth — otherwise the same burst travels
+  // twice as far on a 120 Hz display as on a 60 Hz one. The spawn chance
+  // scales too, or a faster display would emit twice the motes per second.
+  const step=dyn.step;
+  const drag=Math.pow(0.985,step);
   // gentle ambient motes while music plays, rate tied to loudness
-  if(state.hasTrack && !audio.paused && parts.length<90 && Math.random()<dyn.loudness*0.5){
+  if(state.hasTrack && !audio.paused && parts.length<90 && Math.random()<dyn.loudness*0.5*step){
     const acc=THEMES[state.theme].accents;
     parts.push({
       x:Math.random()*W, y:H*0.25+Math.random()*H*0.55,
@@ -64,9 +70,9 @@ export function stepParticles(){
   }
   for(let i=parts.length-1;i>=0;i--){
     const p=parts[i];
-    p.x+=p.vx; p.y+=p.vy;
-    p.vx*=0.985; p.vy*=0.985;
-    p.life-=p.decay;
+    p.x+=p.vx*step; p.y+=p.vy*step;
+    p.vx*=drag; p.vy*=drag;
+    p.life-=p.decay*step;
     if(p.life<=0) parts.splice(i,1);
   }
 }

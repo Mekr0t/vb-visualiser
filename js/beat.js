@@ -14,10 +14,25 @@ import { audio, graph } from './audio.js';
     particles, shake amplitude and flash intensity
 */
 
-// Per-frame dynamics shared with the render loop and particles.
+/* Per-frame dynamics shared with the render loop and particles.
+
+   `step` is how many 60 fps frames this frame actually covers, set by the
+   render loop before anything reads it. Every motion constant in the app was
+   tuned against a 60 fps frame, so scaling by it keeps those numbers meaning
+   what they say instead of rewriting them all in per-second units — and stops
+   the visuals running at double speed on a 120 Hz display and in slow motion
+   on a machine that drops frames. The scrolling waveform already worked this
+   way, on its own clock; this is the same rule for everything else. */
 export const dyn = {
-  flash:0, pulse:0, loudness:0, shakeAmp:0, rotA:0
+  flash:0, pulse:0, loudness:0, shakeAmp:0, rotA:0, step:1
 };
+
+// Exponential decay per 60 fps step. At 120 Hz each frame decays half as much,
+// so the flash lasts the same wall-clock time either way.
+function decay(){
+  dyn.flash *= Math.pow(0.92, dyn.step);
+  dyn.pulse *= Math.pow(0.94, dyn.step);
+}
 
 const fluxHist=[];
 const prevBass=new Float32Array(24);
@@ -26,7 +41,7 @@ let armed=false;   // false = the reference spectrum is stale and must be reseed
 
 export function detectBeat(now){
   if(!graph.beatAnalyser || audio.paused){
-    dyn.flash*=0.92; dyn.pulse*=0.94;
+    decay();
     armed=false;
     return -1;
   }
@@ -39,7 +54,7 @@ export function detectBeat(now){
     prevBass.set(graph.beatFreq.subarray(0,24));
     fluxHist.length=0;
     armed=true;
-    dyn.flash*=0.92; dyn.pulse*=0.94;
+    decay();
     return -1;
   }
 
@@ -70,6 +85,6 @@ export function detectBeat(now){
     dyn.flash=Math.min(1,0.8+strength*0.5);
     dyn.pulse=dyn.flash;
   }
-  dyn.flash*=0.92; dyn.pulse*=0.94;
+  decay();
   return strength;
 }

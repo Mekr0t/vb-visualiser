@@ -45,18 +45,29 @@ function handleTrackFile(f){
   loadFile(f);
 }
 
+// Same path as the upload button — see applyBackgroundImage. A dropped image
+// used to skip the framing reset and leave its controls hidden, so it silently
+// inherited the previous picture's crop with no way to see or undo it.
 function useAsBackground(f){
   loadImageFile(f, img=>{
-    buildCustomBg(img);
-    state.customBg=true;
-    $('tCustomBg').checked=true;
+    applyBackgroundImage(img);
     setStatus('Background set from '+f.name);
   });
 }
 
 dz.addEventListener('click',()=>fi.click());
 dz.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fi.click();}});
-fi.addEventListener('change',()=>handleTrackFile(fi.files[0]));
+/* Every file input is drained after use. A file input only fires 'change' when
+   its value actually changes, so without this, picking the same file twice —
+   reloading a track after clearing its lyrics, say — is silently inert. Take
+   the File first: clearing the input doesn't invalidate a reference already
+   held, but it does empty the list. */
+function takeFile(input){
+  const f=input.files[0];
+  input.value='';
+  return f;
+}
+fi.addEventListener('change',()=>handleTrackFile(takeFile(fi)));
 
 // whole-app drag & drop
 let dragDepth=0;
@@ -72,11 +83,26 @@ document.addEventListener('dragleave',e=>{
   if(dragDepth===0) dz.classList.remove('drag');
 });
 document.addEventListener('drop',e=>{
-  e.preventDefault();
   dragDepth=0;
   dz.classList.remove('drag');
-  const f=e.dataTransfer && e.dataTransfer.files[0];
-  if(!f) return;
+  const dt=e.dataTransfer;
+  const f=dt && dt.files[0];
+  if(!f){
+    /* Not a file. preventDefault() used to run before we knew that, and
+       preventDefault anywhere in the propagation path cancels a field's own
+       insertion — so dragging selected lyrics into the paste box, the one
+       control that exists to receive them, silently did nothing at all.
+       Text dropped into a field stays the browser's business; text dropped
+       anywhere else can only have been meant for the app, so take it as
+       lyrics rather than discarding it. */
+    if(e.target instanceof Element && e.target.closest('textarea,input')) return;
+    const text=dt ? dt.getData('text/plain') : '';
+    if(!text.trim()) return;
+    e.preventDefault();
+    ingestLyricsText(text,'dropped text');
+    return;
+  }
+  e.preventDefault();
   // Route by what the file actually is. Anything unrecognised says so rather
   // than disappearing into a silent early return.
   // Video is tested before audio: .webm and .ogg are containers that can hold
@@ -149,14 +175,19 @@ audio.addEventListener('vb:tagsdone',()=>{
 function setMode(m){
   state.mode=m;
   document.querySelectorAll('#modeSeg button').forEach(b=>b.classList.toggle('on',b.dataset.mode===m));
+  // Only meaningful in Type mode, so it doesn't sit there confusing the others.
+  $('typeSourceField').hidden = m!=='type';
   queueSavePrefs();
   paintSectionSummaries();   // buttons don't fire the console's input/change hook
 }
+$('typeSource').value=state.typeSource;
+$('typeSource').addEventListener('change',e=>state.typeSource=e.target.value);
 document.querySelectorAll('#modeSeg button').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.mode)));
 // The markup hardcodes Bars as active; repaint for a saved mode. Painting
 // directly rather than via setMode so merely booting doesn't write prefs.
 document.querySelectorAll('#modeSeg button')
   .forEach(b=>b.classList.toggle('on',b.dataset.mode===state.mode));
+$('typeSourceField').hidden = state.mode!=='type';
 
 // Mode stays clickable while the visualiser is off — you may well be setting
 // it up before switching back on — but it's dimmed to show it isn't doing
@@ -376,7 +407,7 @@ initEditor();
 $('lyrEditBtn').addEventListener('click',openEditor);
 
 $('lrcFileBtn').addEventListener('click',()=>$('lrcInput').click());
-$('lrcInput').addEventListener('change',e=>ingestLrcFile(e.target.files[0]));
+$('lrcInput').addEventListener('change',e=>ingestLrcFile(takeFile(e.target)));
 
 $('lrcPasteBtn').addEventListener('click',()=>{
   const area=$('lrcPasteArea'), apply=$('lrcApplyBtn');
@@ -511,7 +542,10 @@ $('tCoverArt').checked=state.useCustomArt;
 // from a clean frame rather than inheriting the last one's zoom and pan.
 function resetFraming(p){
   Object.assign(state,{[p+'Fit']:'cover',[p+'Zoom']:100,[p+'X']:0,[p+'Y']:0});
-  if(p==='vid') state.vidRate=1;
+  // Through setVideoRate, not by assigning state.vidRate: that's the only
+  // thing that touches video.playbackRate, and setting the state alone left
+  // the buttons reading 1x while the clip carried on at 0.25x.
+  if(p==='vid') setVideoRate(1);
   paintFraming(p);
   reframeBackgrounds();
 }
@@ -558,15 +592,20 @@ wireFraming('vid');
 // art arrives regardless of where that lands relative to this section.
 function showFraming(id,on){ $(id).hidden=!on; }
 
+// Everything a new background image needs, wherever it came from. Both the
+// picker and a drop go through here: the crop belongs to the picture it was
+// made for, and the framing panel has to be showing or an inherited one can't
+// even be seen, let alone reset.
+function applyBackgroundImage(img){
+  resetFraming('bg');
+  buildCustomBg(img);
+  state.customBg=true;
+  $('tCustomBg').checked=true;
+  showFraming('bgFrame',true);
+}
 $('bgBtn').addEventListener('click',()=>$('bgInput').click());
 $('bgInput').addEventListener('change',e=>{
-  loadImageFile(e.target.files[0], img=>{
-    resetFraming('bg');
-    buildCustomBg(img);
-    state.customBg=true;
-    $('tCustomBg').checked=true;
-    showFraming('bgFrame',true);
-  });
+  loadImageFile(takeFile(e.target), applyBackgroundImage);
 });
 $('tCustomBg').addEventListener('change',e=>{
   if(e.target.checked && !state.customBgCanvas){
@@ -589,7 +628,7 @@ function useAsVideoBg(file){
   });
 }
 $('vidBtn').addEventListener('click',()=>$('vidInput').click());
-$('vidInput').addEventListener('change',e=>{ if(e.target.files[0]) useAsVideoBg(e.target.files[0]); });
+$('vidInput').addEventListener('change',e=>{ const f=takeFile(e.target); if(f) useAsVideoBg(f); });
 $('tVideoBg').checked=state.videoBg;
 $('tVideoBg').addEventListener('change',e=>{
   if(e.target.checked && !video.src){
@@ -605,7 +644,7 @@ initVideoBg();
 
 $('coverBtn').addEventListener('click',()=>$('coverInput').click());
 $('coverInput').addEventListener('change',e=>{
-  loadImageFile(e.target.files[0], img=>{
+  loadImageFile(takeFile(e.target), img=>{
     state.customArt=img;
     state.useCustomArt=true;
     $('tCoverArt').checked=true;
@@ -655,24 +694,45 @@ $('stage').addEventListener('click',()=>{
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape' && !$('lyrModal').hidden){ closeLyricsModal(); return; }
   if(e.key==='Escape' && isEditorOpen()){ closeEditor(); return; }
-  const tag=e.target.tagName;
-  const typing = tag==='TEXTAREA' || (tag==='INPUT' && e.target.type==='text');
-  // Enter is the tap key while syncing — but never while editing a line's words.
-  if(isEditorOpen() && e.key==='Enter' && !typing){ e.preventDefault(); stampCursor(); return; }
+  /* A focused control owns the keys it already answers to. Claiming Space
+     globally meant tabbing to any checkbox or button and pressing it played
+     the track instead of activating what you focused — i.e. the whole console
+     was unusable without a mouse. Each shortcut below now steps aside for
+     whatever element would otherwise consume the same key. */
+  const el=e.target, tag=el.tagName;
+  const inputType = tag==='INPUT' ? el.type : '';
+  // Text fields and <select> take letters, arrows, Enter and Space alike —
+  // typing (or type-ahead) must never reach a shortcut.
+  const typing = tag==='TEXTAREA' || tag==='SELECT'
+    || (tag==='INPUT' && /^(text|search|number|email|url|password)$/.test(inputType));
+  // Everything else that answers to Space or Enter by itself.
+  const activatable = tag==='BUTTON' || tag==='SUMMARY' || tag==='A'
+    || (tag==='INPUT' && /^(checkbox|radio|button|submit|file|color)$/.test(inputType))
+    || el.getAttribute('role')==='button';
+  // Sliders own the arrow keys — including the editor's own seek bar.
+  const slider = tag==='INPUT' && inputType==='range';
+  // Enter is the tap key while syncing — but never while editing a line's
+  // words, and never in place of activating the button you're focused on.
+  if(isEditorOpen() && e.key==='Enter' && !typing && !activatable){
+    e.preventDefault(); stampCursor(); return;
+  }
   if(typing) return;
   // With the editor open, keep the keys that help you sync (play/pause,
   // offset nudge) and drop the ones that would reshuffle the canvas mid-take.
   if(isEditorOpen()){
-    if(e.code==='Space'){ e.preventDefault(); playBtn.click(); }
+    if(e.code==='Space'){ if(activatable) return; e.preventDefault(); playBtn.click(); }
     else if(e.key==='['){ nudgeOffset(-100); }
     else if(e.key===']'){ nudgeOffset(+100); }
     // Reposition without stamping — the fix for a missed word, as opposed
     // to a mistimed one.
-    else if(e.key==='ArrowRight'){ e.preventDefault(); moveEditorCursor(1); }
-    else if(e.key==='ArrowLeft'){ e.preventDefault(); moveEditorCursor(-1); }
+    else if(e.key==='ArrowRight' && !slider){ e.preventDefault(); moveEditorCursor(1); }
+    else if(e.key==='ArrowLeft' && !slider){ e.preventDefault(); moveEditorCursor(-1); }
     return;
   }
-  if(e.code==='Space'){e.preventDefault();playBtn.click();}
+  if(e.code==='Space'){
+    if(activatable) return;      // let the focused control take it
+    e.preventDefault(); playBtn.click();
+  }
   else if(e.key==='m'||e.key==='M') setMode(MODES[(MODES.indexOf(state.mode)+1)%MODES.length]);
   else if(e.key==='t'||e.key==='T'){
     const keys=Object.keys(THEMES);

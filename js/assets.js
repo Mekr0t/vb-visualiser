@@ -73,6 +73,54 @@ export function buildArtBg(img){
   state.artBgCanvas = bg;
 }
 
+/* A blurred copy of the picture across the whole canvas, drawn before the
+   framed one so there is always something behind it.
+
+   Without this the framed draw covered only the visible W x H rect and left
+   the overscan margin transparent, so screen shake slid the bare theme colour
+   into the frame — precisely what the overscan exists to prevent. A cover-fit
+   image hid it only on the axis where it happened to overflow its box, which
+   meant the worst case was a 9:16 background: the one aspect ratio this app is
+   built around, leaking on all four sides.
+
+   Always cover-fit, whatever the user picked. Honouring a 'contain' choice
+   here would letterbox the underlay too and leave the margin transparent all
+   over again — the underlay's whole job is to have no edges. Zoom and pan do
+   carry over, so the colours meeting the frame edge are the ones actually next
+   to it; cover at zoom >= 1 (the slider's floor) always fills.
+
+   Same downscale-then-upscale blur as buildArtBg, sized to the overscan canvas
+   rather than the visible frame so the thumbnail isn't stretched on the way
+   back up.
+
+   Drawn past every edge by BLUR_BLEED. A blur softens the edges of the region
+   it is applied to, not just its contents, so drawing it flush left the outer
+   44 px of the margin partly transparent — alpha 66/255 in the corners — and
+   the theme colour still showed through, faintly, exactly where this is meant
+   to stop it. Pushing the soft edge outside the canvas is what makes the
+   margin genuinely opaque. The bleed is comfortably over 3 standard deviations
+   of the 18 px blur, which is where a Gaussian has nothing left to give. */
+const BLUR_PX = 18;
+const BLUR_BLEED = BLUR_PX * 4;
+function blurredUnderlay(b, img, frame){
+  const th = 48, tw = Math.round(th * BW / BH);
+  const tiny = document.createElement('canvas');
+  tiny.width = tw; tiny.height = th;
+  drawImageFramed(tiny.getContext('2d'), img, 0, 0, tw, th, {
+    fit  :'cover',
+    zoom :Math.max(1, frame.zoom || 1),
+    ox   :frame.ox,
+    oy   :frame.oy
+  });
+  b.save();
+  b.imageSmoothingEnabled = true;
+  b.imageSmoothingQuality = 'high';
+  if('filter' in b) b.filter = `blur(${BLUR_PX}px)`;
+  b.drawImage(tiny, -BLUR_BLEED, -BLUR_BLEED,
+                    BW + BLUR_BLEED*2, BH + BLUR_BLEED*2);
+  b.restore();
+}
+
 // Prerender the uploaded background under its framing, extra dark near the
 // card. Same live-dimming rule as buildArtBg.
 export function buildCustomBg(img){
@@ -80,8 +128,11 @@ export function buildCustomBg(img){
   const c = document.createElement('canvas');
   c.width = BW; c.height = BH;
   const b = c.getContext('2d');
-  // 'contain' can leave the frame bare; the theme colour behind it shows through
-  drawImageFramed(b,img,OVERSCAN,OVERSCAN,W,H,bgFrame());
+  const frame = bgFrame();
+  // Fills the overscan margin, and — since 'contain' deliberately doesn't fill
+  // the frame either — the letterbox bars, which used to show the theme colour.
+  blurredUnderlay(b, img, frame);
+  drawImageFramed(b,img,OVERSCAN,OVERSCAN,W,H,frame);
   footerFade(b,0.5);
   state.customBgCanvas = c;
 }

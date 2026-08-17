@@ -472,8 +472,37 @@ group('effects — post pass');
     flash:false,mode:'bars',safe:false,visualiser:true,theme:'studio',
     fxTrails:0,fxZoom:0,fxGlitch:0,fxVignette:0,fxGrain:0,customBg:false,artBg:false});
 
+  /* The idle visuals are a function of performance.now(), which barely moves
+     inside a synchronous step loop — so the same shape gets drawn over itself
+     and anything that depends on the picture changing (trails especially) has
+     nothing to accumulate. Stub the analyser with a signal that advances on
+     every read, which makes the whole group deterministic instead of dependent
+     on how much wall-clock time happened to pass. */
+  const { graph } = await import('./js/audio.js');
+  const realAnalyser=graph.analyser, realTime=graph.timeData, realFreq=graph.freqData;
+  const pausedDesc=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'paused');
+  let phase=0;
+  graph.analyser={
+    getByteTimeDomainData(a){ phase+=0.35;
+      for(let i=0;i<a.length;i++) a[i]=128+Math.round(100*Math.sin(i/7+phase)); },
+    getByteFrequencyData(a){ phase+=0.35;
+      for(let i=0;i<a.length;i++) a[i]=110+Math.round(90*Math.sin(i/23+phase)); }
+  };
+  graph.timeData=new Uint8Array(2048);
+  graph.freqData=new Uint8Array(1024);
+  Object.defineProperty(audio,'paused',{configurable:true,get:()=>false});
+
+  // The stub signal advances every frame, so a single snapshot of the visual
+  // is a moving target. Average across frames for anything comparing amounts.
+  // Sample a modest window — readbacks are the expensive part of this suite.
+  const VIS=[300,560,420,320];
+  const visInk=(thr=60)=>ink(VIS[0],VIS[1],VIS[2],VIS[3],thr);
+  const avgInk=(frames=6)=>{ let s=0;
+    for(let i=0;i<frames;i++){ step(1); s+=visInk(); }
+    return s/frames; };
+
   step(15);
-  const baseCorner=px(14,14), baseInk=ink(90,300,900,1000), baseVar=variance();
+  const baseCorner=px(14,14), baseInk=avgInk(), baseVar=variance();
 
   state.fxVignette=100; step(4);
   ok('vignette darkens the corners', px(14,14)<baseCorner, `${baseCorner} → ${px(14,14)}`);
@@ -488,18 +517,24 @@ group('effects — post pass');
   state.fxGrain=0; step(4);
   ok('grain is reversible', variance()<baseVar+2);
 
-  // The idle spectrum is a function of performance.now(), which barely moves
-  // inside a synchronous step loop — so let real time pass between batches,
-  // otherwise the same shape is drawn over itself and nothing accumulates.
-  const stepOverTime=async(batches,per)=>{
-    for(let i=0;i<batches;i++){ step(per); await new Promise(r=>setTimeout(r,12)); }
-  };
-  state.fxTrails=95; await stepOverTime(14,3);
-  ok('trails accumulate the visual', ink(90,300,900,1000)>baseInk*1.1,
-     `${baseInk} → ${ink(90,300,900,1000)}`);
-  state.fxTrails=0; await stepOverTime(6,3);
-  ok('trails clear when switched off',
-     Math.abs(ink(90,300,900,1000)-baseInk)<baseInk*0.15);
+  state.fxTrails=95; step(40);
+  const trailed=avgInk();
+  ok('trails accumulate the visual', trailed>baseInk*1.1,
+     `${Math.round(baseInk)} → ${Math.round(trailed)}`);
+  state.fxTrails=0; step(20);
+  const back=avgInk();
+  ok('trails clear when switched off', Math.abs(back-baseInk)<baseInk*0.15,
+     `${Math.round(baseInk)} vs ${Math.round(back)}`);
+
+  // Multiplicative alpha decay in 8 bits has a floor — round(a*(1-x)) stops
+  // moving once a < 0.5/x — so a plain fade leaves a permanent haze wherever
+  // the visual has been, and the layer is never transparent again. Stop
+  // drawing into it and it must genuinely reach nothing.
+  state.fxTrails=95; step(40);
+  state.visualiser=false; step(220);
+  ok('trails decay to nothing, not to a permanent haze',
+     visInk(20)===0, `${visInk(20)} px of residue`);
+  state.visualiser=true; state.fxTrails=0; step(10);
 
   // Trails echo the visual layer only. With the visualiser off nothing enters
   // the trail buffer, so switching trails on must leave a lyrics-only frame
@@ -510,12 +545,12 @@ group('effects — post pass');
     clock=12; state.lyrics=true; state.visualiser=false; state.lyrOutline=0;
     state.fxTrails=0;
     Ly.ingestLyricsText('[00:10.00]sharp lyric text here\n[00:40.00]x','t');
-    await new Promise(r=>setTimeout(r,320));   // let the line finish fading in
+    await new Promise(r=>setTimeout(r,320));   // the line fades in over 260 ms
     step(4);
     const lyricInk=()=>ink(120,1150,840,420,50);
     const sharp=lyricInk();
     ok('the lyric is actually on screen to test against', sharp>500, `${sharp} px`);
-    state.fxTrails=95; await stepOverTime(12,3);
+    state.fxTrails=95; step(40);
     const withTrails=lyricInk();
     ok('trails leave the lyrics untouched',
        Math.abs(withTrails-sharp) < sharp*0.10, `${sharp} → ${withTrails}`);
@@ -531,6 +566,68 @@ group('effects — post pass');
   state.fxGrain=0; state.safe=false; step(6);
   ok('leaving safe mode restores it', px(14,14)<baseCorner, `corner ${px(14,14)}`);
 
+  /* ---- scrolling waveform ---- */
+  group('visualiser — scrolling waveform');
+  {
+    // A monotonic fake clock, like real rAF timestamps. The waveform's column
+    // pusher reads the frame time, so history fills without wall-clock waiting.
+    let t=performance.now();
+    const tick=n=>{ for(let i=0;i<n;i++){ t+=16;
+      const cb=pending; pending=null; if(!cb) return; cb(t); } };
+    const tickAt=(n,ms)=>{ for(let i=0;i<n;i++){ t+=ms;
+      const cb=pending; pending=null; if(!cb) return; cb(t); } };
+
+    ok('wave is a selectable mode', MODES.includes('wave'));
+    Object.assign(state,{mode:'wave',visualiser:true,lyrics:false,card:false,wm:false,
+      particles:false,flash:false,safe:false,
+      fxTrails:0,fxZoom:0,fxGlitch:0,fxVignette:0,fxGrain:0});
+    tick(700);
+
+    const centre=ink(60,775,900,90), upper=ink(60,320,900,90), lower=ink(60,1300,900,90);
+    ok('draws a horizontal band, not a centred shape',
+       centre>0 && upper<centre*0.4 && lower<centre*0.4, `${upper}/${centre}/${lower}`);
+    const cols=[0,1,2,3,4].map(i=>ink(70+i*185,775,180,90));
+    ok('spans the frame width', cols.filter(n=>n>0).length===5, cols.join(','));
+
+    audio.dispatchEvent(new Event('seeked'));
+    tick(2);
+    const cleared=ink(60,775,900,90);
+    ok('a seek clears stale history', cleared<centre*0.25, `${centre} → ${cleared}`);
+    tick(700);
+    ok('history refills after a seek', ink(60,775,900,90)>centre*0.6);
+    ok('switching modes does not lose the history',
+       (()=>{ state.mode='bars'; tick(200); state.mode='wave'; tick(2);
+              return ink(60,775,900,90)>centre*0.6; })());
+
+    // Columns are pushed on a clock, not per frame. If they weren't, a 30 fps
+    // and a 60 fps export of the same song would scroll at different speeds.
+    // How far the history has scrolled, measured above the centre line (which
+    // is always drawn) and short of the playhead marker at the right edge.
+    const litWidth=()=>{
+      const d=cctx.getImageData(60,700,940,40).data;
+      let first=-1,last=-1;
+      for(let x=0;x<940;x++){ let on=false;
+        for(let y=0;y<40;y++){const i=(y*940+x)*4;
+          if(Math.max(d[i],d[i+1],d[i+2])>50){on=true;break;}}
+        if(on){ if(first<0)first=x; last=x; } }
+      return first<0?0:last-first+1;
+    };
+    const run=(n,ms)=>{ audio.dispatchEvent(new Event('seeked')); tick(1);
+                        tickAt(n,ms); return litWidth(); };
+    const at60=run(60,16), at30=run(30,32), at15=run(15,64);
+    const spread=[at60,at30,at15];
+    ok('the stub signal actually draws', at60>20, `${at60} px`);
+    ok('scroll speed is frame-rate independent',
+       (Math.max(...spread)-Math.min(...spread)) <= Math.max(...spread)*0.12,
+       `60/30/15 fps → ${spread.join(' / ')} px`);
+    ok('twice the elapsed time scrolls twice as far',
+       run(120,16) > at60*1.8);
+  }
+
+  graph.analyser=realAnalyser;
+  graph.timeData=realTime;
+  graph.freqData=realFreq;
+  Object.defineProperty(audio,'paused',pausedDesc);
   Object.assign(state,keep);
   step(4);
   window.requestAnimationFrame=realRAF;

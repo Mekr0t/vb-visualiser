@@ -16,7 +16,7 @@ export const THEMES = {
            dynamic:'custom'},
 };
 
-export const MODES = ['bars','orbit','ring'];
+export const MODES = ['bars','orbit','ring','wave'];
 
 // Active-line animations. `word:true` means it needs per-word timings and
 // quietly falls back to a plain line on a line that doesn't have them.

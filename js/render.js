@@ -32,10 +32,12 @@ function layout(lyricsOn){
     bars :{cy:640, amp:420},
     orbit:{cy:680, r0:225, disc:172, len:235},
     ring :{cy:680, base:265, amp:118},
+    wave :{cy:660, amp:300},
   } : {
     bars :{cy:810, amp:620},
     orbit:{cy:830, r0:280, disc:218, len:300},
     ring :{cy:830, base:330, amp:150},
+    wave :{cy:820, amp:430},
   };
 }
 
@@ -188,6 +190,84 @@ function drawRing(g,c=ctx){
   c.lineWidth=6;
   ringPath(1,g.amp); c.stroke();
   c.restore();
+}
+
+/* ---------------- scrolling waveform ---------------- */
+/* A DAW-style history: peaks enter at the right and scroll left past a
+   playhead. Reads as a completely different silhouette to the three centred
+   modes — time runs along the frame instead of everything radiating from a
+   point.
+
+   Columns are pushed on a clock, not per frame. Pushing per frame would tie
+   the scroll speed to the frame rate, which would make a 30 fps export and a
+   60 fps export of the same song scroll at different speeds. */
+const WAVE_COLS=270;
+const WAVE_HOP=1000/30;          // columns per second, so ~9 s of history
+const wavePeak=new Float32Array(WAVE_COLS);
+const waveRms =new Float32Array(WAVE_COLS);
+let waveHead=0, waveLastPush=0;
+
+function resetWave(){ wavePeak.fill(0); waveRms.fill(0); }
+// A seek would otherwise leave several seconds of the wrong audio on screen.
+audio.addEventListener('seeked',resetWave);
+audio.addEventListener('emptied',resetWave);
+
+function pushWaveColumn(now){
+  let due=Math.floor((now-waveLastPush)/WAVE_HOP);
+  if(due<=0) return;
+  // First frame, or a long stall: restart the clock rather than pushing
+  // thousands of columns to catch up.
+  if(due>WAVE_COLS){ waveLastPush=now; due=1; }
+  else waveLastPush+=due*WAVE_HOP;   // whole hops, so the rate can't drift
+
+  const n=256, w=getWave(n);
+  let peak=0, sum=0;
+  for(let i=0;i<n;i++){ const v=Math.abs(w[i]); if(v>peak) peak=v; sum+=w[i]*w[i]; }
+  const rms=Math.sqrt(sum/n);
+  // Advancing waveLastPush to `now` instead would quantise the hop to the
+  // frame interval — 48 ms at 60 fps but 64 ms at 30 fps — and the waveform
+  // would visibly scroll a quarter slower in a 30 fps export than a 60 fps one.
+  for(let k=0;k<due;k++){
+    wavePeak[waveHead]=peak;
+    waveRms[waveHead]=rms;
+    waveHead=(waveHead+1)%WAVE_COLS;
+  }
+}
+
+function drawWave(g,c=ctx){
+  const acc=THEMES[state.theme].accents;
+  const x0=60, x1=W-60, span=x1-x0;
+  const colW=span/WAVE_COLS, barW=Math.max(1,colW-1);
+  const cy=g.cy, amp=g.amp*(1+dyn.pulse*0.10);
+
+  const grad=c.createLinearGradient(x0,0,x1,0);
+  grad.addColorStop(0,acc[2]);
+  grad.addColorStop(0.55,acc[0]);
+  grad.addColorStop(1,acc[1]);
+  c.fillStyle=grad;
+
+  // Peak envelope behind, louder RMS core in front — the usual two-tone
+  // waveform, and it keeps quiet passages legible instead of a flat line.
+  c.save();
+  c.globalAlpha=0.38;
+  for(let i=0;i<WAVE_COLS;i++){
+    const h=wavePeak[(waveHead+i)%WAVE_COLS]*amp;
+    if(h<0.6) continue;
+    c.fillRect(x0+i*colW, cy-h, barW, h*2);
+  }
+  c.globalAlpha=1;
+  for(let i=0;i<WAVE_COLS;i++){
+    const h=waveRms[(waveHead+i)%WAVE_COLS]*amp*1.7;
+    if(h<0.6) continue;
+    c.fillRect(x0+i*colW, cy-h, barW, h*2);
+  }
+  c.restore();
+
+  // centre line and the leading edge where new audio arrives
+  c.fillStyle=withAlpha(acc[0],0.16);
+  c.fillRect(x0,cy-1,span,2);
+  c.fillStyle=withAlpha(acc[0],0.55);
+  c.fillRect(x1-2,cy-amp*0.6,3,amp*1.2);
 }
 
 /* ---------------- lyrics layer ---------------- */
@@ -520,23 +600,62 @@ function drawWatermark(){
    images, so the visual and its particles go to this buffer, which is faded
    rather than cleared between frames, and the result is composited over the
    background before the text is drawn. Only allocated if trails are used. */
-let trailCv=null, trailCtx=null;
+/* Half resolution. Trails are a soft, smeared effect, so the detail costs
+   nothing visually — but it quarters the pixels in the three full-frame passes
+   this adds (fade, draw, blit), which is the whole of the effect's cost. */
+const TRAIL_SCALE=0.5;
+let trailCv=null, trailCtx=null, trailDust=null, trailDustPat=null;
+let TW=0, TH=0;
+
 function trailLayer(){
   if(!trailCv){
+    TW=Math.round(W*TRAIL_SCALE); TH=Math.round(H*TRAIL_SCALE);
     trailCv=document.createElement('canvas');
-    trailCv.width=W; trailCv.height=H;
+    trailCv.width=TW; trailCv.height=TH;
     trailCtx=trailCv.getContext('2d');
   }
   return trailCtx;
 }
+
+/* A scatter of fully opaque pixels, used to erase rather than to draw. */
+function dustPattern(t){
+  if(!trailDustPat){
+    const S=64;
+    trailDust=document.createElement('canvas');
+    trailDust.width=S; trailDust.height=S;
+    const g=trailDust.getContext('2d');
+    const img=g.createImageData(S,S);
+    for(let i=0;i<img.data.length;i+=4){
+      img.data[i]=img.data[i+1]=img.data[i+2]=255;
+      img.data[i+3]=Math.random()<0.04?255:0;
+    }
+    g.putImageData(img,0,0);
+    trailDustPat=t.createPattern(trailDust,'repeat');
+  }
+  return trailDustPat;
+}
+
 function fadeTrails(amount){
   const t=trailLayer();
+  t.save();
+  t.setTransform(1,0,0,1,0,0);
   // destination-out lowers the alpha of what's already there, so trails decay
   // to transparent and let the background through instead of smearing to black
-  t.save();
   t.globalCompositeOperation='destination-out';
   t.fillStyle=`rgba(0,0,0,${amount})`;
-  t.fillRect(0,0,W,H);
+  t.fillRect(0,0,TW,TH);
+
+  /* Multiplicative decay in 8-bit alpha has a floor: round(a*(1-x)) stops
+     changing once a drops below 0.5/x. At the longest trail setting that
+     leaves alpha 15/255 everywhere the visual has ever been — a permanent
+     haze that never clears and that doubles the cost of blitting the layer,
+     because it is never actually transparent again. Erasing a sparse scatter
+     of pixels outright gives the residue a way to reach zero. The pattern is
+     offset every frame, so on a live trail it reads as faint moving noise
+     rather than a fixed stipple. */
+  t.fillStyle=dustPattern(t);
+  t.translate(-Math.random()*64,-Math.random()*64);
+  t.fillRect(0,0,TW+64,TH+64);
   t.restore();
 }
 
@@ -627,9 +746,11 @@ function frame(now){
   const disp = getDisplay();
   const lyricsOn = !!(disp && (disp.active||disp.prev||disp.next));
   const L = layout(lyricsOn);
-  const geo = state.mode==='bars'
-    ? {cy:L.bars.cy}
-    : {cy:L[state.mode].cy, r0:state.mode==='orbit'?L.orbit.r0+20:L.ring.base+10};
+  // Bars and wave spawn particles along a baseline; orbit and ring burst from
+  // a radius, so those two need one.
+  const geo = (state.mode==='orbit' || state.mode==='ring')
+    ? {cy:L[state.mode].cy, r0:state.mode==='orbit'?L.orbit.r0+20:L.ring.base+10}
+    : {cy:L[state.mode].cy};
 
   const strength = detectBeat(now);
   if(strength>=0){
@@ -707,18 +828,28 @@ function frame(now){
     // dramatic part, which is where it's actually useful.
     const t=state.fxTrails/100;
     fadeTrails(Math.max(0.03, 0.42*(1-t)*(1-t)+0.03));
+    // The modes draw in full-frame coordinates; the layer is half that.
+    layer.setTransform(TRAIL_SCALE,0,0,TRAIL_SCALE,0,0);
   }else if(trailCv){
     // Nothing fades the buffer while trails are off, so whatever was in it
     // would sit there frozen and reappear the moment they're switched back on.
-    trailCtx.clearRect(0,0,W,H);
+    trailCtx.setTransform(1,0,0,1,0,0);
+    trailCtx.clearRect(0,0,TW,TH);
   }
+  // The waveform's history advances on its own clock whether or not it's the
+  // visible mode, so switching to it doesn't start from an empty screen.
+  pushWaveColumn(now);
   if(state.visualiser){
     if(state.mode==='bars') drawBars(L.bars, layer);
     else if(state.mode==='orbit') drawOrbit(L.orbit, layer);
-    else drawRing(L.ring, layer);
+    else if(state.mode==='ring') drawRing(L.ring, layer);
+    else drawWave(L.wave, layer);
   }
   if(state.particles && fx) drawParticles(layer);
-  if(trailing) ctx.drawImage(trailCv,0,0);
+  if(trailing){
+    layer.setTransform(1,0,0,1,0,0);
+    ctx.drawImage(trailCv,0,0,W,H);
+  }
 
   if(lyricsOn){
     ctx.save();

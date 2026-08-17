@@ -43,10 +43,18 @@ Not covered, deliberately: LRCLIB, and the DOM wiring in `main.js`.
   ID3 tags fill title / artist / cover art (editable, replaceable).
   Drag & drop routes by file type: audio loads as the track, images become
   the custom background, `.lrc`/`.txt` become lyrics.
-- **Three modes** — Bars, Orbit (spectrum around rotating cover disc),
-  Ring (waveform) — or **off** entirely (`V`), leaving background + lyrics +
-  overlays for the plain lyric-video look. Beat flash and particles keep
-  their own toggles and still fire from where the visual would have been.
+- **Four modes** — Bars, Orbit (spectrum around rotating cover disc), Ring
+  (waveform), and **Wave**: a DAW-style scrolling history where peaks enter
+  at the right and travel left past a playhead. Time runs along the frame
+  instead of everything radiating from a centre, which is the point — it's a
+  different silhouette rather than a fourth spectrum shape. Columns are
+  pushed on a clock rather than per frame, so a 30 fps and a 60 fps export
+  scroll at the same speed; the history keeps running while another mode is
+  showing, so switching to it never starts from a blank screen, and a seek
+  clears it rather than leaving seconds of the wrong audio on screen.
+  Or **off** entirely (`V`), leaving background + lyrics + overlays for the
+  plain lyric-video look. Beat flash and particles keep their own toggles and
+  still fire from where the visual would have been.
 - **Six themes** — Studio (default), Neon, Ember, Soda, plus two that aren't
   fixed. **Auto** derives a palette from the cover art: it downscales the
   image, throws away near-black, near-white and near-grey pixels (album art
@@ -156,7 +164,12 @@ Not covered, deliberately: LRCLIB, and the DOM wiring in `main.js`.
   echo the visualiser *only* — the spectrum and its particles go to a layer
   that's faded rather than cleared between frames, so the lyrics and song card
   composite over the top and stay sharp instead of smearing into unreadable
-  double images. Zoom and glitch fire on detected beats; glitch displaces
+  double images. That layer runs at half resolution (trails are soft enough
+  that the detail buys nothing, and it quarters the fade and rasterisation
+  work), and its fade erases a moving scatter of pixels outright as well as
+  fading multiplicatively — 8-bit alpha decay has a floor, so a plain fade
+  leaves a permanent haze wherever the visual has been and the layer never
+  becomes transparent again. Zoom and glitch fire on detected beats; glitch displaces
   horizontal bands of the finished frame by reading the canvas back onto
   itself, so it needs no buffer. Grain is transparent-centred noise composited
   normally rather than grey noise under `overlay`, which is very nearly a

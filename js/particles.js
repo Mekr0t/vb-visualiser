@@ -11,8 +11,8 @@ const parts=[];
 export function spawnBurst(strength, geo){
   const acc=THEMES[state.theme].accents;
   const count=Math.floor(16+strength*26);
-  if(state.mode==='bars'){
-    // sparks fly up from the bar baseline
+  if(state.mode==='bars' || state.mode==='wave'){
+    // sparks fly up from the baseline
     for(let i=0;i<count && parts.length<320;i++){
       parts.push({
         x:90+Math.random()*(W-180),

@@ -70,10 +70,14 @@ export async function initDemo(){
   try{
     const [aRes, lRes] = await Promise.all([fetch(DEMO.audio), fetch(DEMO.lrc)]);
     if(!aRes.ok) throw new Error('track ' + aRes.status);
+    // Take the type from the response, not a literal: swapping track.wav for an
+    // .mp3 would otherwise hand the <audio> element a blob labelled as WAV.
+    // Chrome sniffs past that, Safari and Firefox are entitled not to.
     const blob = await aRes.blob();
+    const type = blob.type || aRes.headers.get('content-type') || 'audio/mpeg';
     // autoplay:false — a page that loads its own track would otherwise trip the
     // autoplay policy on boot and greet every visitor with a warning.
-    loadFile(new File([blob], DEMO.fileName, {type:'audio/wav'}), {autoplay:false});
+    loadFile(new File([blob], DEMO.fileName, {type}), {autoplay:false});
     setStatus('Demo track loaded — press play');
     if(lRes.ok) ingestLyricsText(await lRes.text(), 'the demo track');
   }catch(err){

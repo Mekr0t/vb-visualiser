@@ -17,6 +17,49 @@ Server, `npx serve`, GitHub Pages, Netlify). There is no build step and no npm
 install — `package.json` exists only to mark the project as `"type": "module"`
 for tooling.
 
+## Demo mode
+
+`demo/` holds a synthesised placeholder track and its `.lrc`. When the app is
+served from a `github.io`, `vercel.app` or `pages.dev` host it loads them on
+boot and hides the controls that would replace them — the Track section, and the
+lyric *sources* (LRCLIB, upload, paste, Edit & sync). Everything visual stays:
+modes, themes, effects, typography, backgrounds, cover art and the video export.
+
+Add `?demo=1` to try it on a local server, or `?demo=0` on a deployed build to
+get the full app back. It's a guardrail, not a boundary — devtools can restore
+any control, and the source is public anyway.
+
+The bundled lyrics carry **line** times only, on purpose: that leaves *Estimate
+word timings* something to do, which is the most interesting thing to
+demonstrate. On this track it pulls mean word error from 302 ms down to 37 ms,
+with 20 of 21 words inside 100 ms.
+
+`demo/make_track.py` regenerates both files from one timing table, so they can't
+drift apart. The audio is sine waves and filtered noise — no licensing question
+attached — arranged so the pipeline has something real to chew on: kick and
+snare land in the beat detector's band, and each sung syllable decays nearly to
+silence so the onset detector can tell one articulation from the next. To ship
+real music instead, replace `demo/track.wav` and `demo/track.lrc` (a synced
+`.lrc`) and update `fileName` in `js/demo.js`; nothing else changes.
+
+## Deploying
+
+No build step, all paths relative, so any static host works as-is:
+
+- **GitHub Pages** — Settings → Pages → deploy from `main`, root. The subpath
+  (`user.github.io/repo/`) is fine. `.nojekyll` is committed.
+- **Vercel** — import the repo, framework preset "Other", no build command,
+  output directory `.`.
+
+Both serve HTTPS, which is what `MediaRecorder`, `captureStream` and the Web
+Audio APIs need. LRCLIB, cdnjs and Google Fonts all send
+`access-control-allow-origin: *`, so nothing is blocked cross-origin.
+
+One trap if you swap in your own demo assets: serve them from the same origin.
+A cross-origin image or video without CORS taints the canvas, and while the
+palette extractor handles that, `captureStream()` then throws and the recorder
+— the headline feature — dies silently.
+
 ## Tests
 
 Open `test.html` on the same server: 128 assertions, no framework, no install,

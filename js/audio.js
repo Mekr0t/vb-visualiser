@@ -82,7 +82,7 @@ let loadToken=0;
 // so this module stays lyrics-agnostic. Fires 'vb:tagsdone' on the audio
 // element once title/artist have settled — from the ID3 tags if they read in
 // time, otherwise from the filename fallback.
-export function loadFile(file){
+export function loadFile(file, opts){
   if(!isAudioFile(file)) return;
   const token = ++loadToken;
   if(currentURL) URL.revokeObjectURL(currentURL);
@@ -145,6 +145,10 @@ export function loadFile(file){
 
   ensureAudioGraph();
   graph.actx.resume();
+  // A page that loads a track by itself rather than because someone picked one
+  // has no user gesture to spend, so asking to play would fail every time and
+  // greet the visitor with a warning. The caller says so and sets its own status.
+  if(opts && opts.autoplay === false) return;
   audio.play()
     .then(()=>setStatus(''))
     .catch(()=>setStatus('Autoplay blocked — press play',true));

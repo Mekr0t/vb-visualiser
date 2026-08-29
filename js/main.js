@@ -12,6 +12,7 @@ import { initEditor, openEditor, closeEditor, isEditorOpen, stampCursor, paintPl
 import { initRecorder, isRecording, stopRecording } from './recorder.js';
 import { buildSpokeColors, startRenderLoop } from './render.js';
 import { loadPrefs, savePrefs, queueSavePrefs, clearPrefs } from './prefs.js';
+import { DEMO, demoBlocks, demoRefuse, initDemo } from './demo.js';
 
 /* ---------------- saved settings ----------------
    Must run before anything below: every section forces its controls back in
@@ -99,6 +100,7 @@ document.addEventListener('drop',e=>{
     const text=dt ? dt.getData('text/plain') : '';
     if(!text.trim()) return;
     e.preventDefault();
+    if(demoBlocks('lyrics')){ demoRefuse('lyrics'); return; }
     ingestLyricsText(text,'dropped text');
     return;
   }
@@ -107,9 +109,15 @@ document.addEventListener('drop',e=>{
   // than disappearing into a silent early return.
   // Video is tested before audio: .webm and .ogg are containers that can hold
   // either, and the audio extension list claims them.
-  if(/\.(lrc|txt)$/i.test(f.name)) ingestLrcFile(f);
+  if(/\.(lrc|txt)$/i.test(f.name)){
+    if(demoBlocks('lyrics')) return demoRefuse('lyrics');
+    ingestLrcFile(f);
+  }
   else if(isVideoFile(f)) useAsVideoBg(f);
-  else if(isAudioFile(f)) handleTrackFile(f);
+  else if(isAudioFile(f)){
+    if(demoBlocks('audio')) return demoRefuse('audio');
+    handleTrackFile(f);
+  }
   else if(f.type.startsWith('image')) useAsBackground(f);
   else setStatus(`Can't use "${f.name}" — drop audio, video, an image, or a .lrc`,true);
 });
@@ -151,6 +159,9 @@ audio.addEventListener('timeupdate',()=>{
   paintPlayhead();
 });
 function tryAutoFetchLyrics(){
+  // The demo ships its own lyrics. Relying on `lyr.loaded` alone would be a race
+  // against the tag read, so it's stated outright.
+  if(DEMO.enabled) return;
   if(!metaReady || !tagsSettled) return;
   if(!state.hasTrack || lyr.loaded) return;
   // Hand-synced work beats anything the auto-fetch would find, so a saved
@@ -391,8 +402,10 @@ $('lyrEstimateBtn').addEventListener('click',async()=>{
   try{
     const onsets=await getOnsets(state.audioFile);
     const refined=snapWordsToOnsets(onsets);
+    // Edit & sync is hidden in the demo, so don't send anyone looking for it.
+    const check = DEMO.enabled ? '' : ' — check them in Edit & sync';
     lyrStatus(refined
-      ? `Snapped ${refined} line${refined===1?'':'s'} to ${onsets.times.length} vocal onsets — check them in Edit & sync`
+      ? `Snapped ${refined} line${refined===1?'':'s'} to ${onsets.times.length} vocal onsets${check}`
       : `Estimated ${n} line${n===1?'':'s'}; the audio didn't shift anything`);
   }catch(err){
     lyrStatus(`Estimated ${n} line${n===1?'':'s'} from syllables — audio analysis failed (${err.message})`,true);
@@ -856,3 +869,4 @@ $('resetPrefsBtn').addEventListener('click',()=>{
 addEventListener('pagehide',()=>{ saveSync(); if(!resetting) savePrefs(); });
 
 startRenderLoop();
+initDemo();

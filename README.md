@@ -4,6 +4,8 @@ Browser-first 9:16 music visualizer for TikTok / Reels. Drop in a track, get
 reactive visuals with synced lyrics, export the video. No backend, no build
 step — plain ES modules.
 
+**[Live demo](https://mekr0t.github.io/vb-visualiser/)** — loads with sample content so you can try it immediately.
+
 ## Run it
 
 ES modules don't load from `file://`, so serve the folder:

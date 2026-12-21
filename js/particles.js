@@ -1,7 +1,7 @@
 import { W, H, THEMES } from './config.js';
 import { state } from './state.js';
 import { withAlpha } from './utils.js';
-import { audio } from './audio.js';
+import { mediaPaused, rand } from './clock.js';
 import { dyn } from './beat.js';
 
 const parts=[];
@@ -15,30 +15,30 @@ export function spawnBurst(strength, geo){
     // sparks fly up from the baseline
     for(let i=0;i<count && parts.length<320;i++){
       parts.push({
-        x:90+Math.random()*(W-180),
-        y:geo.cy+(Math.random()*40-20),
-        vx:(Math.random()-0.5)*1.6,
-        vy:-(2.5+Math.random()*5.5)*(0.6+strength*0.6),
-        life:1, decay:0.012+Math.random()*0.012,
-        size:2.5+Math.random()*4.5,
-        color:acc[(Math.random()*3)|0],
-        streak:Math.random()<0.45
+        x:90+rand()*(W-180),
+        y:geo.cy+(rand()*40-20),
+        vx:(rand()-0.5)*1.6,
+        vy:-(2.5+rand()*5.5)*(0.6+strength*0.6),
+        life:1, decay:0.012+rand()*0.012,
+        size:2.5+rand()*4.5,
+        color:acc[(rand()*3)|0],
+        streak:rand()<0.45
       });
     }
   }else{
     // radial burst from the ring edge
     const cx=W/2;
     for(let i=0;i<count && parts.length<320;i++){
-      const a=Math.random()*Math.PI*2;
-      const sp=(3+Math.random()*6)*(0.6+strength*0.7);
+      const a=rand()*Math.PI*2;
+      const sp=(3+rand()*6)*(0.6+strength*0.7);
       parts.push({
         x:cx+Math.cos(a)*geo.r0, y:geo.cy+Math.sin(a)*geo.r0,
-        vx:Math.cos(a)*sp+(Math.random()-0.5)*1.2,
-        vy:Math.sin(a)*sp+(Math.random()-0.5)*1.2,
-        life:1, decay:0.014+Math.random()*0.014,
-        size:2.5+Math.random()*4,
-        color:acc[(Math.random()*3)|0],
-        streak:Math.random()<0.55
+        vx:Math.cos(a)*sp+(rand()-0.5)*1.2,
+        vy:Math.sin(a)*sp+(rand()-0.5)*1.2,
+        life:1, decay:0.014+rand()*0.014,
+        size:2.5+rand()*4,
+        color:acc[(rand()*3)|0],
+        streak:rand()<0.55
       });
     }
   }
@@ -57,14 +57,14 @@ export function stepParticles(){
   const step=dyn.step;
   const drag=Math.pow(0.985,step);
   // gentle ambient motes while music plays, rate tied to loudness
-  if(state.hasTrack && !audio.paused && parts.length<90 && Math.random()<dyn.loudness*0.5*step){
+  if(state.hasTrack && !mediaPaused() && parts.length<90 && rand()<dyn.loudness*0.5*step){
     const acc=THEMES[state.theme].accents;
     parts.push({
-      x:Math.random()*W, y:H*0.25+Math.random()*H*0.55,
-      vx:(Math.random()-0.5)*0.5, vy:-(0.4+Math.random()*0.8),
-      life:0.6, decay:0.005+Math.random()*0.004,
-      size:1.5+Math.random()*2,
-      color:acc[(Math.random()*3)|0],
+      x:rand()*W, y:H*0.25+rand()*H*0.55,
+      vx:(rand()-0.5)*0.5, vy:-(0.4+rand()*0.8),
+      life:0.6, decay:0.005+rand()*0.004,
+      size:1.5+rand()*2,
+      color:acc[(rand()*3)|0],
       streak:false
     });
   }

@@ -26,14 +26,49 @@ You can skip the Chromium download and pass `--browser-channel msedge` or
 ```
 
 This analyses the track, estimates/snaps word timings, captures up to eight
-preview stills, records an eight-second excerpt, encodes MP4, checks the entire
-video, and samples frames from that MP4. A dedicated Chromium window opens;
-keep it visible during recording. Use `--headless` for unattended environments,
-and verify that rendering performance is sufficient there.
+preview stills, renders an eight-second excerpt offline, muxes it with the song
+into an MP4, checks the entire video, and samples frames from that MP4. A
+dedicated Chromium window opens; `--headless` works for unattended environments.
 
 `--no-ai` deliberately ends in `needs-a-look` with exit code 2, even if media
 checks pass. It does not pretend a subjective review took place. For just
 analysis use `--analyse-only`; for stills use `--preview-only`.
+
+## Render modes
+
+`--render offline` (default) steps through the take frame by frame at 30 fps.
+Nothing plays and no clock is involved: the track is decoded, the analysers are
+emulated over the samples, random effects come from `--seed`, and each canvas
+frame is encoded with WebCodecs (H.264, about 12 Mbps, keyframe every 2 s).
+ffmpeg copies that video stream and adds the matching stretch of the song as
+AAC; if the copy fails it re-encodes with libx264, and the attempt's `mux`
+field in `report.json` says which happened. The same track, settings, range, seed, browser and machine give
+pixel-identical canvas frames; the encoded bytes are not guaranteed to match.
+The window does not need to stay visible. Speed depends on the GPU and the
+effects used; `report.json` records `render.wall_seconds`.
+
+It needs a browser whose WebCodecs can encode 1080x1920 H.264. It fails with an
+explicit error otherwise; use another `--browser-channel` or `--render realtime`.
+
+What is still approximate, compared with watching the app play:
+
+- The analyser emulation follows the Web Audio processing steps but is not
+  bit-identical to the browser's. Smoothing is scaled to the export frame rate,
+  and beat detection compares frames 33 ms apart instead of one display frame,
+  so it can pick slightly different beats.
+- A video background is seeked for every frame, which is slow, and its frame
+  accuracy depends on the browser's decoder.
+- Identical frames are not promised across different GPUs, drivers, browser
+  versions or audio output sample rates. Web fonts that fail to load fall back,
+  which changes the text.
+
+`--render realtime` is the previous path: MediaRecorder captures real playback
+and ffmpeg re-encodes it. Keep the window visible while it records. Rendering is
+not repeatable there.
+
+The page function is also usable directly from `automation.html`:
+`pipeline.renderOffline({from, to, fps, seed})` downloads `offline.h264`;
+add `encode:false, hashFrames:true` to get per-frame pixel hashes instead.
 
 ## Director and Critic
 
@@ -65,7 +100,9 @@ Other useful options:
 - `--from 30 --seconds 15`: export a specific excerpt; omission exports the song.
 - `--instrumental`: explicitly waive lyric requirements and hide lyrics.
 - `--preview-rounds 1..3`: maximum total preview candidates per render attempt.
-- `--render-attempts 1..3`: maximum total full recordings; default 2.
+- `--render-attempts 1..3`: maximum total full renders; default 2.
+- `--render offline|realtime`: how the full take is produced; default offline.
+- `--seed N`: random seed for offline particles, shake, grain and glitch.
 - `--min-onset-coverage 0.6`: required assignment fraction among estimated words.
 - `--output PATH`: parent directory for unique run folders; default `runs/`.
 
@@ -94,10 +131,11 @@ The Critic scores legibility, mood and composition from 1 to 5; code requires
 all three to score at least 4. Stills include energy-rise candidates, the
 longest lyric line, and distributed moments. Previews use real playback with
 1.5 seconds of warm-up. They are appearance approximations: random particles,
-trails, waveform history and rotation will differ from a full take. The full
-take starts with fresh renderer state, and final review samples the encoded
-video. Motion taste and precise lyric synchronization need human review;
-short motion previews and deterministic offline rendering are future work.
+trails, waveform history and rotation will differ from a full take. Previews are
+still real playback even when the take is rendered offline. The full take starts
+with fresh renderer state, and final review samples the encoded video. Motion
+taste and precise lyric synchronization need human review; short motion previews
+are future work.
 
 Media/lyric failures stop immediately because changing visual settings cannot
 reliably fix them. Subjective final-review failures may return to the Director,
@@ -114,10 +152,13 @@ node pipeline/test_settings.mjs
 ```
 
 The existing `test.html` suite remains the regression check for browser code.
+`test_browser` runs it and also renders the demo track offline several times to
+check that the frame hashes repeat. Without Playwright's Chromium, set
+`PIPELINE_BROWSER_CHANNEL=msedge` (or `chrome`).
 
 ## Next milestones
 
-- Deterministic time-driven previews and short motion review clips.
+- Previews on the offline renderer (they are still real playback) and short motion review clips.
 - Optional LRCLIB lookup with track identity confirmation and timing diagnostics.
 - TikTok inbox upload after developer app/scope approval and account authorization.
   The local pipeline deliberately stops at a reviewable MP4 in this version.

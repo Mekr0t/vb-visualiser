@@ -683,6 +683,49 @@ group('effects — post pass');
   window.requestAnimationFrame=realRAF;
 }
 
+/* ----------------------------------------------------- offline analyser */
+group('offline — analyser emulation');
+{
+  const { createAnalyser, fft }=await import('./js/offline.js');
+  const re=new Float64Array(8), im=new Float64Array(8);
+  re[0]=1;
+  fft(re,im);
+  ok('FFT of an impulse is flat',
+     re.every(v=>Math.abs(v-1)<1e-12) && im.every(v=>Math.abs(v)<1e-12));
+
+  const rate=44100, fftSize=2048, bin=100;
+  const sine=new Float32Array(rate);
+  for(let i=0;i<sine.length;i++) sine[i]=0.5*Math.sin(2*Math.PI*(bin*rate/fftSize)*i/rate);
+  const freq=new Uint8Array(fftSize/2), wave=new Uint8Array(fftSize);
+  let at=0.5;
+  const tone=createAnalyser(sine,rate,{fftSize,minDb:-100,maxDb:0},()=>at);
+  tone.getByteFrequencyData(freq);
+  const peak=freq.indexOf(Math.max(...freq));
+  ok('a sine peaks in its own bin', peak===bin, `bin ${peak}, expected ${bin}`);
+  // amplitude 0.5 x Blackman coherent gain 0.42 / 2 = -19.6 dB
+  ok('the peak is at the expected level', Math.abs(freq[bin]-205)<=1, `${freq[bin]}`);
+  ok('distant bins are empty', freq[bin+300]===0 && freq[5]===0);
+  tone.getByteTimeDomainData(wave);
+  ok('time data swings around 128',
+     Math.max(...wave)===192 && Math.min(...wave)===64, `${Math.min(...wave)}..${Math.max(...wave)}`);
+
+  const quiet=createAnalyser(new Float32Array(rate),rate,{fftSize},()=>at);
+  quiet.getByteFrequencyData(freq);
+  quiet.getByteTimeDomainData(wave);
+  ok('silence reads as zeros', freq.every(v=>v===0) && wave.every(v=>v===128));
+
+  const slow=createAnalyser(sine,rate,{fftSize,smoothing:0.82},()=>at);
+  slow.getByteFrequencyData(freq);
+  const once=freq[bin];
+  slow.getByteFrequencyData(freq);
+  const same=freq[bin];
+  at+=0.1; slow.getByteFrequencyData(freq);
+  ok('smoothing advances with time, not with repeated reads',
+     same===once && freq[bin]>once, `${once}, ${same}, ${freq[bin]}`);
+  at=0.5; slow.reset(); slow.getByteFrequencyData(freq);
+  ok('reset forgets the smoothing history', freq[bin]===once);
+}
+
 /* --------------------------------------------------------------- report */
 const sum=document.getElementById('summary');
 sum.innerHTML = fail

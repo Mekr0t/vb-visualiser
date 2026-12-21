@@ -116,6 +116,23 @@ def encode(source, destination):
          '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', destination], timeout=1800)
 
 
+def mux_offline(raw, song, destination, start, duration, fps):
+    """Wrap the browser's raw H.264 and add the matching stretch of the song."""
+    inputs = ['-y', '-fflags', '+genpts', '-r', fps, '-f', 'h264', '-i', raw,
+              '-ss', start, '-t', duration, '-i', song, '-map', '0:v:0', '-map', '1:a:0']
+    output = ['-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', destination]
+    try:
+        # Copying keeps the browser's encode: no second generation loss.
+        # A bare H.264 stream carries no timestamps; number the packets, or
+        # -shortest drops the audio track altogether.
+        run([*inputs, '-c:v', 'copy', '-bsf:v', f'setts=ts=N/({fps}*TB)', *output], timeout=1800)
+        return 'copy'
+    except RuntimeError:
+        run([*inputs, '-c:v', 'libx264', '-preset', 'fast', '-crf', '20',
+             '-pix_fmt', 'yuv420p', *output], timeout=1800)
+        return 're-encoded (stream copy failed)'
+
+
 def check_video(path, expected_duration):
     # Decode the entire file. Near-black runs of >=100 ms fail; dark palettes
     # alone do not: >=99.5% of pixels must fall under the black threshold.

@@ -1,6 +1,7 @@
 import { state } from './state.js';
 import { $, fmtTime, clamp } from './utils.js';
 import { audio } from './audio.js';
+import { mediaTime, wallMs } from './clock.js';
 
 /*
   Lyrics pipeline (v2 — LRCLIB, no backend):
@@ -190,15 +191,18 @@ function sweepChars(line, t, end){
   return chars + w[i].text.length*f;
 }
 
+// Forgets the line-change animation, so the next frame starts it afresh.
+export function resetLyricAnim(){ lyr.lastIdx=-2; lyr.animStart=0; }
+
 // Everything the renderer needs for the 3-line stack, or null if
 // there's nothing to draw.
 export function getDisplay(){
   if(!lyr.loaded || !lyr.timed.length || !state.lyrics || !state.hasTrack) return null;
-  const t=audio.currentTime + lyr.offsetMs/1000;
+  const t=mediaTime() + lyr.offsetMs/1000;
   const i=activeIndex(t);
   if(i!==lyr.lastIdx){
     lyr.lastIdx=i;
-    lyr.animStart=performance.now();
+    lyr.animStart=wallMs();
   }
   const L=lyr.timed;
   let cur=i>=0?L[i]:null;
@@ -229,7 +233,7 @@ export function getDisplay(){
     words: (cur && wordsFullyTimed(cur)) ? cur.words : null,
     t,                   // offset-adjusted clock, so effects can time themselves
     plain: lyr.plain,    // approximated timing: no effect built on it is honest
-    animP: clamp((performance.now()-lyr.animStart)/260,0,1)
+    animP: clamp((wallMs()-lyr.animStart)/260,0,1)
   };
 }
 

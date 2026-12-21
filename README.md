@@ -73,7 +73,7 @@ palette extractor handles that, `captureStream()` then throws and the recorder
 
 ## Tests
 
-Open `test.html` on the same server: 128 assertions, no framework, no install,
+Open `test.html` on the same server: 136 assertions, no framework, no install,
 no network. Test audio is synthesised in the page, so it runs offline, and the
 tab title carries the result so you don't have to read the page to know.
 
@@ -81,8 +81,8 @@ It covers the invariants that aren't obvious from reading the code and that
 break everything downstream when violated: word segments rejoining to exactly
 the drawn text, line times staying ordered while lyric order never re-sorts,
 prefs refusing malformed storage, estimates never overwriting hand-tapped work,
-the framing/pan maths, onset detection including melisma rejection, and the
-post-effect passes.
+the framing/pan maths, onset detection including melisma rejection, the
+post-effect passes, and the analyser emulation used for offline rendering.
 
 The effects group drives the frame loop by hand rather than through
 `requestAnimationFrame`, which a background tab throttles to a couple of frames
@@ -221,6 +221,9 @@ js/lyrics.js        LRC parsing, LRCLIB fetch/search, timing, editing, autosave
 js/editor.js        Tap-to-time lyrics editor (modal UI)
 js/recorder.js      Canvas + audio capture to MP4/WebM (MediaRecorder)
 js/render.js        Frame loop, visual modes, lyrics stack, overlays
+js/clock.js         Time, randomness and analysers the frame loop reads
+js/offline.js       Analyser emulation and frame stepping for offline renders
+js/automation.js    Entry point used by the Python pipeline instead of main.js
 js/main.js          Entry point — all DOM bindings and orchestration
 ```
 

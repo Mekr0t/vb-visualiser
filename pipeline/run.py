@@ -14,7 +14,7 @@ import sys
 import threading
 from urllib.parse import urlparse
 
-from .media import analyse, moments, encode, check_video, extract_frames
+from .media import analyse, moments, encode, mux_offline, check_video, extract_frames
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -76,6 +76,9 @@ def server(inputs):
         thread.join()
 
 
+FPS = 30
+
+
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('song', type=Path)
@@ -96,6 +99,9 @@ def parser():
     p.add_argument('--min-onset-coverage', type=float, default=0.6)
     p.add_argument('--from', dest='start', type=float, default=0)
     p.add_argument('--seconds', type=float, help='Render a short excerpt for development')
+    p.add_argument('--render', choices=('offline', 'realtime'), default='offline',
+                   help='offline: deterministic frame stepping (default); realtime: MediaRecorder capture')
+    p.add_argument('--seed', type=int, default=1, help='Random seed for offline effects')
     p.add_argument('--headless', action='store_true', help='Default is a visible dedicated browser')
     p.add_argument('--browser-channel', choices=('chrome', 'msedge'),
                    help='Use an installed browser instead of Playwright Chromium')
@@ -114,7 +120,8 @@ def main(argv=None):
     run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S') + '-' + os.urandom(3).hex()
     folder = args.output.resolve() / run_id
     folder.mkdir(parents=True)
-    report = {'status': 'running', 'run_id': run_id, 'attempts': [], 'warnings': [
+    report = {'status': 'running', 'run_id': run_id, 'render': {'mode': args.render},
+        'attempts': [], 'warnings': [
         'Preview animation history is approximate; final frames are extracted from the actual video.',
         'Onset coverage is a heuristic, not proof of accurate lyric synchronization.',
         'Motion taste and exact lyric synchronization still need human review.'],
@@ -230,15 +237,35 @@ def main(argv=None):
                     page.wait_for_function('!!window.pipeline')
                     load_track(page, load)
                     page.evaluate('s => pipeline.settings(s)', settings)
-                    print(f'Recording {end-args.start:.1f}s in real time...', flush=True)
-                    with page.expect_download(timeout=int((end-args.start+45)*1000)) as download:
-                        page.evaluate('p => pipeline.record(p)', {'from': args.start, 'to': end, 'fps': 30})
+                    video = attempt_dir / 'video.mp4'
+                    span = {'from': args.start, 'to': end, 'fps': FPS}
+                    entry['render'] = {'mode': args.render}
+                    if args.render == 'offline':
+                        print(f'Rendering {end-args.start:.1f}s offline...', flush=True)
+                        # Generous: slow software rendering must not abort a full song.
+                        limit = int(120 + (end-args.start)*20) * 1000
+                        with page.expect_download(timeout=limit) as download:
+                            # evaluate() has no timeout of its own.
+                            stats = page.evaluate('''([p, ms]) => Promise.race([
+                                pipeline.renderOffline(p), new Promise((_,reject) =>
+                                    setTimeout(() => reject(new Error('Offline render timed out')), ms))
+                            ])''', [dict(span, seed=args.seed), limit])
+                        entry['render'].update(seed=args.seed, frames=stats['frames'],
+                                               wall_seconds=round(stats['wallSeconds'], 2))
+                        report['render'] = entry['render']
+                        print(f"Rendered {stats['frames']} frames in {stats['wallSeconds']:.1f}s", flush=True)
+                    else:
+                        print(f'Recording {end-args.start:.1f}s in real time...', flush=True)
+                        with page.expect_download(timeout=int((end-args.start+45)*1000)) as download:
+                            page.evaluate('p => pipeline.record(p)', span)
                     artifact = download.value
                     raw = attempt_dir / ('capture' + Path(artifact.suggested_filename).suffix)
                     artifact.save_as(raw)
-                    video = attempt_dir / 'video.mp4'
                     print('Encoding and checking the complete video...', flush=True)
-                    encode(raw, video)
+                    if args.render == 'offline':
+                        entry['mux'] = mux_offline(raw, args.song.resolve(), video, args.start, end-args.start, FPS)
+                    else:
+                        encode(raw, video)
                     report['video'] = str(video)
                     hard = check_video(video, end-args.start)
                     hard['browser_errors'] = list(page_errors)

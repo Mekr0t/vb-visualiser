@@ -1,5 +1,6 @@
 import { state } from './state.js';
-import { audio, graph } from './audio.js';
+import { graph } from './audio.js';
+import { mediaPaused, beatAnalyser } from './clock.js';
 
 /*
   Spectral flux onset detection:
@@ -39,13 +40,24 @@ const prevBass=new Float32Array(24);
 let lastBeat=0;
 let armed=false;   // false = the reference spectrum is stale and must be reseeded
 
+// Back to the state of a freshly loaded page. lastBeat goes far into the past
+// so an offline take, whose clock starts at 0, can fire on its first beat.
+export function resetBeat(){
+  Object.assign(dyn,{flash:0, pulse:0, loudness:0, shakeAmp:0, rotA:0, step:1});
+  fluxHist.length=0;
+  prevBass.fill(0);
+  lastBeat=-1e9;
+  armed=false;
+}
+
 export function detectBeat(now){
-  if(!graph.beatAnalyser || audio.paused){
+  const an=beatAnalyser();
+  if(!an || mediaPaused()){
     decay();
     armed=false;
     return -1;
   }
-  graph.beatAnalyser.getByteFrequencyData(graph.beatFreq);
+  an.getByteFrequencyData(graph.beatFreq);
 
   // First frame after a pause/seek: the previous spectrum belongs to a
   // different moment in the track, so differencing against it would read as

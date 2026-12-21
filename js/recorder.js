@@ -13,8 +13,8 @@ import { audio, graph, ensureAudioGraph } from './audio.js';
   exists: screen recording could never promise any of that.
 
   It records in real time (a 3-minute song takes 3 minutes) because the canvas
-  is driven by the audio clock. Offline rendering would need the whole visual
-  pipeline decoupled from playback — that's the WebCodecs path, not this one.
+  is driven by the audio clock. The pipeline's WebCodecs path (offline.js) steps
+  frames without playback; the app's Record button does not use it.
 */
 
 // Most-preferred first. MP4 is worth trying: it's the one container every

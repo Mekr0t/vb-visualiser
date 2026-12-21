@@ -4,9 +4,10 @@ import { $, mixHex, withAlpha, rr, ellip, wrapFit, fmtTime, easeOut, clamp, draw
 import { coverFrame, vidFrame, OVERSCAN } from './assets.js';
 import { video, videoReady } from './videobg.js';
 import { audio, graph } from './audio.js';
-import { dyn, detectBeat } from './beat.js';
+import { dyn, detectBeat, resetBeat } from './beat.js';
 import { spawnBurst, stepParticles, drawParticles, clearParticles } from './particles.js';
-import { getDisplay, lyr } from './lyrics.js';
+import { getDisplay, lyr, resetLyricAnim } from './lyrics.js';
+import { clock, mediaTime, mediaPaused, wallMs, rand, analyser } from './clock.js';
 
 const cv = $('cv'), ctx = cv.getContext('2d');
 
@@ -85,12 +86,13 @@ function dropHeld(){
 }
 audio.addEventListener('emptied',dropHeld);
 
-const playing = () => state.hasTrack && !audio.paused;
+const playing = () => state.hasTrack && !mediaPaused();
 
 function getSpectrum(n){
   const b=bufFor(specBufs,n), out=b.out;
-  if(graph.analyser && playing()){
-    graph.analyser.getByteFrequencyData(graph.freqData);
+  const an=analyser();
+  if(an && playing()){
+    an.getByteFrequencyData(graph.freqData);
     const fd=graph.freqData;
     const usable=Math.floor(fd.length*0.62);
     for(let i=0;i<n;i++){
@@ -101,7 +103,7 @@ function getSpectrum(n){
     }
     b.held=true;
   }else if(!b.held || !state.hasTrack){
-    const t=performance.now()/1000;
+    const t=wallMs()/1000;
     for(let i=0;i<n;i++){
       const a=Math.sin(t*1.4+i*0.55)*0.5+0.5;
       const bb=Math.sin(t*0.53+i*0.21+1.7)*0.5+0.5;
@@ -113,15 +115,16 @@ function getSpectrum(n){
 }
 function getWave(n){
   const b=bufFor(waveBufs,n), out=b.out;
-  if(graph.analyser && playing()){
-    graph.analyser.getByteTimeDomainData(graph.timeData);
+  const an=analyser();
+  if(an && playing()){
+    an.getByteTimeDomainData(graph.timeData);
     const td=graph.timeData;
     for(let i=0;i<n;i++){
       out[i]=(td[Math.floor(i/n*td.length)]-128)/128;
     }
     b.held=true;
   }else if(!b.held || !state.hasTrack){
-    const t=performance.now()/1000;
+    const t=wallMs()/1000;
     for(let i=0;i<n;i++){
       out[i]=Math.sin(i/n*Math.PI*6+t*2)*0.18*Math.sin(t*0.8+i*0.02);
     }
@@ -256,8 +259,10 @@ let waveHead=0, waveLastPush=0;
 
 function resetWave(){ wavePeak.fill(0); waveRms.fill(0); }
 // A seek would otherwise leave several seconds of the wrong audio on screen.
-audio.addEventListener('seeked',resetWave);
-audio.addEventListener('emptied',resetWave);
+// Not offline: a late media event must not alter a take that isn't playing.
+const onTransport=()=>{ if(!clock.offline) resetWave(); };
+audio.addEventListener('seeked',onTransport);
+audio.addEventListener('emptied',onTransport);
 
 function pushWaveColumn(now){
   // A paused track holds its history rather than scrolling on. getWave returns
@@ -266,7 +271,7 @@ function pushWaveColumn(now){
   // invented peaks into a history a seek is careful to clear. Resetting the
   // clock stops a burst of catch-up columns on resume. With no track at all
   // the idle signal keeps scrolling, which is the point of it.
-  if(state.hasTrack && audio.paused){ waveLastPush=now; return; }
+  if(state.hasTrack && mediaPaused()){ waveLastPush=now; return; }
   let due=Math.floor((now-waveLastPush)/WAVE_HOP);
   if(due<=0) return;
   // First frame, or a long stall: restart the clock rather than pushing
@@ -703,7 +708,7 @@ function drawCard(){
   const acc=THEMES[state.theme].accents;
   ctx.fillStyle='rgba(255,255,255,0.14)';
   rr(ctx,px,py,pw,ph,ph/2); ctx.fill();
-  const frac=(audio.duration>0)?(audio.currentTime/audio.duration):0;
+  const frac=(audio.duration>0)?(mediaTime()/audio.duration):0;
   if(frac>0){
     const g=ctx.createLinearGradient(px,0,px+pw,0);
     g.addColorStop(0,acc[0]); g.addColorStop(1,acc[1]);
@@ -714,7 +719,7 @@ function drawCard(){
   }
   ctx.fillStyle='rgba(255,255,255,0.55)';
   ctx.font='500 26px "Space Grotesk", system-ui, sans-serif';
-  ctx.fillText(fmtTime(audio.currentTime), px, py+42);
+  ctx.fillText(fmtTime(mediaTime()), px, py+42);
   ctx.textAlign='right';
   ctx.fillText(fmtTime(audio.duration), px+pw, py+42);
   ctx.restore();
@@ -767,7 +772,7 @@ function dustPattern(t){
     const img=g.createImageData(S,S);
     for(let i=0;i<img.data.length;i+=4){
       img.data[i]=img.data[i+1]=img.data[i+2]=255;
-      img.data[i+3]=Math.random()<0.04?255:0;
+      img.data[i+3]=rand()<0.04?255:0;
     }
     g.putImageData(img,0,0);
     trailDustPat=t.createPattern(trailDust,'repeat');
@@ -794,7 +799,7 @@ function fadeTrails(amount){
      offset every frame, so on a live trail it reads as faint moving noise
      rather than a fixed stipple. */
   t.fillStyle=dustPattern(t);
-  t.translate(-Math.random()*64,-Math.random()*64);
+  t.translate(-rand()*64,-rand()*64);
   t.fillRect(0,0,TW+64,TH+64);
   t.restore();
 }
@@ -805,9 +810,9 @@ function fadeTrails(amount){
 function glitchSlices(power){
   const bands=2+Math.floor(power*5);
   for(let i=0;i<bands;i++){
-    const h=18+Math.random()*90;
-    const y=Math.random()*(H-h);
-    const off=(Math.random()*2-1)*power*130;
+    const h=18+rand()*90;
+    const y=rand()*(H-h);
+    const off=(rand()*2-1)*power*130;
     if(Math.abs(off)<1) continue;
     ctx.drawImage(cv, 0,y,W,h, off,y,W,h);
   }
@@ -844,7 +849,7 @@ function grain(strength){
     const g=grainTile.getContext('2d');
     const img=g.createImageData(S,S);
     for(let i=0;i<img.data.length;i+=4){
-      const v=Math.random();
+      const v=rand();
       const lift=v>0.5;
       const a=Math.abs(v-0.5)*2;
       img.data[i]=img.data[i+1]=img.data[i+2]=lift?255:0;
@@ -855,7 +860,7 @@ function grain(strength){
   }
   ctx.save();
   ctx.globalAlpha=0.30*strength;
-  ctx.translate(-Math.random()*128,-Math.random()*128);
+  ctx.translate(-rand()*128,-rand()*128);
   ctx.fillStyle=grainPattern;
   ctx.fillRect(0,0,W+128,H+128);
   ctx.restore();
@@ -880,13 +885,16 @@ function footerFade(){
 
 let lastFrame=0;
 
-function frame(now){
+// Draws one frame for timestamp `now` (ms). Schedules nothing.
+export function renderFrame(now){
   /* How much motion this frame is worth, in 60 fps frames — see dyn.step.
      Clamped at both ends: a stall (tab switch, a slow first frame, a blocked
      main thread) would otherwise catch up on half a second in one go, firing a
      whole beat's decay and flinging the particles off screen. Better to lose
      the missing time than to lurch through it. */
-  dyn.step = lastFrame ? clamp((now-lastFrame)/(1000/60), 0, 4) : 1;
+  // Offline the frame interval is known exactly, so it isn't measured.
+  dyn.step = clock.offline ? clock.step
+           : lastFrame ? clamp((now-lastFrame)/(1000/60), 0, 4) : 1;
   lastFrame = now;
 
   const theme=THEMES[state.theme];
@@ -908,7 +916,7 @@ function frame(now){
     if(state.shake && fx && !reduceMotion) dyn.shakeAmp=Math.min(1,0.55+strength*0.6);
   }
 
-  if(!audio.paused || !state.hasTrack)
+  if(!mediaPaused() || !state.hasTrack)
     dyn.rotA += (reduceMotion?0.0006:(0.0018+dyn.pulse*0.012))*dyn.step;
   if(state.particles && fx) stepParticles(); else clearParticles();
 
@@ -916,8 +924,8 @@ function frame(now){
   let dx=0, dy=0;
   if(dyn.shakeAmp>0.01){
     const shakePx=32*(state.shakeIntensity/50); // 50% slider = 2x original baseline
-    dx=(Math.random()*2-1)*dyn.shakeAmp*shakePx;
-    dy=(Math.random()*2-1)*dyn.shakeAmp*shakePx;
+    dx=(rand()*2-1)*dyn.shakeAmp*shakePx;
+    dy=(rand()*2-1)*dyn.shakeAmp*shakePx;
     dyn.shakeAmp*=Math.pow(0.86,dyn.step);
   }else{
     dyn.shakeAmp=0;
@@ -1028,10 +1036,40 @@ function frame(now){
     lastGlow=gl;
     document.documentElement.style.setProperty('--glow', withAlpha(theme.accents[0],gl));
   }
+}
 
-  requestAnimationFrame(frame);
+/* Forgets everything carried from one frame to the next — timestamps, history
+   and the random noise tiles — so an offline take starts from the same state
+   every time, and live playback afterwards inherits no virtual clock. */
+export function resetRenderState(){
+  lastFrame=0;
+  resetWave(); waveHead=0; waveLastPush=0;
+  dropHeld();
+  resetBeat();
+  clearParticles();
+  resetLyricAnim();
+  if(trailCtx){
+    trailCtx.setTransform(1,0,0,1,0,0);
+    trailCtx.clearRect(0,0,TW,TH);
+  }
+  trailDustPat=null;
+  grainTile=null;
+}
+
+let rafId=0;
+function frame(now){
+  renderFrame(now);
+  rafId=requestAnimationFrame(frame);
 }
 
 export function startRenderLoop(){
-  requestAnimationFrame(frame);
+  rafId=requestAnimationFrame(frame);
+}
+
+// Returns whether a loop was running, so the caller knows to resume it.
+export function stopRenderLoop(){
+  if(!rafId) return false;
+  cancelAnimationFrame(rafId);
+  rafId=0;
+  return true;
 }

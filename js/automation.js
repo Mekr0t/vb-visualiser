@@ -9,6 +9,7 @@ import { ingestLyricsText, lyr, estimateWordTimes, snapWordsToOnsets,
   wordsFullyTimed, outOfOrderRows } from './lyrics.js';
 import { getOnsets } from './onsets.js';
 import { initRecorder, startRecording } from './recorder.js';
+import { beginOffline } from './offline.js';
 
 function settings(patch){
   applySettings(patch);
@@ -28,7 +29,96 @@ async function seek(time){
   });
 }
 
+function download(blob,name){
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url; a.download=name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+
+// Through a VideoFrame, like the encoder, and deliberately not getImageData():
+// after a few of those Chromium moves a GPU canvas to the CPU, whose
+// antialiasing differs, so hashing would change the very pixels being hashed.
+async function hashCanvas(canvas){
+  const frame=new VideoFrame(canvas,{timestamp:0});
+  let data;
+  try{
+    data=new Uint8Array(frame.allocationSize());
+    await frame.copyTo(data);
+  }finally{ frame.close(); }
+  const digest=await crypto.subtle.digest('SHA-1',data);
+  return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+}
+
+// Raw Annex B H.264: no container, ffmpeg adds that along with the audio.
+async function createEncoder(fps,chunks){
+  if(typeof VideoEncoder==='undefined') throw new Error('This browser has no WebCodecs VideoEncoder');
+  const config={codec:fps>30?'avc1.64002A':'avc1.640028', width:1080, height:1920,
+    bitrate:12e6, framerate:fps, avc:{format:'annexb'}};
+  if(!(await VideoEncoder.isConfigSupported(config)).supported)
+    throw new Error(`H.264 encoding (${config.codec}, 1080x1920, ${fps} fps) is not supported ` +
+      'by this browser; use another browser channel or --render realtime');
+  let failure=null;
+  const encoder=new VideoEncoder({
+    output:chunk=>{ const bytes=new Uint8Array(chunk.byteLength); chunk.copyTo(bytes); chunks.push(bytes); },
+    error:error=>{ failure=error; }
+  });
+  encoder.configure(config);
+  return {encoder, check(){ if(failure) throw new Error('Video encoding failed: '+failure.message); }};
+}
+
+// Resolves when the encoder has taken something off its queue.
+function drained(encoder){
+  return new Promise((resolve,reject)=>{
+    const done=()=>{ clearTimeout(timer); resolve(); };
+    const timer=setTimeout(()=>{
+      encoder.removeEventListener('dequeue',done);
+      reject(new Error('Video encoder stalled'));
+    },30000);
+    encoder.addEventListener('dequeue',done,{once:true});
+  });
+}
+
+async function renderOffline({from=0,to=audio.duration,fps=30,seed=1,encode=true,hashFrames=false}={}){
+  if(!(fps>0 && fps<=60)) throw new Error('fps must be in 1..60');
+  const total=Math.round((to-from)*fps);
+  if(!(from>=0 && total>0)) throw new Error('Render range must have positive duration');
+  const canvas=document.getElementById('cv');
+  const chunks=[], hashes=[];
+  const started=performance.now();
+  const video=encode?await createEncoder(fps,chunks):null;
+  let session;
+  try{
+    session=await beginOffline({from,fps,seed});
+    for(let i=0;i<total;i++){
+      await session.frame(i);
+      if(hashFrames) hashes.push(await hashCanvas(canvas));
+      if(!video) continue;
+      video.check();
+      const frame=new VideoFrame(canvas,{timestamp:Math.round(i*1e6/fps), duration:Math.round(1e6/fps)});
+      try{ video.encoder.encode(frame,{keyFrame:i%Math.round(fps*2)===0}); }
+      finally{ frame.close(); }
+      while(video.encoder.encodeQueueSize>4) await drained(video.encoder);
+    }
+    if(video){
+      await video.encoder.flush();
+      video.check();
+      download(new Blob(chunks,{type:'video/h264'}),'offline.h264');
+    }
+  }finally{
+    session?.end();
+    if(video && video.encoder.state!=='closed') video.encoder.close();
+  }
+  const stats={frames:total, fps, wallSeconds:(performance.now()-started)/1000,
+    bytes:chunks.reduce((n,c)=>n+c.length,0)};
+  console.log(`Offline render: ${total} frames in ${stats.wallSeconds.toFixed(1)} s`);
+  if(hashFrames) stats.hashes=hashes;
+  return stats;
+}
+
 window.pipeline={
+  renderOffline,
   schema:directorSchema,
   async load({song,name,lyrics,cover,title,artist,instrumental=false}){
     const response=await fetch(song);

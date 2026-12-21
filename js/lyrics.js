@@ -470,7 +470,11 @@ function assignToOnsets(onsets, syl, winStart, winEnd){
   follows it) and a tempo change mid-line (each word tracks its own local
   timing rather than a line-wide average).
 */
-export function snapWordsToOnsets(onsets){
+export function snapWordsToOnsets(onsets, stats=null){
+  if(stats) Object.assign(stats,{
+    eligibleWords:lyr.lines.reduce((n,l)=>n+(l.time!=null && l.wordsEst ? l.words?.length||0 : 0),0),
+    assignedWords:0,assignedLines:0,changedLines:0
+  });
   if(!onsets || !onsets.times.length) return 0;
   const idx=lyr.lines.map((l,i)=>i).filter(i=>lyr.lines[i].time!=null);
   let refined=0;
@@ -496,6 +500,7 @@ export function snapWordsToOnsets(onsets){
     const placed=assignToOnsets(onsets, syl, line.time, searchEnd)
               || assignToOnsets(onsets, syl, line.time, end);
     if(!placed) return;                  // too few either way — estimate stands
+    if(stats){ stats.assignedWords+=words.length; stats.assignedLines++; }
 
     let moved=false, prev=-Infinity;
     words.forEach((w,j)=>{
@@ -511,6 +516,7 @@ export function snapWordsToOnsets(onsets){
   });
 
   if(refined){ lyr.edited=true; rebuildTimed(); }
+  if(stats) stats.changedLines=refined;
   return refined;
 }
 

@@ -105,10 +105,10 @@ export function loadFile(file, opts){
   $('filename').textContent = file.name;
 
   let settled=false;
-  const tagsDone=()=>{
+  const tagsDone=(coverPending=false)=>{
     if(settled) return;
     settled=true;
-    if(token===loadToken) audio.dispatchEvent(new Event('vb:tagsdone'));
+    if(token===loadToken) audio.dispatchEvent(new CustomEvent('vb:tagsdone',{detail:{coverPending}}));
   };
 
   tagsLib.then(lib=>{
@@ -123,7 +123,7 @@ export function loadFile(file, opts){
         if(t.title)  state.title  = t.title;
         if(t.artist) state.artist = t.artist;
         syncMetaInputs();
-        tagsDone();                     // art decodes separately; don't wait on it
+        tagsDone(!!t.picture);           // art decodes separately; automation can await vb:artdone
         if(t.picture){
           const bytes = new Uint8Array(t.picture.data);
           const blob = new Blob([bytes],{type:t.picture.format});
@@ -134,8 +134,12 @@ export function loadFile(file, opts){
             if(token!==loadToken) return;
             state.tagArt = img;
             refreshArt();
+            audio.dispatchEvent(new Event('vb:artdone'));
           };
-          img.onerror = ()=>URL.revokeObjectURL(url);
+          img.onerror = ()=>{
+            URL.revokeObjectURL(url);
+            if(token===loadToken) audio.dispatchEvent(new Event('vb:artdone'));
+          };
           img.src = url;
         }
       },

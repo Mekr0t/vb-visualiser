@@ -1,0 +1,123 @@
+# Local video pipeline
+
+This is an optional Python runner around the existing browser app. The static
+site still works without Python or dependencies. Run commands from the repo root.
+
+## Install
+
+Python 3.11+ is required. On Windows PowerShell:
+
+```powershell
+python -m venv .venv
+.venv/Scripts/python -m pip install -r pipeline/requirements.txt
+.venv/Scripts/python -m playwright install chromium
+```
+
+On macOS/Linux use `.venv/bin/python` in place of `.venv/Scripts/python`.
+FFmpeg is taken from PATH when available, otherwise from the bundled
+`imageio-ffmpeg` wheel. No separate ffprobe installation is required.
+You can skip the Chromium download and pass `--browser-channel msedge` or
+`--browser-channel chrome` to use a browser already installed on your machine.
+
+## Try without an API key
+
+```powershell
+.venv/Scripts/python -m pipeline.run demo/track.wav --lyrics demo/track.lrc --no-ai --seconds 8
+```
+
+This analyses the track, estimates/snaps word timings, captures up to eight
+preview stills, records an eight-second excerpt, encodes MP4, checks the entire
+video, and samples frames from that MP4. A dedicated Chromium window opens;
+keep it visible during recording. Use `--headless` for unattended environments,
+and verify that rendering performance is sufficient there.
+
+`--no-ai` deliberately ends in `needs-a-look` with exit code 2, even if media
+checks pass. It does not pretend a subjective review took place. For just
+analysis use `--analyse-only`; for stills use `--preview-only`.
+
+## Director and Critic
+
+Set credentials in your environment, never in a checked-in file:
+
+```powershell
+$env:OPENAI_API_KEY = '<your API key>'
+$env:OPENAI_MODEL = '<vision model supporting Responses structured outputs>'
+.venv/Scripts/python -m pipeline.run 'song.mp3' --lyrics 'song.lrc' --cover 'cover.jpg'
+```
+
+The model is explicit: choose one available to your API account. Optionally use
+`--critic-model` or `OPENAI_CRITIC_MODEL` for a separate model. Director and Critic
+always use separate stateless calls, even when using the same model. Analysis,
+lyrics, metadata, cover art, and review frames are sent to OpenAI in AI mode;
+the source audio stays local. Requests use `store=False`.
+
+Responses use strict JSON schemas through the
+[Responses API](https://developers.openai.com/api/docs/guides/structured-outputs).
+Settings are additionally validated in JavaScript before any mutation. The
+Director's schema derives enums and numeric limits from the app, and exposes
+only creative settings. Custom palettes are currently available through an
+explicit settings file, rather than the Director schema.
+
+Other useful options:
+
+- `--title`, `--artist`: override embedded metadata.
+- `--settings settings.json`: validated starting settings; AI may revise them.
+- `--from 30 --seconds 15`: export a specific excerpt; omission exports the song.
+- `--instrumental`: explicitly waive lyric requirements and hide lyrics.
+- `--preview-rounds 1..3`: maximum total preview candidates per render attempt.
+- `--render-attempts 1..3`: maximum total full recordings; default 2.
+- `--min-onset-coverage 0.6`: required assignment fraction among estimated words.
+- `--output PATH`: parent directory for unique run folders; default `runs/`.
+
+## Review and failure behavior
+
+Each run includes `analysis.json`, `track.json`, `report.json`, and attempt
+folders with settings, preview frames, reviews, captures, MP4s and final frames.
+The report records the input audio hash, configuration, checks and status.
+Successful AI-reviewed MP4s are copied to `approved/video.mp4`. Any failure or
+skipped review creates `needs-a-look/report.json` and, if available,
+`needs-a-look/video.mp4`. No files are uploaded or published.
+
+The pipeline currently requires an explicit LRC file for vocal tracks. Missing
+or plain lyrics fail before rendering. Enhanced LRC word timings are preserved;
+estimated words can be snapped to onsets. Low onset coverage routes to human
+review rather than trying new visual settings. Coverage measures assignments,
+not correctness; the onset detector cannot prove the singer said a word there.
+
+Code checks duration, 1080x1920 dimensions, audible audio, near-black runs of
+100 ms or longer, and frozen runs of two seconds or longer by decoding the
+whole encoded video. Audio below -70 dB mean fails the audible check. These are
+conservative production gates; a deliberately static or unusually quiet video
+may require review. They do not prove exact audiovisual synchronization.
+
+The Critic scores legibility, mood and composition from 1 to 5; code requires
+all three to score at least 4. Stills include energy-rise candidates, the
+longest lyric line, and distributed moments. Previews use real playback with
+1.5 seconds of warm-up. They are appearance approximations: random particles,
+trails, waveform history and rotation will differ from a full take. The full
+take starts with fresh renderer state, and final review samples the encoded
+video. Motion taste and precise lyric synchronization need human review;
+short motion previews and deterministic offline rendering are future work.
+
+Media/lyric failures stop immediately because changing visual settings cannot
+reliably fix them. Subjective final-review failures may return to the Director,
+within the full-render cap. Exhausting preview rounds skips the expensive take.
+
+Exit codes: 0 analysed/preview-approved/approved; 2 needs human attention.
+
+## Tests
+
+```powershell
+node pipeline/test_settings.mjs
+.venv/Scripts/python -m unittest pipeline.test_pipeline
+.venv/Scripts/python -m unittest pipeline.test_browser
+```
+
+The existing `test.html` suite remains the regression check for browser code.
+
+## Next milestones
+
+- Deterministic time-driven previews and short motion review clips.
+- Optional LRCLIB lookup with track identity confirmation and timing diagnostics.
+- TikTok inbox upload after developer app/scope approval and account authorization.
+  The local pipeline deliberately stops at a reviewable MP4 in this version.

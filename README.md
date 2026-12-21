@@ -8,6 +8,10 @@ step — plain ES modules.
 
 ## Run it
 
+For automated audio analysis, Director/Critic review and local MP4 production,
+see [the optional Python pipeline](pipeline/README.md). The browser app below
+continues to run independently.
+
 ES modules don't load from `file://`, so serve the folder:
 
 ```bash

@@ -29,7 +29,10 @@ const KEYS=[
 
 const isHex=v=>typeof v==='string' && /^#[0-9a-f]{6}$/i.test(v);
 
-const num=(lo,hi)=>v=>typeof v==='number' && isFinite(v) && v>=lo && v<=hi;
+const num=(lo,hi)=>Object.assign(
+  v=>typeof v==='number' && isFinite(v) && v>=lo && v<=hi,
+  {schema:{type:'number',minimum:lo,maximum:hi}}
+);
 
 // Booleans are covered by the typeof check in loadPrefs; these are the ones
 // where the wrong value would break something rather than just look odd.
@@ -61,6 +64,41 @@ const VALID={
   fxVignette:    num(0,100),
   fxGrain:       num(0,100),
 };
+
+// Automation uses the same rules as persistence, but fails the entire patch.
+// Never partially apply a Director response or allow arbitrary state mutation.
+export function validateSettings(settings){
+  if(!settings || typeof settings!=='object' || Array.isArray(settings))
+    throw new TypeError('Settings must be an object');
+  const errors=[];
+  for(const [key,value] of Object.entries(settings)){
+    if(!KEYS.includes(key)) errors.push(`Unknown setting: ${key}`);
+    else if(typeof value!==typeof state[key] || (VALID[key] && !VALID[key](value)))
+      errors.push(`Invalid setting: ${key}`);
+  }
+  if(errors.length) throw new TypeError(errors.join('; '));
+  return settings;
+}
+
+export function applySettings(settings){
+  validateSettings(settings);
+  Object.assign(state,settings);
+}
+
+// A deliberately smaller creative surface than all persisted UI preferences.
+export function directorSchema(){
+  const enums={mode:MODES,theme:Object.keys(THEMES),lyrFont:Object.keys(LYRIC_FONTS),
+    lyrAnim:Object.keys(LYRIC_ANIMS)};
+  const keys=['mode','theme','lyrFont','lyrAnim','visualiser','flash','particles','shake',
+    'card','artBg','lyrics','sensV','bgDarkness','shakeIntensity','fxTrails','fxZoom',
+    'fxGlitch','fxVignette','fxGrain','lyrSize','lyrPos','lyrOutline','lyrColor',
+    'lyrThemeColor','lyrCaps'];
+  const properties=Object.fromEntries(keys.map(key=>[key,
+    enums[key] ? {type:'string',enum:enums[key].filter(v=>v!=='custom')} :
+    VALID[key]?.schema || (key==='lyrColor' ? {type:'string',pattern:'^#[0-9a-fA-F]{6}$'} :
+    {type:typeof state[key]})]));
+  return {type:'object',properties,required:keys,additionalProperties:false};
+}
 
 // Applies saved settings onto `state` before any UI wiring runs, so the
 // existing "force the DOM back in line with state" code picks them up for

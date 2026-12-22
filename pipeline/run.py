@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import hashlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 import mimetypes
 import os
 from pathlib import Path
@@ -14,7 +15,8 @@ import sys
 import threading
 from urllib.parse import urlparse
 
-from .media import analyse, moments, encode, mux_offline, check_video, extract_frames
+from .excerpt import find_excerpts, parse_lrc
+from .media import decode, analyse, moments, encode, mux_offline, check_video, extract_frames
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -97,8 +99,11 @@ def parser():
     p.add_argument('--preview-rounds', type=int, choices=range(1, 4), default=3)
     p.add_argument('--render-attempts', type=int, choices=range(1, 4), default=2)
     p.add_argument('--min-onset-coverage', type=float, default=0.6)
-    p.add_argument('--from', dest='start', type=float, default=0)
+    p.add_argument('--from', dest='start', type=float, help='Render start in seconds; default 0')
     p.add_argument('--seconds', type=float, help='Render a short excerpt for development')
+    p.add_argument('--excerpt', action='store_true', help='Pick the excerpt automatically and render only that')
+    p.add_argument('--excerpt-length', type=float, nargs=2, default=[15, 30], metavar=('MIN', 'MAX'),
+                   help='Excerpt candidate length in seconds; default 15 30')
     p.add_argument('--render', choices=('offline', 'realtime'), default='offline',
                    help='offline: deterministic frame stepping (default); realtime: MediaRecorder capture')
     p.add_argument('--seed', type=int, default=1, help='Random seed for offline effects')
@@ -115,6 +120,13 @@ def main(argv=None):
             parser().error(f'File does not exist: {path}')
     if not 0 <= args.min_onset_coverage <= 1:
         parser().error('--min-onset-coverage must be 0..1')
+    if args.excerpt and (args.start is not None or args.seconds is not None):
+        parser().error('--excerpt cannot be combined with --from or --seconds')
+    shortest, longest = args.excerpt_length
+    if not (0 < shortest <= longest and math.isfinite(longest)):
+        parser().error('--excerpt-length needs 0 < MIN <= MAX')
+    if args.start is None:
+        args.start = 0
     if not args.analyse_only and not args.no_ai and (not args.model or not os.getenv('OPENAI_API_KEY')):
         parser().error('Set OPENAI_API_KEY and --model (or OPENAI_MODEL), or use --no-ai')
     run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S') + '-' + os.urandom(3).hex()
@@ -130,9 +142,19 @@ def main(argv=None):
         with args.song.open('rb') as source:
             report['song_sha256'] = hashlib.file_digest(source, 'sha256').hexdigest()
         print('Analysing audio...', flush=True)
-        analysis = analyse(args.song)
+        audio = decode(args.song)
+        analysis = analyse(args.song, audio)
+        lines = []
+        if args.lyrics and not args.instrumental:
+            lines = parse_lrc(args.lyrics.read_text(encoding='utf-8-sig', errors='replace'))
+        analysis['excerpts'] = find_excerpts(*audio, analysis, lines, shortest, longest)
         write_json(folder / 'analysis.json', analysis)
         end = min(analysis['duration'], args.start + args.seconds) if args.seconds else analysis['duration']
+        if args.excerpt:
+            chosen = report['excerpt'] = analysis['excerpts'][0]
+            args.start, end = chosen['start'], chosen['end']
+            report['configuration'].update(start=args.start, seconds=end-args.start)
+            print(f"Excerpt {args.start:.1f}-{end:.1f}s ({chosen['kind']})", flush=True)
         if not 0 <= args.start < end or (args.seconds is not None and args.seconds <= 0):
             raise ValueError('Render range must have positive duration within the song')
         if args.analyse_only:

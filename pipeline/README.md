@@ -34,6 +34,32 @@ dedicated Chromium window opens; `--headless` works for unattended environments.
 checks pass. It does not pretend a subjective review took place. For just
 analysis use `--analyse-only`; for stills use `--preview-only`.
 
+## Automatic excerpt
+
+```powershell
+.venv/Scripts/python -m pipeline.run 'song.mp3' --lyrics 'song.lrc' --analyse-only
+.venv/Scripts/python -m pipeline.run 'song.mp3' --lyrics 'song.lrc' --excerpt --no-ai
+```
+
+Every run writes up to three ranked, clearly different candidates to
+`excerpts` in `analysis.json`, each with `start`, `end`, `score`, `kind`
+(`chorus`, `drop` or `energy`) and the component scores in `reasons`, so
+`--analyse-only` shows them without rendering. `--excerpt` renders the first
+one and records it as `excerpt` in `report.json`; it cannot be combined with
+`--from` or `--seconds`. To use another candidate, pass its values to `--from`
+and `--seconds` (`end - start`). `--excerpt-length MIN MAX` sets the length in
+seconds, default 15 30.
+
+This is a heuristic, not proof that it found the chorus or the drop; listen
+before posting. It combines repeated lyric lines, repeated harmony and timbre,
+loudness relative to the song, energy rises, and penalties for silence and long
+unsung stretches. Lyric edges are inferred: LRC gives line starts only, so a
+line is assumed to last until the next timestamp, capped by its word count.
+A held note can outlast that guess. If no window of the requested length avoids
+every line, the length wins and `reasons.cuts_no_line` is `false`. Without
+lyrics (or with `--instrumental`) the choice rests on audio alone and is
+noticeably less reliable.
+
 ## Render modes
 
 `--render offline` (default) steps through the take frame by frame at 30 fps.

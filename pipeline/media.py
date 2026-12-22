@@ -32,8 +32,9 @@ def decode(path, rate=22050):
     return samples, rate
 
 
-def analyse(path):
-    samples, rate = decode(path)
+def analyse(path, audio=None):
+    """audio: an already decoded (samples, rate) of the same file."""
+    samples, rate = audio or decode(path)
     duration = len(samples) / rate
     # FFT windows at 20 Hz; aggregate to half-second bins for the Director.
     hop, size = rate // 20, 2048

@@ -3,6 +3,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -12,11 +13,11 @@ from urllib.request import urlopen
 import numpy as np
 import yaml
 
-from . import lrclib
+from . import lrclib, styles
 from .excerpt import find_excerpts, parse_lrc
 from .media import analyse, check_video, moments, run
 from .review import critique
-from .run import main, parser, resolve_lyrics, server
+from .run import main, parser, render_variants, resolve_lyrics, server
 
 RATE = 22050
 CHORUSES = ((24, 40), (56, 72))
@@ -272,8 +273,23 @@ class PipelineTests(unittest.TestCase):
     def test_server_does_not_expose_private_project_files(self):
         with server({}) as origin:
             with urlopen(origin + '/automation.html') as response:
-                self.assertIn(b'js/automation.js', response.read())
-            for route in ('/.git/config', '/.env', '/pipeline/run.py', '/js/../.git/config'):
+                content = response.read().decode()
+            self.assertIn('js/automation.js', content)
+            self.assertIn('href="fonts/fonts.css"', content)
+            self.assertNotIn('fonts.googleapis', content)
+            self.assertNotIn('fonts.gstatic', content)
+            with urlopen(origin + '/fonts/fonts.css') as sheet:
+                css = sheet.read().decode()
+            self.assertNotIn('https:', css)
+            files = re.findall(r'url\(([^)]+)\)', css)
+            self.assertEqual(len(files), 12)
+            for name in files:
+                with urlopen(f'{origin}/fonts/{name}') as font:
+                    self.assertEqual(font.headers['Content-Type'], 'font/woff2')
+                    self.assertEqual(font.read(4), b'wOF2')
+            for route in ('/.git/config', '/.env', '/pipeline/run.py', '/js/../.git/config',
+                          '/fonts/../run.py', '/fonts/../../.git/config', '/fonts/LICENSE-anton.txt',
+                          '/fonts/', '/pipeline/fonts/fonts.css'):
                 with self.assertRaises(HTTPError) as caught:
                     urlopen(origin + route)
                 caught.exception.close()
@@ -349,6 +365,124 @@ class PipelineTests(unittest.TestCase):
             report = json.loads((folder / 'report.json').read_text(encoding='utf-8'))
             self.assertEqual(report['excerpt'], chosen)
             self.assertEqual(report['configuration']['start'], chosen['start'])
+
+
+class StyleTests(unittest.TestCase):
+    TRACK = dict(cover=True, title='Kite', lyrics=True, words=True)
+
+    def level(self, loudness, hz):
+        t = np.arange(4*RATE) / RATE
+        samples = (loudness*np.sin(2*np.pi*hz*t)).astype(np.float32)
+        return styles.intensity(samples, RATE, analyse(None, (samples, RATE)), 0, 4)['intensity']
+
+    def names(self, count, level, **changes):
+        return [p['name'] for p in styles.pick(count, level, **dict(self.TRACK, **changes))]
+
+    def test_intensity_orders_the_styles(self):
+        loud, quiet = self.level(0.8, 3500), self.level(0.03, 500)
+        self.assertGreater(loud, 0.85)
+        self.assertLess(quiet, 0.15)
+        silent = np.zeros(RATE, dtype=np.float32)
+        self.assertEqual(styles.intensity(silent, RATE, analyse(None, (silent, RATE)), 0, 1)['intensity'], 0)
+        self.assertTrue(set(self.names(2, loud)) <= {'impact', 'kinetic', 'glitch'}, self.names(2, loud))
+        self.assertEqual(set(self.names(2, quiet)), {'wave', 'minimal'})
+        self.assertEqual(self.names(5, loud), self.names(5, loud))
+
+    def test_picks_are_diverse(self):
+        picks = styles.pick(3, 0.9, **self.TRACK)
+        for key in ('mode', 'lyrAnim'):
+            values = {styles._traits(p['settings'])[key] for p in picks}
+            self.assertEqual(len(values), 3, key)
+        # By fit alone glitch would be third; it shares a theme and an animation.
+        self.assertNotIn('glitch', [p['name'] for p in picks])
+        self.assertGreater(styles.fit('glitch', 0.9), styles.fit(picks[2]['name'], 0.9))
+
+    def test_requirements(self):
+        self.assertNotIn('minimal', self.names(8, 0.1, cover=False))
+        self.assertNotIn('poster', self.names(8, 0.5, title='Thirteen char'))
+        self.assertIn('poster', self.names(8, 0.5, title='Twelve chars'))
+        instrumental = self.names(8, 0.9, lyrics=False, words=False)
+        self.assertNotIn('kinetic', instrumental)
+        self.assertNotIn('minimal', instrumental)
+        self.assertIn('impact', instrumental)
+        self.assertEqual(self.names(8, 0.5, words=False), ['vinyl'])
+        picks, skipped = styles.named(['minimal', 'neon'], 0.5, **dict(self.TRACK, cover=False))
+        self.assertEqual(([p['name'] for p in picks], list(skipped)), (['neon'], ['minimal']))
+
+    def test_settings_are_complete_and_scaled(self):
+        for name in styles.STYLES:
+            for cover in (False, True):
+                for level in (None, 0, 0.5, 1):
+                    result = styles.settings(name, level, cover)
+                    self.assertEqual(set(result), set(styles.BASE), name)
+                    self.assertTrue(result['theme'] != 'auto' or cover, name)
+        base = styles.settings('glitch')
+        low, high = styles.settings('glitch', 0.1), styles.settings('glitch', 1)
+        self.assertEqual((low['fxGlitch'], high['fxGlitch']), (60, 92))
+        self.assertFalse(low['shake'] or low['flash'])
+        self.assertTrue(high['shake'] and high['flash'])
+        for key in ('lyrFont', 'lyrSize', 'lyrPos', 'lyrOutline'):
+            self.assertEqual((low[key], high[key]), (base[key], base[key]))
+        self.assertEqual(styles.settings('wave', 0.5, True)['theme'], 'auto')
+        self.assertEqual(styles.settings('impact', 0.5, True)['theme'], 'ember')
+
+    def test_cli_errors(self):
+        with tempfile.TemporaryDirectory() as temp:
+            song = Path(temp) / 'a.wav'
+            song.write_bytes(b'x')
+            settings = Path(temp) / 's.json'
+            settings.write_text('{}')
+            for extra, message in (
+                    (['--variants', '0'], 'invalid choice'), (['--variants', '6'], 'invalid choice'),
+                    (['--styles', 'impact,nope'], 'unknown style: nope'),
+                    (['--styles', 'neon,neon'], 'distinct'), (['--styles', ','], 'distinct'),
+                    (['--variants', '2', '--styles', 'neon'], 'must match'),
+                    (['--variants', '2', '--settings', str(settings)], 'combined with --settings'),
+                    (['--variants', '2', '--preview-only'], 'combined with --preview-only'),
+                    (['--styles', 'neon', '--render', 'realtime'], 'combined with --render realtime')):
+                errors = io.StringIO()
+                with redirect_stderr(errors), self.assertRaises(SystemExit):
+                    main([str(song), '--no-ai', '--output', temp, *extra])
+                self.assertIn(message, errors.getvalue())
+            self.assertEqual(list(Path(temp).glob('*/report.json')), [])
+
+    def test_one_failed_variant_keeps_the_others(self):
+        def capture(page, args, end, settings, folder, video, entry, report):
+            if folder.name.startswith('2-'):
+                raise RuntimeError('encoder broke')
+            video.write_bytes(b'mp4')
+            raw = folder / 'capture.h264'
+            raw.write_bytes(b'raw')
+            return raw
+        with tempfile.TemporaryDirectory() as temp, \
+                patch('pipeline.run.capture', side_effect=capture), \
+                patch('pipeline.run.check_video', return_value={'passed': True}), \
+                patch('pipeline.run.extract_frames', return_value=[]), \
+                patch('pipeline.run.load_track') as reload, \
+                patch('pipeline.run.overview_sheet') as sheet:
+            folder = Path(temp)
+            args = parser().parse_args(['a.wav', '--styles', 'impact,neon,vinyl'])
+            args.start = 0
+            report = {'intensity': {'intensity': 0.8}, 'warnings': []}
+            output = io.StringIO()
+            with redirect_stdout(output):
+                code = render_variants(Mock(), Mock(), args, 10, folder, report, {},
+                                       {'lyrics': []}, self.TRACK, [])
+            self.assertEqual((code, report['status']), (2, 'needs-a-look'))
+            self.assertEqual([v['passed'] for v in report['variants']], [True, False, True])
+            self.assertIn('encoder broke', report['variants'][1]['error'])
+            self.assertIn('2-neon: render failed (RuntimeError: encoder broke)', output.getvalue())
+            self.assertEqual([label for label, _ in sheet.call_args.args[1]],
+                             ['1-impact', '2-neon   render failed', '3-vinyl'])
+            reload.assert_called_once()
+            self.assertTrue((folder / 'variants' / '3-vinyl' / 'video.mp4').is_file())
+            self.assertFalse(list(folder.rglob('*.h264')))
+            args.styles = ['impact']
+            (folder / 'again').mkdir()
+            with redirect_stdout(io.StringIO()):
+                code = render_variants(Mock(), Mock(), args, 10, folder / 'again', report, {},
+                                       {'lyrics': []}, self.TRACK, [])
+            self.assertEqual((code, report['status']), (0, 'variants-ready'))
 
 
 if __name__ == '__main__':

@@ -80,7 +80,9 @@ function drained(encoder){
   });
 }
 
-async function renderOffline({from=0,to=audio.duration,fps=30,seed=1,encode=true,hashFrames=false}={}){
+// `warmup` seconds before `from` are drawn but neither encoded nor hashed.
+async function renderOffline({from=0,to=audio.duration,fps=30,seed=1,warmup=0,encode=true,
+    hashFrames=false}={}){
   if(!(fps>0 && fps<=60)) throw new Error('fps must be in 1..60');
   const total=Math.round((to-from)*fps);
   if(!(from>=0 && total>0)) throw new Error('Render range must have positive duration');
@@ -90,7 +92,8 @@ async function renderOffline({from=0,to=audio.duration,fps=30,seed=1,encode=true
   const video=encode?await createEncoder(fps,chunks):null;
   let session;
   try{
-    session=await beginOffline({from,fps,seed});
+    session=await beginOffline({from,fps,seed,warmup});
+    for(let i=-session.warmFrames;i<0;i++) await session.frame(i);
     for(let i=0;i<total;i++){
       await session.frame(i);
       if(hashFrames) hashes.push(await hashCanvas(canvas));
@@ -110,7 +113,8 @@ async function renderOffline({from=0,to=audio.duration,fps=30,seed=1,encode=true
     session?.end();
     if(video && video.encoder.state!=='closed') video.encoder.close();
   }
-  const stats={frames:total, fps, wallSeconds:(performance.now()-started)/1000,
+  const stats={frames:total, fps, warmupFrames:session.warmFrames, font:session.font,
+    wallSeconds:(performance.now()-started)/1000,
     bytes:chunks.reduce((n,c)=>n+c.length,0)};
   console.log(`Offline render: ${total} frames in ${stats.wallSeconds.toFixed(1)} s`);
   if(hashFrames) stats.hashes=hashes;

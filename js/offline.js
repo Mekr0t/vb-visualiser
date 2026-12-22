@@ -11,6 +11,7 @@ import { audio, graph, ensureAudioGraph } from './audio.js';
 import { clock, mulberry32 } from './clock.js';
 import { renderFrame, resetRenderState, startRenderLoop, stopRenderLoop } from './render.js';
 import { video, videoReady } from './videobg.js';
+import { lyr } from './lyrics.js';
 
 /* ---------------- analyser emulation ---------------- */
 
@@ -102,20 +103,34 @@ async function decodeMono(file){
 
 /* ---------------- session ---------------- */
 
+// Every character the take can draw, in both cases, without repeats. A web font
+// is split by unicode range, and only the files the text needs get loaded.
+function takeText(){
+  const text=[...lyr.lines.map(l=>l.text), state.title, state.artist, state.wmText].join(' ');
+  return Array.from(new Set(text+text.toUpperCase()+text.toLowerCase()+' 0123456789:\u2026')).join('');
+}
+
 // A web font arriving halfway through a take would change the text mid-video,
-// and between two takes would make them differ.
+// and between two takes would make them differ. Returns whether the lyric font
+// is really there, as {family, loaded}: otherwise a fallback face is drawn.
 async function loadFonts(){
   const lyric=LYRIC_FONTS[state.lyrFont]||LYRIC_FONTS.grotesk;
-  const wanted=[
-    '500 32px "Space Grotesk"', '700 46px "Space Grotesk"',
-    `${lyric.active} 54px ${lyric.stack}`, `${lyric.ghost} 34px ${lyric.stack}`
-  ];
+  const text=takeText();
+  const styled=[`${lyric.active} 54px ${lyric.stack}`, `${lyric.ghost} 34px ${lyric.stack}`];
+  const wanted=['500 32px "Space Grotesk"', '700 46px "Space Grotesk"', ...styled];
   let timer;
   await Promise.race([
-    Promise.allSettled(wanted.map(f=>document.fonts.load(f))).then(()=>document.fonts.ready),
+    Promise.allSettled(wanted.map(f=>document.fonts.load(f,text))).then(()=>document.fonts.ready),
     new Promise(resolve=>{ timer=setTimeout(resolve,8000); })
   ]);
   clearTimeout(timer);
+  const quoted=lyric.stack.match(/^"([^"]+)"/);
+  if(!quoted) return {family:'system-ui', loaded:true};
+  const family=quoted[1];
+  // check() alone is true for a family nobody declared.
+  const declared=[...document.fonts].some(f=>
+    f.family.replace(/["']/g,'')===family && f.status==='loaded');
+  return {family, loaded:declared && styled.every(f=>document.fonts.check(f,text))};
 }
 
 function seekVideo(t){
@@ -133,24 +148,31 @@ function seekVideo(t){
 
 let busy=false;
 
-/* Puts the renderer into offline mode. Returns {frame(i), end()}; frame(i)
-   draws the canvas for track time from + i/fps. end() must always be called. */
-export async function beginOffline({from=0, fps=30, seed=1}={}){
+/* Puts the renderer into offline mode. Returns {frame(i), end(), warmFrames,
+   font}; frame(i) draws the canvas for track time from + i/fps. end() must
+   always be called.
+
+   `warmup` seconds (as far as the track start allows) lead up to `from`, so
+   history such as the scrolling waveform and trails is not empty there. The
+   caller draws them as frame(-warmFrames) .. frame(-1), in order. */
+export async function beginOffline({from=0, fps=30, seed=1, warmup=0}={}){
   if(busy) throw new Error('An offline render is already running');
   if(!state.hasTrack || !state.audioFile) throw new Error('Load a track first');
+  if(!(warmup>=0)) throw new Error('warmup must be zero or more seconds');
+  const warmFrames=Math.floor(Math.min(warmup,from)*fps+1e-6);
   busy=true;
-  let audioData;
+  let audioData, font;
   try{
     ensureAudioGraph();
     audioData=await decodeMono(state.audioFile);
-    await loadFonts();
+    font=await loadFonts();
   }catch(error){ busy=false; throw error; }
 
   const wasRunning=stopRenderLoop();
   audio.pause();
   if(state.videoBg) video.pause();
 
-  Object.assign(clock,{offline:true, media:from, wall:0, step:60/fps,
+  Object.assign(clock,{offline:true, media:from-warmFrames/fps, wall:0, step:60/fps,
     random:mulberry32(seed)});
   const config=node=>({fftSize:node.fftSize,
     minDb:node.minDecibels, maxDb:node.maxDecibels});
@@ -165,13 +187,15 @@ export async function beginOffline({from=0, fps=30, seed=1}={}){
   resetRenderState();
 
   return {
+    warmFrames, font,
     async frame(i){
       clock.media=from+i/fps;
-      clock.wall=i*1000/fps;
+      clock.wall=(i+warmFrames)*1000/fps;
       if(videoReady() && video.duration>0){
         // Where a live take would be: seeked to the in point, then playing at
         // the chosen rate. At rate 1 this is media time mod duration.
-        await seekVideo((from+(clock.media-from)*state.vidRate)%video.duration);
+        const at=(from+(clock.media-from)*state.vidRate)%video.duration;
+        await seekVideo(at<0 ? at+video.duration : at);
       }
       renderFrame(clock.wall);
     },

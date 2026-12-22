@@ -34,6 +34,73 @@ dedicated Chromium window opens; `--headless` works for unattended environments.
 checks pass. It does not pretend a subjective review took place. For just
 analysis use `--analyse-only`; for stills use `--preview-only`.
 
+## Style variants
+
+```powershell
+.venv/Scripts/python -m pipeline.run 'song.mp3' --lyrics 'song.lrc' --excerpt --variants 3 --headless
+.venv/Scripts/python -m pipeline.run 'song.mp3' --lyrics 'song.lrc' --excerpt --styles wave,vinyl,minimal --cover 'cover.jpg'
+```
+
+`--variants N` (1..5) renders the same excerpt in N clearly different styles so
+you can pick one. No model is called and no API key is needed. It works with
+`--excerpt`, `--from`/`--seconds` and the whole song, and cannot be combined
+with `--settings`, `--preview-only` or `--render realtime`. No real-time
+previews are captured.
+
+The run folder gets `variants/1-<style>/` (`video.mp4`, `settings.json`,
+`hard-checks.json`, sampled `frames/`) and `variants/overview.jpg`: one row per
+variant, four frames each at the same song times. `report.json` records
+`intensity` and, under `variants`, every pick with its settings, score and
+reasons. To reuse a look, pass its `settings.json` to `--settings`.
+
+| Style | Look | Preferred intensity | Needs |
+| --- | --- | --- | --- |
+| `impact` | ember bars, huge popping words, shake and flash | 0.65-1.0 | |
+| `neon` | neon ring with long trails, spotlit words | 0.5-0.85 | |
+| `kinetic` | one giant word at a time, no visualiser | 0.7-1.0 | word-timed lyrics |
+| `vinyl` | spinning cover disc with a song card, karaoke sweep | 0.2-0.55 | |
+| `wave` | scrolling waveform, serif words fading in | 0.0-0.4 | |
+| `poster` | the title as huge spectrum-filled type | 0.35-0.7 | title of at most 12 characters |
+| `minimal` | blurred cover background, serif words only | 0.0-0.4 | cover art and word-timed lyrics |
+| `glitch` | neon waveform with glitch slices and shake | 0.65-1.0 | |
+
+With cover art `vinyl`, `wave` and `minimal` take their colours from it; the
+others keep their own palette so variants stay apart. All styles but `vinyl`
+animate single words, so they are left out if shown lyrics have no word timings
+(estimated timings count). With `--instrumental` only `kinetic` and `minimal`
+drop out. Cover art may be `--cover` or embedded in the file.
+
+How the styles are chosen (a heuristic, not a judgement of the song):
+
+- Intensity 0..1 describes the rendered range only: 65 % loudness (-24 dBFS is
+  0, -10 is 1) and 35 % spectral brightness (1000 Hz is 0, 3500 Hz is 1).
+  Tempo and rhythmic punch are not used.
+- Each style scores highest in its preferred range. Picks are made one at a
+  time, with a penalty for repeating a visual mode (0.2), theme (0.15) or lyric
+  animation (0.15). The same input gives the same picks.
+- Glitch, zoom, shake and trails are scaled from 0.7x to 1.15x with intensity.
+  Below 0.3, flash and shake are off. Font, size, position and outline are never
+  changed.
+
+`--styles a,b` renders exactly the named styles (this implies variant mode). A
+name the track cannot use is skipped with a warning; if none is left the run
+fails. An unknown name is a command-line error.
+
+A variant that fails to render is recorded and the others still run. The status
+is `variants-ready` (exit 0) when every rendered variant passed the video
+checks, otherwise `needs-a-look` (exit 2). It is never `approved`.
+
+`--no-ai` without `--settings` also uses the best-ranked style.
+
+## Fonts
+
+The pipeline serves Anton, Bebas Neue, Playfair Display and Space Grotesk
+(latin and latin-ext) from `pipeline/fonts/`, so renders do not depend on
+Google Fonts. All four are under the SIL Open Font License 1.1; the licence
+texts are next to the files. If the lyric font still fails to load, the report
+and console say so (`render.font`). The website itself still loads Google
+Fonts.
+
 ## Lyrics and LRCLIB
 
 The first source that applies is used:
@@ -110,6 +177,11 @@ effects used; `report.json` records `render.wall_seconds`.
 It needs a browser whose WebCodecs can encode 1080x1920 H.264. It fails with an
 explicit error otherwise; use another `--browser-channel` or `--render realtime`.
 
+An excerpt starting mid-song would begin with an empty waveform and no trails.
+The pipeline therefore draws, without encoding, the 9 seconds before the start
+for the `wave` mode and 1 second otherwise, as far as the song allows. The
+first encoded frame and the audio still start exactly at `--from`.
+
 What is still approximate, compared with watching the app play:
 
 - The analyser emulation follows the Web Audio processing steps but is not
@@ -119,7 +191,7 @@ What is still approximate, compared with watching the app play:
 - A video background is seeked for every frame, which is slow, and its frame
   accuracy depends on the browser's decoder.
 - Identical frames are not promised across different GPUs, drivers, browser
-  versions or audio output sample rates. Web fonts that fail to load fall back,
+  versions or audio output sample rates. A font that fails to load falls back,
   which changes the text.
 
 `--render realtime` is the previous path: MediaRecorder captures real playback
@@ -127,7 +199,7 @@ and ffmpeg re-encodes it. Keep the window visible while it records. Rendering is
 not repeatable there.
 
 The page function is also usable directly from `automation.html`:
-`pipeline.renderOffline({from, to, fps, seed})` downloads `offline.h264`;
+`pipeline.renderOffline({from, to, fps, seed, warmup})` downloads `offline.h264`;
 add `encode:false, hashFrames:true` to get per-frame pixel hashes instead.
 
 ## Director and Critic
@@ -205,7 +277,8 @@ Media/lyric failures stop immediately because changing visual settings cannot
 reliably fix them. Subjective final-review failures may return to the Director,
 within the full-render cap. Exhausting preview rounds skips the expensive take.
 
-Exit codes: 0 analysed/preview-approved/approved; 2 needs human attention.
+Exit codes: 0 analysed/preview-approved/approved/variants-ready; 2 needs human
+attention (also the command-line errors).
 
 ## Tests
 
@@ -217,7 +290,8 @@ node pipeline/test_settings.mjs
 
 The existing `test.html` suite remains the regression check for browser code.
 `test_browser` runs it and also renders the demo track offline several times to
-check that the frame hashes repeat. Without Playwright's Chromium, set
+check that the frame hashes repeat, that warm-up and earlier variants do not
+change a take, and that the bundled fonts load. Without Playwright's Chromium, set
 `PIPELINE_BROWSER_CHANNEL=msedge` (or `chrome`).
 
 ## Next milestones

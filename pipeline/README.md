@@ -34,6 +34,40 @@ dedicated Chromium window opens; `--headless` works for unattended environments.
 checks pass. It does not pretend a subjective review took place. For just
 analysis use `--analyse-only`; for stills use `--preview-only`.
 
+## Lyrics and LRCLIB
+
+The first source that applies is used:
+
+1. `--instrumental`: no lyrics and no lookup.
+2. A `--lyrics` file already word-timed on most lines: kept as is, no lookup.
+3. A word-timed record from [lrclib.net](https://lrclib.net) that passes
+   verification against the audio.
+4. Your `--lyrics` file.
+5. Without `--lyrics`: LRCLIB line-synced lyrics of the matching record with the
+   closest duration. Their timing is **unverified** (the report says so) and
+   words are estimated as usual. With no match either, the lyric gate fails.
+
+The lookup needs a title and artist: `--title`/`--artist`, else the audio
+file's tags, else an `Artist - Title` filename. Otherwise it is skipped. A
+record must match title and artist (ignoring case, punctuation and feat. or
+remaster suffixes), be within 3 s of the audio's length and, if you gave
+`--lyrics`, have similar text. Its word starts are then compared with where new
+sound appears in the voice band; it is accepted only if they fit clearly better
+than the same timings moved anywhere from 0.3 to 5 s, and a correction of at
+most 0.2 s is applied.
+
+The lyrics actually used are saved as `lyrics.lrc` in the run folder.
+`lyrics_source` in `report.json` records the source, record id, score `z`,
+shift, why other records were rejected, and why a lookup was skipped.
+
+**Privacy:** the lookup sends the title and artist to lrclib.net. Audio and your
+lyrics file are not sent. `--no-lrclib` turns the lookup off; network errors
+only cause a fallback.
+
+**Limits:** the verification thresholds were tuned on one song. Accepted means
+the timings fit the audio's onsets, not that they are proven correct; a dense
+or very steady mix can mislead it in either direction. Listen before posting.
+
 ## Automatic excerpt
 
 ```powershell
@@ -58,7 +92,7 @@ line is assumed to last until the next timestamp, capped by its word count.
 A held note can outlast that guess. If no window of the requested length avoids
 every line, the length wins and `reasons.cuts_no_line` is `false`. Without
 lyrics (or with `--instrumental`) the choice rests on audio alone and is
-noticeably less reliable.
+noticeably less reliable, and `cuts_no_line` is `null`.
 
 ## Render modes
 
@@ -122,6 +156,7 @@ explicit settings file, rather than the Director schema.
 Other useful options:
 
 - `--title`, `--artist`: override embedded metadata.
+- `--no-lrclib`: do not look lyrics up on lrclib.net.
 - `--settings settings.json`: validated starting settings; AI may revise them.
 - `--from 30 --seconds 15`: export a specific excerpt; omission exports the song.
 - `--instrumental`: explicitly waive lyric requirements and hide lyrics.
@@ -141,11 +176,14 @@ Successful AI-reviewed MP4s are copied to `approved/video.mp4`. Any failure or
 skipped review creates `needs-a-look/report.json` and, if available,
 `needs-a-look/video.mp4`. No files are uploaded or published.
 
-The pipeline currently requires an explicit LRC file for vocal tracks. Missing
-or plain lyrics fail before rendering. Enhanced LRC word timings are preserved;
-estimated words can be snapped to onsets. Low onset coverage routes to human
-review rather than trying new visual settings. Coverage measures assignments,
-not correctness; the onset detector cannot prove the singer said a word there.
+Vocal tracks need synced lyrics, from `--lyrics` or LRCLIB. Missing or plain
+lyrics fail before rendering. Enhanced LRC word timings are preserved;
+estimated words can be snapped to onsets. The `onset_coverage` check is the
+share of words that are either timed by the lyrics or estimated and assigned
+to an onset (`word_timing` in the report has the counts); low coverage routes
+to human review rather than trying new visual settings. It measures
+assignments, not correctness; the onset detector cannot prove the singer said a
+word there.
 
 Code checks duration, 1080x1920 dimensions, audible audio, near-black runs of
 100 ms or longer, and frozen runs of two seconds or longer by decoding the
@@ -185,6 +223,6 @@ check that the frame hashes repeat. Without Playwright's Chromium, set
 ## Next milestones
 
 - Previews on the offline renderer (they are still real playback) and short motion review clips.
-- Optional LRCLIB lookup with track identity confirmation and timing diagnostics.
+- Tune the LRCLIB verification on more songs.
 - TikTok inbox upload after developer app/scope approval and account authorization.
   The local pipeline deliberately stops at a reviewable MP4 in this version.

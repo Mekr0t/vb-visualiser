@@ -5,16 +5,18 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
-from urllib.error import HTTPError
+from unittest.mock import Mock, patch
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 import numpy as np
+import yaml
 
+from . import lrclib
 from .excerpt import find_excerpts, parse_lrc
 from .media import analyse, check_video, moments, run
 from .review import critique
-from .run import main, server
+from .run import main, parser, resolve_lyrics, server
 
 RATE = 22050
 CHORUSES = ((24, 40), (56, 72))
@@ -47,7 +49,199 @@ def chorus_share(candidate):
     return covered / (candidate['end'] - candidate['start'])
 
 
+def sung_song(seconds=60):
+    """A short tone burst at the start of every made-up word, at irregular times."""
+    starts = 3 + np.cumsum(np.random.default_rng(1).uniform(0.25, 1.1, 60))
+    starts = np.round(starts[starts < seconds - 6], 3)
+    samples = np.zeros(seconds*lrclib.RATE, dtype=np.float32)
+    t = np.arange(int(0.12*lrclib.RATE)) / lrclib.RATE
+    burst = (np.sin(2*np.pi*900*t) * np.exp(-18*t)).astype(np.float32)
+    for start in starts:
+        i = int(start*lrclib.RATE)
+        samples[i:i+len(burst)] += burst
+    return samples, [float(s) for s in starts]
+
+
+def record(starts, record_id=1, title='Paper Lanterns', artist='The Examples', duration=60, **extra):
+    words = [f'word{i} ' for i in range(len(starts))]
+    lines = [{'text': ''.join(words[i:i+6]).strip(), 'start_ms': round(starts[i]*1000),
+              'words': [{'text': w, 'start_ms': round(s*1000)}
+                        for w, s in zip(words[i:i+6], starts[i:i+6])]}
+             for i in range(0, len(starts), 6)]
+    return dict({'id': record_id, 'trackName': title, 'artistName': artist, 'duration': duration,
+                 'instrumental': False, 'syncedLyrics': '[00:03.00] made up line',
+                 'lyricsfile': yaml.safe_dump({'version': '1.0', 'lines': lines})}, **extra)
+
+
+def response(records):
+    reply = Mock()
+    reply.__enter__ = Mock(return_value=io.BytesIO(json.dumps(records).encode()))
+    reply.__exit__ = Mock(return_value=False)
+    return reply
+
+
+class LyricsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.samples, cls.starts = sung_song()
+        cls.curve = lrclib.novelty(cls.samples)
+
+    def setUp(self):
+        # No test may reach the network.
+        self.urlopen = patch.object(lrclib, 'urlopen', side_effect=URLError('offline')).start()
+        self.addCleanup(patch.stopall)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.song = self.temp / 'The Examples - Paper Lanterns.wav'
+        pcm = self.temp / 'song.f32'
+        pcm.write_bytes(self.samples.tobytes())
+        run(['-y', '-f', 'f32le', '-ar', lrclib.RATE, '-ac', '1', '-i', pcm, self.song])
+
+    def resolve(self, *extra, duration=60):
+        return resolve_lyrics(parser().parse_args([str(self.song), *map(str, extra)]), duration)
+
+    def serve(self, *records):
+        self.urlopen.side_effect = lambda *a, **k: response(list(records))
+
+    def own(self, text):
+        path = self.temp / 'own.lrc'
+        path.write_text(text, encoding='utf-8')
+        return path
+
+    def line_lrc(self):
+        return ''.join(f"[00:{self.starts[i]:06.3f}] " + ' '.join(f'word{j}' for j in range(i, i+6)) + '\n'
+                       for i in range(0, 36, 6))
+
+    def test_parsing_rejects_malformed_input(self):
+        for source in (None, '', ': [', 'just text', 'lines: 3', 'lines: [1]',
+                       'lines: [{text: a}]', 'lines: [{text: a, start_ms: -1}]',
+                       'lines: [{text: a, start_ms: true}]', 'lines: [{text: a, start_ms: .nan}]',
+                       'lines: [{text: a, start_ms: 1, words: 5}]',
+                       'lines: [{text: a, start_ms: 1, words: [x]}]',
+                       'lines: [{text: a, start_ms: 1, words: [{text: a}]}]',
+                       '!!python/object/apply:os.getcwd []', 'lines: !!bool foo', 'lines: !!int zz', '[' * 5000):
+            with self.assertRaises(ValueError, msg=str(source)[:60]):
+                lrclib.parse_lyricsfile(source, 60)
+
+    def test_lrc_output_round_trip(self):
+        source = yaml.safe_dump({'lines': [
+            {'text': 'ignored', 'start_ms': 1000, 'end_ms': 2000, 'words': [
+                {'text': 'blue ', 'start_ms': 1000}, {'text': '[00:09.00]kite', 'start_ms': 900}]},
+            {'text': 'line only', 'start_ms': 12000},
+            {'text': 'last', 'start_ms': 59990, 'end_ms': 63000}]})
+        text = lrclib.to_lrc(lrclib.parse_lyricsfile(source, 60), -0.08, 60)
+        self.assertEqual(text.splitlines(), [
+            '[00:00.920]<00:00.920>blue <00:00.920>kite', '[00:01.920]',
+            '[00:11.920]line only', '[00:59.910]last', '[00:59.950]'])
+        lines = parse_lrc(text)
+        self.assertEqual([line['text'] for line in lines], ['blue kite', '', 'line only', 'last', ''])
+        self.assertEqual([line['time'] for line in lines], sorted(line['time'] for line in lines))
+        self.assertEqual(lrclib.source_timed_words(text), 2)
+        self.assertFalse(lrclib.is_word_timed('[00:01]one two three\n[00:05]<00:05>four five'))
+        self.assertTrue(lrclib.is_word_timed(text.splitlines()[0]))
+
+    def test_gate_accepts_only_fitting_timings(self):
+        good = lrclib.gate(self.curve, self.starts)
+        self.assertTrue(good['accepted'], good)
+        self.assertLessEqual(abs(good['shift']), 0.04)
+        late = lrclib.gate(self.curve, [s + 0.1 for s in self.starts])
+        self.assertTrue(late['accepted'], late)
+        self.assertAlmostEqual(late['shift'], good['shift'] - 0.1, places=2)
+        for wrong in ([s + 0.5 for s in self.starts], [s - 0.5 for s in self.starts],
+                      np.sort(np.random.default_rng(2).uniform(3, 55, len(self.starts)))):
+            self.assertFalse(lrclib.gate(self.curve, wrong)['accepted'])
+        self.assertFalse(lrclib.gate(np.zeros(6000), self.starts)['accepted'])
+
+    def test_identity_duration_and_text_must_match(self):
+        records = [record(self.starts, 1, title='Paper Lanterns (Live)'),
+                   record(self.starts, 2, artist='Somebody Else'),
+                   record(self.starts, 3, duration=65),
+                   record(self.starts, 4, instrumental=True),
+                   record(self.starts[:5], 5),
+                   record(self.starts, 6, lyricsfile=': ['),
+                   record(self.starts, 7)]
+        def find(own):
+            return lrclib.word_lyrics(records, 'paper lanterns!', 'The Examples', 60, own,
+                                      lambda: self.samples)
+        text, chosen, candidates = find('[00:01]entirely unrelated words about another subject')
+        self.assertIsNone(text)
+        self.assertIn('text differs', candidates[-1]['reason'])
+        text, chosen, candidates = find(self.line_lrc())
+        self.assertEqual(chosen['id'], 7)
+        self.assertEqual([c['reason'] for c in candidates[:5]], [
+            'title differs', 'artist differs', 'duration differs', 'marked instrumental',
+            'too few word timings'])
+        for name in ('Paper Lanterns (feat. Guest)', 'PAPER LANTERNS - Remastered 2011'):
+            self.assertIsNone(lrclib._mismatch(record(self.starts, title=name, artist='The Examples & Guest'),
+                                               'Paper Lanterns', 'The Examples', 61))
+
+    def test_source_order(self):
+        wrong = record([s + 0.5 for s in self.starts], 8)
+        self.serve(wrong, record(self.starts, 9), record(self.starts, 10))
+        text, info = self.resolve()
+        self.assertEqual((info['source'], info['record_id']), ('lrclib-words', 9))
+        self.assertGreaterEqual(info['z'], lrclib.MIN_Z)
+        self.assertEqual([c['reason'] for c in info['candidates']],
+                         ['does not fit the audio', 'fits the audio', 'same timings as 9'])
+        self.assertTrue(lrclib.is_word_timed(text))
+        sent = self.urlopen.call_args.args[0]
+        self.assertIn('track_name=Paper+Lanterns&artist_name=The+Examples', sent.full_url)
+        self.assertEqual(sent.get_header('User-agent'), lrclib.USER_AGENT)
+
+        path = self.own(self.line_lrc())
+        self.assertEqual(self.resolve('--lyrics', path)[1]['source'], 'lrclib-words')
+        self.serve(wrong)
+        text, info = self.resolve('--lyrics', path)
+        self.assertEqual((text, info['source']), (self.line_lrc(), 'file'))
+        text, info = self.resolve()
+        self.assertEqual((info['source'], info['record_id']), ('lrclib-lines', 8))
+        self.assertEqual(text, wrong['syncedLyrics'])
+
+        self.urlopen.reset_mock()
+        enhanced = self.own('[00:01]<00:01>blue <00:02>kite')
+        self.assertEqual(self.resolve('--lyrics', enhanced)[1]['source'], 'file-words')
+        for flag in ('--instrumental', '--no-lrclib'):
+            text, info = self.resolve(flag)
+            self.assertEqual((text, info['source'], info['skipped']), (None, None, flag))
+        self.song = self.song.rename(self.temp / 'untitled.wav')
+        self.assertIn('--title and --artist', self.resolve()[1]['skipped'])
+        self.urlopen.assert_not_called()
+        self.resolve('--title', 'Paper Lanterns', '--artist', 'The Examples')
+        self.urlopen.assert_called_once()
+
+    def test_tags_name_the_track(self):
+        tagged = self.temp / 'x.mp3'
+        run(['-y', '-i', self.song, '-metadata', 'title=Kite; a=b', '-metadata', 'artist=Nobody', tagged])
+        self.assertEqual(lrclib.identify(tagged), ('Kite; a=b', 'Nobody'))
+        self.assertEqual(lrclib.identify(tagged, 'Mine'), ('Mine', 'Nobody'))
+
+    def test_network_failure_and_bad_response_fall_back(self):
+        path = self.own(self.line_lrc())
+        text, info = self.resolve('--lyrics', path)
+        self.assertEqual((text, info['source']), (self.line_lrc(), 'file'))
+        self.assertIn('offline', info['skipped'])
+        for body in ({'not': 'a list'}, 'x' * (lrclib.MAX_BYTES + 1)):
+            self.urlopen.side_effect = lambda *a, **k: response(body)
+            self.assertIn('lookup failed', self.resolve()[1]['skipped'])
+
+    def test_run_saves_the_lyrics_it_used(self):
+        self.serve(record(self.starts, 9))
+        with redirect_stdout(io.StringIO()):
+            code = main([str(self.song), '--analyse-only', '--output', str(self.temp / 'runs')])
+        self.assertEqual(code, 0)
+        folder, = (self.temp / 'runs').iterdir()
+        report = json.loads((folder / 'report.json').read_text(encoding='utf-8'))
+        self.assertEqual(report['lyrics_source']['source'], 'lrclib-words')
+        self.assertTrue(lrclib.is_word_timed((folder / 'lyrics.lrc').read_text(encoding='utf-8')))
+
+
 class PipelineTests(unittest.TestCase):
+    def setUp(self):
+        self.urlopen = patch.object(lrclib, 'urlopen', side_effect=URLError('offline')).start()
+        self.addCleanup(patch.stopall)
+        self.addCleanup(lambda: self.urlopen.assert_not_called())
+
     def test_signal_analysis_and_moments(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'pulse.wav'
@@ -136,6 +330,7 @@ class PipelineTests(unittest.TestCase):
                     self.assertEqual((len(found), length), (1, len(samples)/RATE))
                 else:
                     self.assertTrue(15 <= length <= 30)
+                self.assertIs(found[0]['reasons']['cuts_no_line'] is None, not lines or seconds < 1)
 
     def test_excerpt_cli(self):
         with tempfile.TemporaryDirectory() as temp:

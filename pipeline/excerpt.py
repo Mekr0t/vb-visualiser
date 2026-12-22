@@ -264,7 +264,7 @@ def find_excerpts(samples, rate, analysis, lines, min_seconds=15, max_seconds=30
                  'energy': energy, 'drop': drop, 'boundary': boundary,
                  'gap_penalty': gap, 'silence_penalty': silence}
         reasons = {name: round(float(values[i]), 3) for name, values in parts.items()}
-        reasons['cuts_no_line'] = bool(aligned)
+        reasons['cuts_no_line'] = bool(aligned) if sung else None
         found.append({'start': a, 'end': b, 'score': round(float(score[i]), 4),
                       'kind': kind, 'reasons': reasons})
         if len(found) == count:

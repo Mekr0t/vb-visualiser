@@ -15,6 +15,7 @@ import sys
 import threading
 from urllib.parse import urlparse
 
+from . import lrclib
 from .excerpt import find_excerpts, parse_lrc
 from .media import decode, analyse, moments, encode, mux_offline, check_video, extract_frames
 
@@ -81,6 +82,58 @@ def server(inputs):
 FPS = 30
 
 
+def resolve_lyrics(args, duration):
+    """(LRC text or None, where it came from). The lookup never aborts a run."""
+    info = {'source': None, 'record_id': None, 'z': None, 'shift': None,
+            'candidates': [], 'skipped': None}
+    if args.instrumental:
+        info['skipped'] = '--instrumental'
+        return None, info
+    own = args.lyrics.read_text(encoding='utf-8-sig', errors='replace') if args.lyrics else None
+    if own and lrclib.is_word_timed(own):
+        info.update(source='file-words', skipped='--lyrics is already word-timed')
+        return own, info
+    records = []
+    try:
+        if args.no_lrclib:
+            info['skipped'] = '--no-lrclib'
+        else:
+            title, artist = lrclib.identify(args.song, args.title, args.artist)
+            if not (title and artist):
+                info['skipped'] = 'title/artist unknown; pass --title and --artist'
+            else:
+                records = lrclib.search(title, artist)
+                text, chosen, info['candidates'] = lrclib.word_lyrics(
+                    records, title, artist, duration, own,
+                    lambda: decode(args.song, lrclib.RATE)[0])
+                if text:
+                    info.update(source='lrclib-words', record_id=chosen['id'],
+                                z=chosen['z'], shift=chosen['shift'])
+                    return text, info
+                if not own:
+                    text, record_id = lrclib.line_lyrics(records, title, artist, duration)
+                    if text:
+                        info.update(source='lrclib-lines', record_id=record_id)
+                        return text, info
+    except Exception as error:
+        info['skipped'] = f'lookup failed: {type(error).__name__}: {error}'
+    if own:
+        info['source'] = 'file'
+    return own, info
+
+
+def describe_lyrics(info):
+    text = f"Lyrics: {info['source'] or 'none'}"
+    if info['record_id'] is not None:
+        text += f" (record {info['record_id']}"
+        text += f", z {info['z']}, shift {info['shift']:+.2f}s)" if info['z'] is not None else ')'
+    if info['skipped']:
+        text += f"; LRCLIB not used: {info['skipped']}"
+    elif info['source'] != 'lrclib-words':
+        text += '; no LRCLIB word timings fit this audio'
+    return text
+
+
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('song', type=Path)
@@ -88,6 +141,7 @@ def parser():
     p.add_argument('--cover', type=Path)
     p.add_argument('--title')
     p.add_argument('--artist')
+    p.add_argument('--no-lrclib', action='store_true', help='Do not look lyrics up on lrclib.net')
     p.add_argument('--instrumental', action='store_true', help='Explicitly waive lyric gates')
     p.add_argument('--model', default=os.getenv('OPENAI_MODEL'), help='Vision + structured-output capable model')
     p.add_argument('--critic-model', default=os.getenv('OPENAI_CRITIC_MODEL'))
@@ -144,9 +198,16 @@ def main(argv=None):
         print('Analysing audio...', flush=True)
         audio = decode(args.song)
         analysis = analyse(args.song, audio)
-        lines = []
-        if args.lyrics and not args.instrumental:
-            lines = parse_lrc(args.lyrics.read_text(encoding='utf-8-sig', errors='replace'))
+        text, source = resolve_lyrics(args, analysis['duration'])
+        report['lyrics_source'] = source
+        print(describe_lyrics(source), flush=True)
+        if source['source'] == 'lrclib-lines':
+            report['warnings'].append('Lyrics are line-synced from LRCLIB; their timing is unverified.')
+        lyrics_file = None
+        if text:
+            lyrics_file = folder / 'lyrics.lrc'
+            lyrics_file.write_text(text, encoding='utf-8')
+        lines = parse_lrc(text) if text else []
         analysis['excerpts'] = find_excerpts(*audio, analysis, lines, shortest, longest)
         write_json(folder / 'analysis.json', analysis)
         end = min(analysis['duration'], args.start + args.seconds) if args.seconds else analysis['duration']
@@ -167,12 +228,12 @@ def main(argv=None):
             client = OpenAI(timeout=90, max_retries=1)
         from .review import direct, critique
         inputs = {'/input/song' + args.song.suffix: args.song.resolve()}
-        for name, path in (('lyrics', args.lyrics), ('cover', args.cover)):
+        for name, path in (('lyrics', lyrics_file), ('cover', args.cover)):
             if path:
                 inputs['/input/' + name + path.suffix] = path.resolve()
         load = {'song': next(iter(inputs)), 'name': args.song.name, 'lyrics': None, 'cover': None,
                 'title': args.title, 'artist': args.artist, 'instrumental': args.instrumental}
-        for name, path in (('lyrics', args.lyrics), ('cover', args.cover)):
+        for name, path in (('lyrics', lyrics_file), ('cover', args.cover)):
             if path:
                 load[name] = '/input/' + name + path.suffix
         with server(inputs) as origin, sync_playwright() as pw:
@@ -199,9 +260,15 @@ def main(argv=None):
                 stats = track['onsets']
                 eligible = stats.get('eligibleWords', 0)
                 coverage = stats.get('assignedWords', 0) / eligible if eligible else None
+                # Words timed by the lyrics file are never estimated or snapped, so
+                # they count as covered; estimates still need an onset each.
+                timed = lrclib.source_timed_words(text) if text else 0
+                total = timed + eligible
+                covered = (timed + stats.get('assignedWords', 0)) / total if total else 0
+                report['word_timing'] = {'from_lyrics': timed, 'estimated': eligible,
+                                         'estimated_on_onsets': stats.get('assignedWords', 0)}
                 lyric_checks = {'synced_lyrics': args.instrumental or track['synced'],
-                    'onset_coverage': args.instrumental or (coverage >= args.min_onset_coverage if coverage is not None
-                                                          else track['fullyTimedLines'] > 0)}
+                    'onset_coverage': args.instrumental or (total > 0 and covered >= args.min_onset_coverage)}
                 report['lyric_checks'] = lyric_checks
                 report['onset_coverage'] = coverage
                 if not all(lyric_checks.values()):

@@ -13,11 +13,11 @@ from urllib.request import urlopen
 import numpy as np
 import yaml
 
-from . import lrclib, styles
+from . import covers, lrclib, styles
 from .excerpt import find_excerpts, parse_lrc
 from .media import analyse, check_video, moments, run
 from .review import critique
-from .run import main, parser, render_variants, resolve_lyrics, server
+from .run import main, parser, render_variants, resolve_cover, resolve_lyrics, server
 
 RATE = 22050
 CHORUSES = ((24, 40), (56, 72))
@@ -90,6 +90,7 @@ class LyricsTests(unittest.TestCase):
     def setUp(self):
         # No test may reach the network.
         self.urlopen = patch.object(lrclib, 'urlopen', side_effect=URLError('offline')).start()
+        patch.object(covers, 'urlopen', side_effect=URLError('offline')).start()
         self.addCleanup(patch.stopall)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -237,11 +238,188 @@ class LyricsTests(unittest.TestCase):
         self.assertTrue(lrclib.is_word_timed((folder / 'lyrics.lrc').read_text(encoding='utf-8')))
 
 
+ART = 'https://is1-ssl.mzstatic.com/image/'
+
+
+def apple(release='Paper Lanterns - Single', title='Paper Lanterns', artist='The Examples',
+          seconds=60, art='one', **extra):
+    return dict({'trackName': title, 'artistName': artist, 'collectionName': release,
+                 'trackTimeMillis': seconds*1000, 'artworkUrl100': f'{ART}{art}/100x100bb.jpg'}, **extra)
+
+
+def deez(release='Paper Lanterns', title='Paper Lanterns', artist='The Examples', seconds=60):
+    return {'title': title, 'duration': seconds, 'artist': {'name': artist},
+            'album': {'title': release, 'cover_xl': 'https://cdn-images.dzcdn.net/images/cover/ab/big.jpg'}}
+
+
+class Reply(io.BytesIO):
+    def __init__(self, url, body):
+        super().__init__(body)
+        self.url = url
+
+    def geturl(self):
+        return self.url
+
+
+class CoverTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.files = Path(temp.name)
+        for name, size in (('good.jpg', 600), ('good.png', 500), ('small.jpg', 300)):
+            run(['-y', '-f', 'lavfi', '-i', f'testsrc=s={size}x{size}', '-frames:v', '1', cls.files / name])
+        cls.jpeg = (cls.files / 'good.jpg').read_bytes()
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.song = self.temp / 'The Examples - Paper Lanterns.wav'
+        run(['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', self.song])
+        self.itunes, self.deezer, self.image, self.asked = [apple()], [deez()], self.jpeg, []
+        self.redirect = None
+        patch.object(covers, 'urlopen', side_effect=self.answer).start()
+        patch.object(lrclib, 'urlopen', side_effect=URLError('offline')).start()
+        self.addCleanup(patch.stopall)
+
+    def answer(self, request, timeout):
+        url = request.full_url
+        self.asked.append(url)
+        self.assertEqual(request.get_header('User-agent'), lrclib.USER_AGENT)
+        if url.startswith(covers.ITUNES_URL):
+            value, body = self.itunes, {'results': self.itunes}
+        elif url.startswith(covers.DEEZER_URL):
+            value, body = self.deezer, {'data': self.deezer}
+        else:
+            value, body = self.image, self.image
+            url = self.redirect or url
+        if isinstance(value, Exception):
+            raise value
+        return Reply(url, body if isinstance(body, bytes) else json.dumps(body).encode())
+
+    def why(self, candidate, title='Paper Lanterns', artist='The Examples'):
+        with patch.object(covers, '_query', return_value=[candidate]):
+            found, = covers.itunes(title, artist)
+        return covers.mismatch(found, title, artist, 60)
+
+    def lookup(self, title='Paper Lanterns'):
+        return covers.lookup(title, 'The Examples', 60, self.temp)
+
+    def test_matching(self):
+        for candidate in (apple(), apple(title='Paper Lanterns (from the series Kites)'),
+                          apple(title='PAPER LANTERNS [feat. Guest] - Remastered 2011'),
+                          apple(artist='The Examples, Kite Club & Mill Orchestra'),
+                          apple(artist='Guest feat. The Examples'), apple(seconds=62.9)):
+            self.assertIsNone(self.why(candidate), candidate)
+        for reason, candidate in (
+                ('artist differs', apple(artist='Somebody Else')),
+                ('artist differs', apple(artist='The Examples Tribute Band')),
+                ('duration differs', apple(seconds=63.1)),
+                ('duration differs', apple(trackTimeMillis=None)),
+                ('title differs', apple(title='Paper Lanterns (Remix)')),
+                ('title differs', apple(title='Paper')),
+                ('no artwork', apple(artworkUrl100='https://x.mzstatic.com/other.jpg'))):
+            self.assertEqual(self.why(candidate), reason, candidate)
+        for release in ('Paper Lanterns (Kite Remix) - Single', 'Lanterns: Mill Remixes - EP',
+                        'Paper Lanterns (Live)', 'Paper Lanterns (Instrumental)', 'Sped Up Songs',
+                        'Karaoke Night', 'Paper Lanterns (Cover) - Single'):
+            self.assertEqual(self.why(apple(release=release)), 'another version', release)
+        self.assertEqual(self.why(apple(title='Paper Lanterns (from the Live Show)')), 'another version')
+        remix = apple(title='Paper Lanterns (Kite Remix)', release='Paper Lanterns (Kite Remix) - Single')
+        self.assertIsNone(self.why(remix, title='Paper Lanterns (Kite Remix)'))
+        self.assertIsNone(self.why(apple(title='Live Wire', release='Live Wire'), title='Live Wire'))
+        self.assertEqual(self.why(apple(title='Live Wire', release='Live Wire (Live)'), title='Live Wire'),
+                         'another version')
+        self.assertEqual(self.why(apple(artist='Earth'), artist='Earth, Wind & Fire'), 'artist differs')
+
+    def test_single_beats_album_beats_compilation(self):
+        self.itunes = [apple('Summer Hits', art='hits'), apple('Night Kites', art='album'),
+                       apple('Paper Lanterns (from the series Kites) - Single', art='single'),
+                       apple('Aaa', art='mixed', collectionArtistName='Various Artists')]
+        path, info = self.lookup()
+        self.assertEqual(info['url'], ART + 'single/1200x1200bb.jpg')
+        self.assertEqual((path.name, path.read_bytes(), info['source']), ('cover.jpg', self.jpeg, 'itunes'))
+        del self.itunes[2]
+        self.assertEqual(self.lookup()[1]['release'], 'Night Kites')
+        self.itunes.reverse()
+        self.assertEqual(self.lookup()[1]['release'], 'Night Kites')
+
+    def test_deezer_is_the_fallback(self):
+        self.assertEqual(self.lookup()[1]['source'], 'itunes')
+        self.assertFalse(any(url.startswith(covers.DEEZER_URL) for url in self.asked))
+        for self.itunes in ([], [apple(artist='Somebody Else')], URLError('down')):
+            path, info = self.lookup()
+            self.assertEqual((info['source'], info['release']), ('deezer', 'Paper Lanterns'))
+            self.assertTrue(path.is_file())
+
+    def test_bad_downloads_are_refused(self):
+        self.deezer = []
+        png = (self.files / 'good.png').read_bytes()
+        self.image = png
+        self.assertEqual(self.lookup()[0].name, 'cover.png')
+        (self.temp / 'cover.png').unlink()
+        for image, message in (
+                (b'<html>not found</html>', 'Not a JPEG or PNG'), (b'GIF89a' + bytes(100), 'Not a JPEG'),
+                ((self.files / 'small.jpg').read_bytes(), '300x300'),
+                (self.jpeg[:len(self.jpeg)//2], 'cannot be decoded'),
+                (self.jpeg + bytes(covers.MAX_IMAGE), 'too large'),
+                (TimeoutError('timed out'), 'timed out')):
+            self.image = image
+            path, info = self.lookup()
+            self.assertIsNone(path, message)
+            self.assertIsNone(info['source'])
+            self.assertIn(message, info['skipped'])
+        self.assertEqual(list(self.temp.glob('cover.*')), [])
+        self.itunes = self.deezer = URLError('down')
+        self.assertIn('down', self.lookup()[1]['skipped'])
+
+    def test_only_the_expected_hosts(self):
+        self.deezer = []
+        for url in ('http://a.mzstatic.com/x', 'https://mzstatic.com.evil.test/x', 'https://evilmzstatic.com/x',
+                    'https://u@a.mzstatic.com/x', 'https://a.mzstatic.com:8443/x', 'file:///c:/x.jpg'):
+            self.assertFalse(covers._allowed(url, covers.IMAGE_HOSTS), url)
+            self.itunes = [apple(artworkUrl100=url + '/100x100bb.jpg')]
+            self.asked.clear()
+            self.assertIsNone(self.lookup()[0])
+            self.assertEqual(len(self.asked), 2, 'only the two searches')
+        self.itunes, self.redirect = [apple()], 'https://evil.test/x.jpg'
+        self.assertIn('Redirect', self.lookup()[1]['skipped'])
+        handler = covers._Redirects()
+        with self.assertRaises(ValueError):
+            handler.redirect_request(covers.Request(ART), None, 302, '', {}, 'http://a.mzstatic.com/x')
+        self.assertIsNotNone(handler.redirect_request(covers.Request(ART), None, 302, '', {}, ART + 'moved'))
+
+    def test_source_order_and_flag(self):
+        def resolve(*extra, song=self.song):
+            return resolve_cover(parser().parse_args([str(song), *map(str, extra)]), 60, self.temp)
+        tagged = self.temp / 'tagged.mp3'
+        run(['-y', '-i', self.song, '-i', self.files / 'good.png', '-map', '0', '-map', '1', '-c:v', 'copy',
+             '-disposition:v', 'attached_pic', '-metadata', 'title=Paper Lanterns',
+             '-metadata', 'artist=The Examples', tagged])
+        own = self.files / 'good.jpg'
+        self.assertEqual(resolve('--cover', own, song=tagged)[0], own)
+        path, info = resolve(song=tagged)
+        self.assertEqual((info['source'], covers.dimensions(path.read_bytes())), ('embedded', (500, 500)))
+        for flag in ('--no-cover-lookup', '--analyse-only'):
+            path, info = resolve(flag)
+            self.assertEqual((path, info['source'], info['skipped']), (None, None, flag))
+        unnamed = self.temp / 'untitled.wav'
+        unnamed.write_bytes(self.song.read_bytes())
+        self.assertIn('--title and --artist', resolve(song=unnamed)[1]['skipped'])
+        self.assertEqual(self.asked, [])
+        self.assertEqual(resolve()[1]['source'], 'itunes')
+        self.assertEqual(resolve('--title', 'Paper Lanterns', '--artist', 'The Examples',
+                                 song=unnamed)[1]['source'], 'itunes')
+
+
 class PipelineTests(unittest.TestCase):
     def setUp(self):
         self.urlopen = patch.object(lrclib, 'urlopen', side_effect=URLError('offline')).start()
+        covers_open = patch.object(covers, 'urlopen', side_effect=URLError('offline')).start()
         self.addCleanup(patch.stopall)
         self.addCleanup(lambda: self.urlopen.assert_not_called())
+        self.addCleanup(lambda: covers_open.assert_not_called())
 
     def test_signal_analysis_and_moments(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -425,6 +603,9 @@ class StyleTests(unittest.TestCase):
             self.assertEqual((low[key], high[key]), (base[key], base[key]))
         self.assertEqual(styles.settings('wave', 0.5, True)['theme'], 'auto')
         self.assertEqual(styles.settings('impact', 0.5, True)['theme'], 'ember')
+        # A cover also backs the bare kinetic style, but not the ones that draw something.
+        for name, cover, shown in (('kinetic', True, True), ('kinetic', False, False), ('impact', True, False)):
+            self.assertEqual(styles.settings(name, 0.9, cover)['artBg'], shown, name)
 
     def test_cli_errors(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -477,7 +658,15 @@ class StyleTests(unittest.TestCase):
             reload.assert_called_once()
             self.assertTrue((folder / 'variants' / '3-vinyl' / 'video.mp4').is_file())
             self.assertFalse(list(folder.rglob('*.h264')))
+            def muxing_fails(page, args, end, settings, folder, video, entry, report):
+                (folder / 'capture.h264').write_bytes(b'raw')
+                raise RuntimeError('mux broke')
             args.styles = ['impact']
+            (folder / 'broken').mkdir()
+            with patch('pipeline.run.capture', side_effect=muxing_fails), redirect_stdout(io.StringIO()):
+                render_variants(Mock(), Mock(), args, 10, folder / 'broken', dict(report), {},
+                                {'lyrics': []}, self.TRACK, [])
+            self.assertFalse(list(folder.rglob('*.h264')))
             (folder / 'again').mkdir()
             with redirect_stdout(io.StringIO()):
                 code = render_variants(Mock(), Mock(), args, 10, folder / 'again', report, {},

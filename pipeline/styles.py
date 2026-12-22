@@ -39,6 +39,9 @@ STYLES = {
 }
 
 COVER_PALETTE = ('vinyl', 'minimal', 'wave')   # take theme 'auto' when there is cover art
+# Blurred cover behind the words, and how much to darken it. Only where nothing else is
+# drawn: behind bars or a ring it fought the colours and buried the dimmed words.
+COVER_BACKDROP = {'kinetic': 60}
 NEEDS_COVER = ('minimal',)
 NEEDS_WORDS = ('kinetic', 'minimal')           # without a visualiser there is nothing else to see
 WORD_ANIMATED = ('kinetic', 'impact', 'neon', 'poster', 'wave', 'minimal', 'glitch')
@@ -73,7 +76,7 @@ def unusable(name, *, cover, title, lyrics, words):
 
     lyrics: they will be shown. words: they have per-word timings."""
     if name in NEEDS_COVER and not cover:
-        return 'needs cover art (--cover or art embedded in the file)'
+        return 'needs cover art (--cover, embedded in the file, or found online)'
     if name == 'poster' and not 0 < len((title or '').strip()) <= MAX_TITLE:
         return f'needs a title of at most {MAX_TITLE} characters'
     if name in NEEDS_WORDS and not (lyrics and words):
@@ -91,6 +94,8 @@ def settings(name, level=None, cover=False):
             out['theme'] = 'auto'
         elif out['theme'] == 'auto':
             out['theme'] = BASE['theme']
+    if cover and name in COVER_BACKDROP:
+        out.update(artBg=True, bgDarkness=COVER_BACKDROP[name])
     if level is not None:
         factor = 0.7 + 0.45*min(max(level, 0), 1)
         for key in MOTION:
@@ -117,7 +122,8 @@ def _entry(name, level, cover, score, reasons):
     place = 'suits' if low <= round(level, 2) <= high else 'is outside'
     return {'name': name, 'settings': settings(name, level, cover), 'score': round(score, 3),
             'reasons': [f'intensity {level:.2f} {place} {low:.2f}-{high:.2f}', *reasons]
-            + (['palette from the cover art'] if cover and name in COVER_PALETTE else [])}
+            + (['palette from the cover art'] if cover and name in COVER_PALETTE else [])
+            + (['cover art as the background'] if cover and name in COVER_BACKDROP else [])}
 
 
 def pick(count, level, *, cover, title, lyrics, words):

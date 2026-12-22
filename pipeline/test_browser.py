@@ -137,6 +137,9 @@ class BrowserTests(unittest.TestCase):
                 clamped = render(**{'from': 0.5, 'to': 1, 'warmup': 9})
                 self.assertEqual((clamped['frames'], clamped['warmupFrames']), (15, 15))
 
+                page.route('**/space-grotesk-*.woff2', lambda route: route.abort())
+                fresh()
+                self.assertEqual(take('impact')['font']['missing'], ['Space Grotesk'])
                 page.route('**/*.woff2', lambda route: route.abort())
                 fresh()
                 self.assertFalse(take('impact')['font']['loaded'], 'a missing font is reported')

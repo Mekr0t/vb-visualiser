@@ -112,12 +112,14 @@ function takeText(){
 
 // A web font arriving halfway through a take would change the text mid-video,
 // and between two takes would make them differ. Returns whether the lyric font
-// is really there, as {family, loaded}: otherwise a fallback face is drawn.
+// and Space Grotesk (card, watermark) are really there, as {family, loaded,
+// missing}: family is the lyric font, a missing one is drawn in a fallback face.
 async function loadFonts(){
   const lyric=LYRIC_FONTS[state.lyrFont]||LYRIC_FONTS.grotesk;
   const text=takeText();
   const styled=[`${lyric.active} 54px ${lyric.stack}`, `${lyric.ghost} 34px ${lyric.stack}`];
-  const wanted=['500 32px "Space Grotesk"', '700 46px "Space Grotesk"', ...styled];
+  const ui=['500 32px "Space Grotesk"', '700 46px "Space Grotesk"'];
+  const wanted=[...ui, ...styled];
   let timer;
   await Promise.race([
     Promise.allSettled(wanted.map(f=>document.fonts.load(f,text))).then(()=>document.fonts.ready),
@@ -125,12 +127,15 @@ async function loadFonts(){
   ]);
   clearTimeout(timer);
   const quoted=lyric.stack.match(/^"([^"]+)"/);
-  if(!quoted) return {family:'system-ui', loaded:true};
-  const family=quoted[1];
+  const family=quoted ? quoted[1] : 'system-ui';
   // check() alone is true for a family nobody declared.
-  const declared=[...document.fonts].some(f=>
-    f.family.replace(/["']/g,'')===family && f.status==='loaded');
-  return {family, loaded:declared && styled.every(f=>document.fonts.check(f,text))};
+  const there=(name,fonts)=>
+    [...document.fonts].some(f=>f.family.replace(/["']/g,'')===name && f.status==='loaded')
+    && fonts.every(f=>document.fonts.check(f,text));
+  const missing=new Set();
+  if(quoted && !there(family,styled)) missing.add(family);
+  if(!there('Space Grotesk',ui)) missing.add('Space Grotesk');
+  return {family, loaded:!missing.size, missing:[...missing]};
 }
 
 function seekVideo(t){

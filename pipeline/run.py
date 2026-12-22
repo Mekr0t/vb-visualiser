@@ -16,7 +16,7 @@ import sys
 import threading
 from urllib.parse import urlparse
 
-from . import lrclib, styles
+from . import covers, lrclib, styles
 from .excerpt import find_excerpts, parse_lrc
 from .media import decode, analyse, moments, encode, mux_offline, check_video, extract_frames
 
@@ -118,7 +118,8 @@ def capture(page, args, end, settings, folder, video, entry, report):
                                wall_seconds=round(stats['wallSeconds'], 2))
         report['render'] = entry['render']
         if not stats['font']['loaded']:
-            warning = f"Lyric font {stats['font']['family']} did not load; a fallback face was drawn."
+            names = ', '.join(stats['font']['missing'])
+            warning = f'Font {names} did not load; a fallback face was drawn.'
             report['warnings'].append(warning)
             print(warning, file=sys.stderr)
         print(f"Rendered {stats['frames']} frames in {stats['wallSeconds']:.1f}s", flush=True)
@@ -230,7 +231,7 @@ def render_variants(browser, page, args, end, folder, report, load, track, trait
             page_errors.clear()
             page.evaluate('s => pipeline.settings(s)', chosen)
             video = place / 'video.mp4'
-            capture(page, args, end, chosen, place, video, entry, report).unlink()
+            capture(page, args, end, chosen, place, video, entry, report)
             entry['video'] = str(video)
             entry['passed'] = verify(video, end-args.start, page_errors, place, entry)['passed']
             frames = extract_frames(video, [t-args.start for t in times], place / 'frames')
@@ -241,6 +242,9 @@ def render_variants(browser, page, args, end, folder, report, load, track, trait
             entry['error'] = f'{type(error).__name__}: {error}'
             write_json(place / 'hard-checks.json', {'passed': False, 'error': entry['error']})
             result = 'render failed'
+        finally:
+            # Also when muxing failed after the download.
+            (place / 'capture.h264').unlink(missing_ok=True)
         rows.append((f'{label}   {result}' if result != 'ok' else label, frames))
         print(f"{label}: {result}" + (f" ({entry['error'].splitlines()[0]})" if 'error' in entry else ''),
               flush=True)
@@ -309,6 +313,47 @@ def describe_lyrics(info):
     return text
 
 
+def resolve_cover(args, duration, folder):
+    """(cover path or None, where it came from): --cover, the file's own art, a
+    lookup by title and artist. A failed lookup never aborts a run."""
+    info = dict.fromkeys(('source', 'title', 'artist', 'release', 'url', 'skipped'))
+    if args.cover:
+        info['source'] = 'file'
+        return args.cover, info
+    found, path = covers.embedded(args.song, folder)
+    if found:
+        info['source'] = 'embedded'
+        if not path:
+            info['skipped'] = 'the embedded picture could not be extracted'
+        return path, info
+    if args.no_cover_lookup:
+        info['skipped'] = '--no-cover-lookup'
+    elif args.analyse_only:
+        info['skipped'] = '--analyse-only'
+    else:
+        try:
+            title, artist = lrclib.identify(args.song, args.title, args.artist)
+            if not (title and artist):
+                info['skipped'] = 'title/artist unknown; pass --title and --artist'
+            else:
+                return covers.lookup(title, artist, duration, folder)
+        except Exception as error:
+            info['skipped'] = f'lookup failed: {type(error).__name__}: {error}'
+    return None, info
+
+
+def describe_cover(info):
+    text = f"Cover: {info['source'] or 'none'}"
+    if info['release']:
+        text += f' ("{info["release"]}")'
+    if info['skipped']:
+        text += f"; {info['skipped']}"
+    # A release name may hold anything; a narrow console must not end the run.
+    encoding = sys.stdout.encoding or 'utf-8'
+    text = ''.join(c if c.isprintable() else ' ' for c in text)
+    return text.encode(encoding, 'replace').decode(encoding)
+
+
 def style_names(value):
     names = [name.strip() for name in value.split(',') if name.strip()]
     unknown = [name for name in names if name not in styles.STYLES]
@@ -324,6 +369,8 @@ def parser():
     p.add_argument('song', type=Path)
     p.add_argument('--lyrics', type=Path, help='Synced LRC; plain text cannot pass the timing gate')
     p.add_argument('--cover', type=Path)
+    p.add_argument('--no-cover-lookup', action='store_true',
+                   help='Do not search iTunes/Deezer when there is no --cover or embedded art')
     p.add_argument('--title')
     p.add_argument('--artist')
     p.add_argument('--no-lrclib', action='store_true', help='Do not look lyrics up on lrclib.net')
@@ -406,6 +453,12 @@ def main(argv=None):
             lyrics_file = folder / 'lyrics.lrc'
             lyrics_file.write_text(text, encoding='utf-8')
         lines = parse_lrc(text) if text else []
+        cover, source = resolve_cover(args, analysis['duration'], folder)
+        report['cover_source'] = source
+        print(describe_cover(source), flush=True)
+        if source['source'] in ('itunes', 'deezer'):
+            report['warnings'].append(f"Cover art was found on {source['source']}: check that it is the "
+                                      'right one and that you may use it.')
         analysis['excerpts'] = find_excerpts(*audio, analysis, lines, shortest, longest)
         write_json(folder / 'analysis.json', analysis)
         end = min(analysis['duration'], args.start + args.seconds) if args.seconds else analysis['duration']
@@ -426,12 +479,12 @@ def main(argv=None):
             client = OpenAI(timeout=90, max_retries=1)
         from .review import direct, critique
         inputs = {'/input/song' + args.song.suffix: args.song.resolve()}
-        for name, path in (('lyrics', lyrics_file), ('cover', args.cover)):
+        for name, path in (('lyrics', lyrics_file), ('cover', cover)):
             if path:
                 inputs['/input/' + name + path.suffix] = path.resolve()
         load = {'song': next(iter(inputs)), 'name': args.song.name, 'lyrics': None, 'cover': None,
                 'title': args.title, 'artist': args.artist, 'instrumental': args.instrumental}
-        for name, path in (('lyrics', lyrics_file), ('cover', args.cover)):
+        for name, path in (('lyrics', lyrics_file), ('cover', cover)):
             if path:
                 load[name] = '/input/' + name + path.suffix
         with server(inputs) as origin, sync_playwright() as pw:
@@ -446,12 +499,12 @@ def main(argv=None):
                 page_errors = []
                 page.on('pageerror', lambda error: page_errors.append(str(error)))
                 track = load_track(page, load)
-                # Preserve embedded artwork for the Director too, not only for rendering.
-                cover = args.cover
+                # Art only the app could read still counts, for the Director too.
                 if not cover and (track.get('cover') or '').startswith('data:'):
                     header, encoded = track['cover'].split(',', 1)
                     cover = folder / ('cover.png' if 'png' in header else 'cover.jpg')
                     cover.write_bytes(base64.b64decode(encoded))
+                    source['source'] = 'embedded'
                 track.pop('cover', None)
                 track['instrumental'] = args.instrumental
                 write_json(folder / 'track.json', track)

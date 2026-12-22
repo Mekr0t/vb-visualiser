@@ -64,11 +64,13 @@ reasons. To reuse a look, pass its `settings.json` to `--settings`.
 | `minimal` | blurred cover background, serif words only | 0.0-0.4 | cover art and word-timed lyrics |
 | `glitch` | neon waveform with glitch slices and shake | 0.65-1.0 | |
 
-With cover art `vinyl`, `wave` and `minimal` take their colours from it; the
-others keep their own palette so variants stay apart. All styles but `vinyl`
+With cover art `vinyl`, `wave` and `minimal` take their colours from it, and
+`kinetic` gets the blurred cover as its background; the others keep their own
+palette and do not show the cover, so variants stay apart. All styles but `vinyl`
 animate single words, so they are left out if shown lyrics have no word timings
 (estimated timings count). With `--instrumental` only `kinetic` and `minimal`
-drop out. Cover art may be `--cover` or embedded in the file.
+drop out. Cover art may be `--cover`, embedded in the file or found online (see
+[Cover art](#cover-art)).
 
 How the styles are chosen (a heuristic, not a judgement of the song):
 
@@ -97,8 +99,8 @@ checks, otherwise `needs-a-look` (exit 2). It is never `approved`.
 The pipeline serves Anton, Bebas Neue, Playfair Display and Space Grotesk
 (latin and latin-ext) from `pipeline/fonts/`, so renders do not depend on
 Google Fonts. All four are under the SIL Open Font License 1.1; the licence
-texts are next to the files. If the lyric font still fails to load, the report
-and console say so (`render.font`). The website itself still loads Google
+texts are next to the files. If the lyric font or Space Grotesk (song card,
+watermark) still fails to load, the report and console name it (`render.font`). The website itself still loads Google
 Fonts.
 
 ## Lyrics and LRCLIB
@@ -134,6 +136,43 @@ only cause a fallback.
 **Limits:** the verification thresholds were tuned on one song. Accepted means
 the timings fit the audio's onsets, not that they are proven correct; a dense
 or very steady mix can mislead it in either direction. Listen before posting.
+
+## Cover art
+
+The first source that applies is used:
+
+1. `--cover`.
+2. A picture embedded in the audio file.
+3. A search by title and artist: the iTunes Search API, then the Deezer API if
+   iTunes has no usable match (or the request or image fails). No key is needed.
+4. No cover.
+
+The title and artist are found as for LRCLIB (below); if unknown, the search is
+skipped. `--no-cover-lookup` turns it off, and `--analyse-only` never searches.
+A found image is saved as `cover.jpg` or `cover.png` in the run folder and used
+exactly like `--cover`, including for style choice and, in AI mode, by the
+Director. `cover_source` in `report.json` records `source` (`file`, `embedded`,
+`itunes`, `deezer` or `null`), the matched title, artist, release and image URL,
+and in `skipped` why there is no cover.
+
+A release is accepted only if the title matches (ignoring case, punctuation and
+suffixes such as "from ...", feat. or remaster), your artist is one of those
+credited and the length is within 3 s of the audio. Remixes, mixes, edits,
+live, acoustic, instrumental, sped up, slowed, cover, karaoke and similar
+versions, named in the track or the release, are rejected unless your title says
+so too. The single (release named like the track) is preferred, then albums,
+then compilations.
+
+**Privacy:** the search sends the title and artist to Apple and, for the
+fallback, to Deezer; the image is then downloaded from their image hosts. Audio
+and lyrics are not sent.
+
+**Limits:** matching relies on what the services say, so a wrong or missing
+cover is possible; check it. Rejecting on doubt also loses some right ones, for
+example a song whose album title contains "Live" or "Mix", or a credit spelled
+differently from yours. Images under 500 px are refused.
+
+Found artwork is normally copyrighted, and using it is your decision.
 
 ## Automatic excerpt
 
@@ -229,6 +268,7 @@ Other useful options:
 
 - `--title`, `--artist`: override embedded metadata.
 - `--no-lrclib`: do not look lyrics up on lrclib.net.
+- `--no-cover-lookup`: do not search for cover art.
 - `--settings settings.json`: validated starting settings; AI may revise them.
 - `--from 30 --seconds 15`: export a specific excerpt; omission exports the song.
 - `--instrumental`: explicitly waive lyric requirements and hide lyrics.

@@ -15,8 +15,9 @@
      and the framing/pan maths.
 
      Deliberately NOT covered: anything needing requestAnimationFrame
-     (a hidden tab pauses it), LRCLIB, or a real audio file. Test
-     audio is synthesised here so the suite runs offline.
+     (a hidden tab pauses it), the real LRCLIB (fetch is faked), or a
+     real audio file. Test audio is synthesised here so the suite runs
+     offline.
      ============================================================ -->
 <style>
   :root{color-scheme:dark}
@@ -724,6 +725,221 @@ group('offline — analyser emulation');
      same===once && freq[bin]>once, `${once}, ${same}, ${freq[bin]}`);
   at=0.5; slow.reset(); slow.getByteFrequencyData(freq);
   ok('reset forgets the smoothing history', freq[bin]===once);
+}
+
+/* ------------------------------------------------------------- wordsync */
+group('wordsync — lyricsfile parsing');
+const WS=await import('./js/wordsync.js');
+// JSON is YAML, so most fixtures are written that way. Times are in seconds.
+const lyricsfile=(lines,offset=0)=>JSON.stringify({version:'1.0',metadata:{offset_ms:offset},
+  lines:lines.map(ws=>({text:ws.map(w=>w[1]).join('').trim(),start_ms:Math.round(ws[0][0]*1000),
+    words:ws.map(w=>({text:w[1],start_ms:Math.round(w[0]*1000)}))}))});
+const fails=async(source,duration=100)=>{
+  try{ await WS.parseLyricsfile(source,duration); return false; }catch(_){ return true; }
+};
+{
+  const src=['version: "1.0"','metadata: {title: t}','lines:',
+    '- text: red fox','  start_ms: 1000','  end_ms: 2000','  words:',
+    '  - {text: "red ", start_ms: 1000}','  - {text: "fox ", start_ms: 1500}',
+    '- text: ""','  start_ms: 5000',
+    '- {text: "blue [00:09.00]owl", start_ms: 9000}'].join('\n');
+  const lines=WS.buildLines(await WS.parseLyricsfile(src,20),0,20);
+  ok('block YAML parses into the parseLRC shape',
+     eq(lines[0],{time:1,text:'red fox',words:[{time:1,text:'red '},{time:1.5,text:'fox'}]}),
+     JSON.stringify(lines[0]));
+  ok('word segments rejoin to exactly the drawn text',
+     lines.filter(l=>l.words).every(l=>l.words.map(w=>w.text).join('')===l.text));
+  ok('a long gap after a line gets a blank timed line',
+     lines[1].time===2 && lines[1].text==='' && lines[1].words===null, JSON.stringify(lines[1]));
+  ok('timestamp tags never survive into the text',
+     lines.some(l=>l.text==='blue owl'), lines.map(l=>l.text));
+  const moved=WS.buildLines(await WS.parseLyricsfile(
+    lyricsfile([[[5,'a '],[4,'b']],[[3,'c']]],1000),20),-10,20);
+  const times=moved.flatMap(l=>[l.time,...(l.words||[]).map(w=>w.time)]);
+  ok('shifted and disordered times stay inside the track', times.every(t=>t>=0 && t<20), times);
+  ok('line times never run backwards', moved.every((l,i)=>!i||l.time>=moved[i-1].time));
+}
+ok('rejects broken YAML', await fails('lines: [unclosed'));
+ok('rejects a missing line list', await fails('version: "1.0"'));
+ok('rejects a line without a start', await fails('{lines: [{text: x}]}'));
+ok('rejects a non-string word', await fails('{lines: [{start_ms: 1, words: [{text: 5, start_ms: 1}]}]}'));
+ok('rejects a timestamp far past the track', await fails(lyricsfile([[[900,'x']]])));
+ok('rejects an oversized file', await fails('#'.repeat(200001)));
+ok('rejects text multiplied by YAML aliases',
+   await fails('lines:\n- &a {start_ms: 1, text: "'+'x'.repeat(1500)+'"}\n'+'- *a\n'.repeat(300)));
+ok('rejects custom YAML tags', await fails('lines: !!js/function "x"'));
+
+/* Irregularly spaced clicks: only the right shift lines up with all of them. */
+const rnd=(await import('./js/clock.js')).mulberry32(5);
+const starts=[];
+for(let t=1;starts.length<48;t+=0.25+rnd()*0.6) starts.push(Math.round(t*100)/100);
+const DUR=Math.ceil(starts[starts.length-1]+4);
+const clicks=(()=>{
+  const sr=16000,n=sr*DUR,buf=new ArrayBuffer(44+n*2),dv=new DataView(buf);
+  const wr=(o,s)=>{for(let i=0;i<s.length;i++)dv.setUint8(o+i,s.charCodeAt(i));};
+  wr(0,'RIFF');dv.setUint32(4,36+n*2,true);wr(8,'WAVEfmt ');
+  dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);
+  dv.setUint32(24,sr,true);dv.setUint32(28,sr*2,true);dv.setUint16(32,2,true);
+  dv.setUint16(34,16,true);wr(36,'data');dv.setUint32(40,n*2,true);
+  for(const h of starts) for(let i=0;i<sr*0.08;i++)
+    dv.setInt16(44+(Math.round(h*sr)+i)*2,20000*Math.sin(2*Math.PI*900*i/sr)*Math.exp(-i/(sr*0.02)),true);
+  return new File([buf],'clicks.wav',{type:'audio/wav'});
+})();
+// Six made-up words to a line
+const sung=(shift=0)=>{
+  const lines=[];
+  starts.forEach((t,i)=>{
+    if(i%6===0) lines.push([]);
+    lines[lines.length-1].push([t+shift,['zig ','mop ','dun ','vee ','pak ','lor '][i%6]]);
+  });
+  return lyricsfile(lines);
+};
+
+group('wordsync — the audio check');
+{
+  const curve=await WS.noveltyFor(clicks);
+  const good=WS.gate(curve,starts), off=WS.gate(curve,starts.map(t=>t+0.5));
+  ok('accepts word starts that sit on the onsets', good.accepted && Math.abs(good.shift)<=0.04,
+     JSON.stringify(good));
+  ok('rejects the same timings 0.5 s late', !off.accepted, JSON.stringify(off));
+  const small=WS.gate(curve,starts.map(t=>t+0.1));
+  ok('a small error is accepted and corrected', small.accepted && Math.abs(small.shift+0.1)<=0.04,
+     JSON.stringify(small));
+}
+
+group('lyrics — word timings from LRCLIB');
+{
+  const realFetch=window.fetch;
+  const keep={title:state.title,artist:state.artist,hasTrack:state.hasTrack,audioFile:state.audioFile};
+  let duration=DUR;
+  Object.defineProperty(audio,'duration',{configurable:true,get:()=>duration});
+  Object.assign(state,{title:'Made Up',artist:'Nobody',hasTrack:true,audioFile:clicks});
+
+  const synced='[00:01.00]zig mop dun\n[00:09.00]vee pak lor';
+  const record=(id,extra={})=>({id,trackName:'Made Up',artistName:'Nobody',duration:DUR,
+    syncedLyrics:synced,plainLyrics:'zig mop dun',hasWordSync:true,lyricsfile:sung(),...extra});
+  const late=record(1,{lyricsfile:sung(0.5)});
+  let calls=[], searched=[], exact=late, gateOpen=null, onSearch=null;
+  // Only LRCLIB is faked; the YAML reader is a module import, not a fetch.
+  window.fetch=async url=>{
+    const u=new URL(url); calls.push(u.pathname);
+    if(gateOpen) await gateOpen;
+    if(u.pathname==='/api/search' && onSearch) await onSearch();
+    return new Response(JSON.stringify(u.pathname==='/api/search'?searched:exact));
+  };
+  const status=()=>document.getElementById('lyrStatus').textContent;
+  const reset=()=>{ L.clearLyrics(); calls=[]; searched=[]; exact=late; onSearch=null; gateOpen=null; };
+
+  reset(); exact=record(1);
+  await L.fetchFromLRCLIB();
+  ok('word timings that fit are used', L.lyr.lines[0].words?.length===6, status());
+  ok('and reported as word-synced', /^Word-synced lyrics found \(8 lines\)/.test(status()), status());
+  ok('they count as real, not estimated', L.countEstimated()===0 && L.estimateWordTimes()===0);
+  ok('without a search for other records', eq(calls,['/api/get']), calls);
+  ok('word tags survive .lrc export', L.toLRC().includes('<00:01.00>zig '), L.toLRC().slice(0,120));
+  ok('they are not autosaved as the user\'s own work', !L.lyr.edited && L.saveSync()===false);
+
+  reset(); searched=[late,record(2,{artistName:'Someone Else'}),record(3,{duration:DUR+9}),record(4)];
+  await L.fetchFromLRCLIB();
+  ok('a misfit falls back to another record of the song',
+     L.lyr.lines[0].words?.length===6 && near(L.lyr.lines[0].words[0].time,1,0.05), status());
+
+  reset(); exact=record(1,{hasWordSync:false,lyricsfile:undefined}); searched=[record(4)];
+  await L.fetchFromLRCLIB();
+  ok('a record without word timings looks elsewhere too', !!L.lyr.lines[0].words, status());
+
+  reset(); searched=[late,record(2,{artistName:'Someone Else'}),record(3,{duration:DUR+9})];
+  await L.fetchFromLRCLIB();
+  ok('rejected words keep the line times',
+     eq(L.lyr.lines.map(l=>[l.time,l.words]),[[1,null],[9,null]]), JSON.stringify(L.lyr.lines));
+  ok('and the status says why', /Synced lyrics found \(2 lines\).*didn't fit/.test(status()), status());
+  ok('the estimate is still available afterwards', L.estimateWordTimes()===2);
+
+  reset(); exact=record(1,{lyricsfile:'lines: [oops'});
+  await L.fetchFromLRCLIB();
+  ok('a broken lyricsfile falls back to the synced lines',
+     L.lyr.lines.length===2 && /unreadable/.test(status()), status());
+
+  reset(); onSearch=()=>{ L.setLineText(0,'my own words'); }; searched=[record(4)];
+  await L.fetchFromLRCLIB();
+  ok('an edit during the check wins', L.lyr.lines[0].text==='my own words' && L.lyr.lines.length===2,
+     JSON.stringify(L.lyr.lines[0]));
+  ok('and no "checking" status is left behind', !/checking/.test(status()), status());
+
+  reset(); onSearch=()=>L.clearLyrics(); searched=[record(4)];
+  await L.fetchFromLRCLIB();
+  ok('a track change or clear during the check wins', !L.lyr.loaded && !L.lyr.lines.length, status());
+
+  reset(); exact=record(1);
+  { let release; gateOpen=new Promise(r=>release=r);
+    const slow=L.fetchFromLRCLIB();
+    L.ingestLyricsText('[00:02.00]pasted meanwhile','pasted');
+    release(); await slow;
+    ok('a slow fetch never replaces newer lyrics', L.lyr.lines[0].text==='pasted meanwhile', status());
+  }
+
+  reset(); exact=record(1);
+  localStorage.setItem(L.syncKey(),JSON.stringify({v:1,lines:[{t:3,x:'hand made'}]}));
+  onSearch=()=>L.restoreSync(); exact=late; searched=[record(4)];
+  await L.fetchFromLRCLIB();
+  ok('a restored hand-sync wins', L.lyr.lines[0].text==='hand made' && L.lyr.lines.length===1,
+     JSON.stringify(L.lyr.lines));
+  L.discardSync();
+
+  reset();
+  await L.applyRecord(late);
+  ok('a picked record that does not fit gives its line times',
+     !L.lyr.lines[0].words && /didn't fit/.test(status()) && !calls.length, status());
+  reset();
+  duration=NaN; state.hasTrack=false;
+  await L.applyRecord(late);
+  ok('with no track loaded the words are used, marked unverified',
+     !!L.lyr.lines[0].words && /unverified/.test(status()), status());
+  duration=DUR; state.hasTrack=true;
+
+  group('lyrics — search results');
+  reset();
+  const list=[
+    record(10,{trackName:'long',duration:DUR+60}),
+    record(11,{trackName:'plain',syncedLyrics:null,hasWordSync:false,lyricsfile:null}),
+    record(12,{trackName:'lines only',hasWordSync:false,lyricsfile:null}),
+    record(13,{trackName:'<img src=x onerror=alert(1)>',albumName:'"><b>y</b>',lyricsfile:sung(0.5)}),
+    record(14,{trackName:'words'})
+  ];
+  ok('order: matching length, then word sync, synced, plain; ties keep theirs',
+     eq(L.rankResults(list,DUR).map(r=>r.id),[13,14,12,11,10]), L.rankResults(list,DUR).map(r=>r.id));
+  ok('without a track only the kind of timing counts',
+     eq(L.rankResults(list,0).map(r=>r.id),[10,13,14,12,11]), L.rankResults(list,0).map(r=>r.id));
+  const checked=L.renderModalResults(list);
+  const box=document.getElementById('lyrModalResults');
+  const rows=()=>[...box.querySelectorAll('.modal-result')];
+  const badge=i=>rows()[i].querySelector('.mr-badge');
+  ok('three badge kinds', eq(rows().map((r,i)=>badge(i).className.split(' ')[1]),
+     ['word','word','synced','plain','word']));
+  ok('record text is escaped, never markup',
+     !box.querySelector('img,b') && rows()[0].querySelector('.mr-title').textContent.startsWith('<img'));
+  const order=rows();
+  await checked;
+  ok('a word record that fits is ticked', /✓/.test(badge(1).textContent), badge(1).textContent);
+  ok('a misfit says so, with a reason',
+     badge(0).classList.contains('off') && /· off/.test(badge(0).textContent) && /line up/.test(badge(0).title),
+     badge(0).outerHTML);
+  ok('a record of another length is not checked', badge(4).textContent==='Word sync', badge(4).textContent);
+  const chip=rows()[4].querySelector('.mr-dur');
+  ok('its duration is flagged, in words as well as colour',
+     chip.classList.contains('off') && chip.title===`Your track is ${U.fmtTime(DUR)}` &&
+     chip.textContent.includes('Your track is'), chip.outerHTML);
+  ok('badges change in place, rows never move', rows().every((r,i)=>r===order[i]));
+  const again=L.renderModalResults(list);
+  L.closeLyricsModal();
+  await again;
+  ok('closing the modal stops the check', badge(1).textContent==='Word sync', badge(1).textContent);
+  box.innerHTML='';
+
+  L.clearLyrics();
+  window.fetch=realFetch;
+  delete audio.duration;
+  Object.assign(state,keep);
 }
 
 /* --------------------------------------------------------------- report */

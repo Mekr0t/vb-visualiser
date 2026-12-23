@@ -511,6 +511,7 @@ body.clean #phone{
   min-height:0;
 }
 .modal-result{
+  position:relative;
   width:100%;text-align:left;
   background:var(--panel-2);
   border:1px solid var(--line);
@@ -524,17 +525,21 @@ body.clean #phone{
 }
 .modal-result:hover{background:#262932;border-color:var(--accent)}
 .modal-result:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.modal-result .mr-title{font-size:13.5px;font-weight:700}
-.modal-result .mr-tags{display:flex;align-items:center;gap:6px}
+.modal-result .mr-title{font-size:13.5px;font-weight:700;overflow-wrap:anywhere}
+.modal-result .mr-tags{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .modal-result .mr-dur{
   font-size:11px;color:var(--dim);
   background:rgba(255,255,255,.06);
   border-radius:5px;padding:2px 6px;
 }
+.modal-result .mr-dur.off{background:transparent;border:1px dashed var(--accent);color:#E3C690;padding:1px 5px}
 .modal-result .mr-badge{font-size:11px;font-weight:700;border-radius:5px;padding:2px 6px}
+.modal-result .mr-badge.word{background:var(--accent);color:var(--accent-ink)}
+.modal-result .mr-badge.word.off{background:transparent;border:1px dashed var(--dim);color:var(--dim);padding:1px 5px;font-weight:400}
 .modal-result .mr-badge.synced{background:rgba(143,181,174,.18);color:var(--soft)}
 .modal-result .mr-badge.plain{background:rgba(255,255,255,.08);color:var(--dim)}
-.modal-result .mr-sub{font-size:12px;color:var(--dim)}
+.modal-result .mr-sub{font-size:12px;color:var(--dim);overflow-wrap:anywhere}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
 /* ---------- Lyrics editor ---------- */
 .led-panel{max-width:620px;max-height:min(760px,88vh)}

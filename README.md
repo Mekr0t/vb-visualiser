@@ -73,7 +73,7 @@ palette extractor handles that, `captureStream()` then throws and the recorder
 
 ## Tests
 
-Open `test.html` on the same server: 136 assertions, no framework, no install,
+Open `test.html` on the same server: 182 assertions, no framework, no install,
 no network. Test audio is synthesised in the page, so it runs offline, and the
 tab title carries the result so you don't have to read the page to know.
 
@@ -90,7 +90,11 @@ a second — far too coarse to observe anything that accumulates over frames. Fo
 the same reason the suite takes appreciably longer to finish when its tab isn't
 visible; it isn't stuck.
 
-Not covered, deliberately: LRCLIB, and the DOM wiring in `main.js`.
+The LRCLIB word timings are covered with a faked `fetch`, made-up words and
+synthesised clicks: parsing including malformed files, the audio check, falling
+back to another record, races with edits and track changes, and the search list.
+
+Not covered, deliberately: the real LRCLIB, and the DOM wiring in `main.js`.
 
 ## Features
 
@@ -125,6 +129,19 @@ a search picker when the exact match misses. Synced LRC renders as a 3-line
 stack, active line centred and neighbours ghosted; plain-lyrics results get
 evenly distributed timing, clearly labelled as approximate. Manual fallback:
 upload, paste or drop `.lrc` or plain text. Sync offset ±3 s, also on `[` / `]`.
+
+**Word timings from LRCLIB** — many records also carry crowd-sourced per-word
+times, often a second or so off, so they are used only after checking them
+against the loaded audio: word starts have to sit on onsets much better than at
+any other shift (the same test the [pipeline](pipeline/README.md) applies; it
+runs locally and the audio never leaves the browser). The line-synced lyrics
+appear first; if the record's words don't fit, other records of the same song
+are tried, and if none fits the line times stay and the status says so. A new
+track, a manual pick, an edit or a restored sync made meanwhile always wins.
+In the search list, records are badged **Word sync**, **Synced** or **Plain**;
+word-synced ones about as long as your track are then marked ✓ or *off*, and a
+length that differs by more than 3 s is flagged. With no track loaded, a picked
+record's words are used unverified. The check needs at least 30 words.
 
 **Six line animations** — *Karaoke sweep* fills the line as it plays,
 word-accurate on enhanced `.lrc`. *Word pop*, *Word reveal*, *Spotlight word*
@@ -218,6 +235,9 @@ js/videobg.js       Looping muted video background, slaved to the audio
 js/beat.js          Spectral-flux onset detection (per-frame dynamics)
 js/particles.js     Burst + ambient particle system
 js/lyrics.js        LRC parsing, LRCLIB fetch/search, timing, editing, autosave
+js/wordsync.js      LRCLIB word timings: parsing and the check against the audio
+js/fft.js           FFT shared by the audio check and offline rendering
+js/vendor/          js-yaml 4.1.0 (MIT), loaded only to read LRCLIB word timings
 js/editor.js        Tap-to-time lyrics editor (modal UI)
 js/recorder.js      Canvas + audio capture to MP4/WebM (MediaRecorder)
 js/render.js        Frame loop, visual modes, lyrics stack, overlays
@@ -243,6 +263,7 @@ the lyrics the moment a timestamp went backwards.
 ## Credits
 
 Lyrics data from [LRCLIB](https://lrclib.net) — free, open synced-lyrics
-database. ID3 reading via [jsmediatags](https://github.com/aadsm/jsmediatags),
+database. YAML parsing via [js-yaml](https://github.com/nodeca/js-yaml), vendored
+with its licence in `js/vendor/`. ID3 reading via [jsmediatags](https://github.com/aadsm/jsmediatags),
 loaded from cdnjs at runtime under a pinned SRI hash; the app degrades
 gracefully without it.

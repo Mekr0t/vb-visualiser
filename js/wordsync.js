@@ -1,7 +1,7 @@
 /*
-  Word-timed lyrics from LRCLIB's `lyricsfile`, used only when they fit the
-  audio. Records are crowd-sourced and often off by 0.3–1.4 s, so a matching
-  title is not enough: word starts have to line up with what is heard.
+  Word-timed lyrics from LRCLIB's `lyricsfile`, checked against the audio.
+  Records are crowd-sourced and often off by 0.3–1.4 s, so a matching title is
+  not enough: to fit, word starts have to line up with what is heard.
 
   A port of pipeline/lrclib.py — same parsing, same constants, same accept
   rule — so the app and the pipeline judge a record the same way. No DOM and no

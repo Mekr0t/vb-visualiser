@@ -13,8 +13,9 @@ import { parseLyricsfile, wordStarts, buildLines, gate, noveltyFor, sameSong, ti
   3. syncedLyrics (LRC) is parsed into [{time, text}].
   4. plainLyrics-only records get lines distributed evenly across the
      track — clearly labelled as approximate.
-  Records with word timings (`lyricsfile`) replace the line-synced text only
-  once wordsync.js has found they fit the loaded audio.
+  Records with word timings (`lyricsfile`) replace the line-synced text once
+  wordsync.js has found they fit the loaded audio. A record picked by hand
+  gets its word timings even when they don't, with a warning.
   5. Manual fallback: upload a .lrc file or paste LRC/plain text.
   Offset is in-memory only (resets on reload) by design.
 */
@@ -818,9 +819,10 @@ function trackDuration(){
   return state.hasTrack && isFinite(d) && d>0 ? d : 0;
 }
 
-/* Shows a record's lyrics at once, line-synced, then swaps in its word timings
-   if they fit the audio. `auto` marks the fetch on track load, which may also
-   borrow word timings from another record of the same song. */
+/* Shows a record's lyrics at once, line-synced, then swaps in its word timings.
+   `auto` marks the fetch on track load, which uses them only if they fit the
+   audio and may borrow them from another record of the same song. A manual
+   pick uses any that can be read. */
 export async function applyRecord(rec, auto=false){
   let mine=++revision;
   if(rec.instrumental){
@@ -870,6 +872,7 @@ export async function applyRecord(rec, auto=false){
     setSynced(found.lines,'LRCLIB');
     const n=found.lines.filter(l=>l.text).length;
     if(found.unverified) lyrStatus(`Word-synced lyrics loaded (${n} lines) — unverified, no track to check against`,true);
+    else if(found.why) lyrStatus(`Word-synced lyrics loaded (${n} lines) — ${found.why}`,true);
     else lyrStatus(`Word-synced lyrics found (${n} lines)`);
     return;
   }
@@ -884,6 +887,7 @@ const WHY={
 };
 
 /* One record's word timings against the loaded track: {verdict, lines, z}.
+   `lines` are safe to use; `unchecked` are unshifted ones that did not pass.
    `seen` remembers results by timings, since LRCLIB holds many copies. */
 async function judgeRecord(rec, duration, seen){
   let parsed;
@@ -892,28 +896,31 @@ async function judgeRecord(rec, duration, seen){
   const starts=wordStarts(parsed);
   if(!starts.length) return {verdict:'broken'};
   if(!duration) return {verdict:'unverified', lines:buildLines(parsed,0,0)};
-  if(starts.length<MIN_WORDS) return {verdict:'few'};
+  const failed=verdict=>({verdict, unchecked:buildLines(parsed,0,duration)});
+  if(starts.length<MIN_WORDS) return failed('few');
   const key=starts.join();
   let result=seen && seen.get(key);
   if(!result){
     try{ result=gate(await noveltyFor(state.audioFile), starts); }
-    catch(_){ return {verdict:'error'}; }
+    catch(_){ return failed('error'); }
     if(seen) seen.set(key,result);
   }
-  if(!result.accepted) return {verdict:'off', z:result.z};
+  if(!result.accepted) return {...failed('off'), z:result.z};
   return {verdict:'fit', z:result.z, lines:buildLines(parsed,result.shift,duration)};
 }
 
-// {lines} when some word timings can be used, else {why} (null: there were none)
+// {lines} when some word timings can be used (with `why` if a manual pick's did
+// not pass the check), else {why} (null: there were none)
 async function findWords(rec, auto, stale){
   const duration=trackDuration();
-  if(duration && !state.audioFile) return {why:WHY.error};
+  if(auto && duration && !state.audioFile) return {why:WHY.error};
   const seen=new Map();
   let why=null;
   if(rec.hasWordSync){
     const own=await judgeRecord(rec,duration,seen);
     if(own.lines) return {lines:own.lines, unverified:own.verdict==='unverified'};
     why=WHY[own.verdict];
+    if(!auto && own.unchecked) return {lines:own.unchecked, why};
   }
   if(!auto || !duration || stale()) return {why};
 
@@ -1009,9 +1016,9 @@ function paintVerdict(badge, verdict){
     badge.innerHTML='Word sync <span aria-hidden="true">✓</span>'+srOnly('(fits your track)');
   }else if(verdict==='off' || verdict==='broken'){
     badge.classList.add('off');
-    badge.title=(verdict==='off'
-      ? 'The word timings don\'t line up with your track.'
-      : 'The word timings can\'t be read.')+' Picking this uses its line times.';
+    badge.title=verdict==='off'
+      ? 'The word timings don\'t line up with your track. Picking this loads them anyway.'
+      : 'The word timings can\'t be read. Picking this uses its line times.';
     badge.innerHTML='Word sync · off'+srOnly('('+badge.title+')');
   }else if(verdict==='few'){
     badge.title='Too few words to check against your track';

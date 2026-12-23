@@ -73,7 +73,7 @@ palette extractor handles that, `captureStream()` then throws and the recorder
 
 ## Tests
 
-Open `test.html` on the same server: 182 assertions, no framework, no install,
+Open `test.html` on the same server: 185 assertions, no framework, no install,
 no network. Test audio is synthesised in the page, so it runs offline, and the
 tab title carries the result so you don't have to read the page to know.
 
@@ -131,12 +131,14 @@ evenly distributed timing, clearly labelled as approximate. Manual fallback:
 upload, paste or drop `.lrc` or plain text. Sync offset ±3 s, also on `[` / `]`.
 
 **Word timings from LRCLIB** — many records also carry crowd-sourced per-word
-times, often a second or so off, so they are used only after checking them
-against the loaded audio: word starts have to sit on onsets much better than at
-any other shift (the same test the [pipeline](pipeline/README.md) applies; it
-runs locally and the audio never leaves the browser). The line-synced lyrics
-appear first; if the record's words don't fit, other records of the same song
-are tried, and if none fits the line times stay and the status says so. A new
+times, often a second or so off, so they are checked against the loaded audio
+before being used automatically: word starts have to sit on onsets much better
+than at any other shift (the same test the [pipeline](pipeline/README.md)
+applies; it runs locally and the audio never leaves the browser). The
+line-synced lyrics appear first; if the record's words don't fit, other records of the same song
+are tried, and if none fits the line times stay and the status says so. A record
+you pick yourself gets its word timings even if they don't fit or can't be
+checked, unshifted and with a warning; only unreadable ones are left out. A new
 track, a manual pick, an edit or a restored sync made meanwhile always wins.
 In the search list, records are badged **Word sync**, **Synced** or **Plain**;
 word-synced ones about as long as your track are then marked ✓ or *off*, and a

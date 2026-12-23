@@ -888,8 +888,19 @@ group('lyrics — word timings from LRCLIB');
 
   reset();
   await L.applyRecord(late);
-  ok('a picked record that does not fit gives its line times',
-     !L.lyr.lines[0].words && /didn't fit/.test(status()) && !calls.length, status());
+  ok('a picked record that does not fit still gives its word times, unshifted',
+     near(L.lyr.lines[0].words?.[0].time,1.5,0.05) && !calls.length, JSON.stringify(L.lyr.lines[0]));
+  ok('and the status warns about the misfit',
+     /^Word-synced lyrics loaded \(8 lines\).*didn't fit/.test(status()) &&
+     document.getElementById('lyrStatus').classList.contains('warn'), status());
+  reset();
+  await L.applyRecord(record(5,{lyricsfile:lyricsfile([[[2,'zig '],[3,'mop']]])}));
+  ok('a picked record with too few words to check gives them too',
+     L.lyr.lines[0].words?.length===2 && /loaded.*too few/.test(status()), status());
+  reset();
+  await L.applyRecord(record(6,{lyricsfile:'lines: [oops'}));
+  ok('a picked broken lyricsfile falls back to the line times',
+     L.lyr.lines.length===2 && !L.lyr.lines[0].words && /unreadable/.test(status()), status());
   reset();
   duration=NaN; state.hasTrack=false;
   await L.applyRecord(late);

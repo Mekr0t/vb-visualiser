@@ -1,66 +1,207 @@
-// Pure arrangement planner. All times are in audio seconds, including lyric
-// starts (the caller subtracts the user's sync offset). No edits to sources.
-export function arrange(plan,lines=[],variant=0){
-  const {duration,energy,cuts,hits}=plan;
-  if(!(duration>0) || !energy.length) throw Error('No audio to analyse');
-  const rate=energy.length/duration;
-  const sum=new Float64Array(energy.length+1);
-  for(let i=0;i<energy.length;i++) sum[i+1]=sum[i]+energy[i];
-  const mean=(start,end)=>{
-    const a=Math.max(0,Math.floor(start*rate)), b=Math.min(energy.length,Math.ceil(end*rate));
-    return (sum[b]-sum[a])/Math.max(1,b-a);
-  };
-  const gap=duration<45?5:duration<90?7:9;
-  const edge=Math.min(gap,Math.max(3,duration*.095));
-  const limit=Math.min(36,Math.floor(duration/(gap*1.52)));
-  const candidates=new Map();
-  function add(t,weight){
-    if(t<edge || t>duration-edge) return;
-    const rise=mean(t,t+2)-mean(t-2,t);
-    const score=weight+Math.abs(rise)*1.6;
-    if(score>.29 && (candidates.get(t)??0)<score) candidates.set(t,score);
-  }
-  for(const time of cuts) add(time,1.4);
-  for(const time of hits) add(time,.55);
-  // A falling section can matter as much as a drop. Compare sustained
-  // levels either side, so a single loud sample can't create a scene.
-  for(let i=1;i<energy.length;i+=2) add(i/rate,0);
-  for(const line of lines) add(line.time,.23);
-  const ranked=[...candidates].sort((a,b)=>b[1]-a[1] || a[0]-b[0]);
-  const starts=[0];
-  for(const [t] of ranked){
-    if(starts.length>limit) break;
-    if(starts.slice(1).every(s=>Math.abs(s-t)>=gap)) starts.push(t);
-  }
-  starts.sort((a,b)=>a-b);
+import {reduceMotion} from './config.js';
+import {state} from './state.js';
+import {presets,validStyle} from './looks.js';
+import {sungEnd} from './structure.js';
 
-  const scenes=[];
-  for(let i=0;i<starts.length;i++){
-    const time=starts[i], end=starts[i+1]??duration;
-    const power=mean(time,end);
-    const rise=i?mean(time,time+2)-mean(time-2,time):0;
-    const lyrics=lines.filter(line=>line.time<end && line.end>time);
-    const words=lyrics.some(line=>line.words);
-    const peak=cuts.includes(time) || rise>.31;
-    const quiet=!peak && (power<.32 || rise<-.26);
-    // Each preset brings its own motion and type treatment. Keep word-led
-    // styles for scenes that have word timings. Depth type as the base would
-    // override typography on every subsequent scene, so use it only on cuts.
-    let pool;
-    if(quiet) pool=lyrics.length?['Afterglow','Silk','Crystal']:['Particle Galaxy','Afterglow','Silk'];
-    else if(peak) pool=words?['Shatter','Type Helix','Liquid Chrome']:['Shatter','Infinity Tunnel','Black Hole'];
-    else if(words) pool=power>.62?['Liquid Chrome','Satellite','Rough Print']:['Crystal','Molten','Cover story'];
-    else if(lyrics.length) pool=['Particle Galaxy','Afterglow','Cover story'];
-    else pool=power>.62?['Infinity Tunnel','Black Hole','Crystal']:['Particle Galaxy','Liquid Chrome','Silk'];
-    if(i && words && !quiet && !peak) pool.unshift('Depth type');
-    const order=pool.map((_,j)=>pool[(variant+j)%pool.length]);
-    const name=order.find(n=>!scenes.slice(-2).some(s=>s.name===n))??order.find(n=>n!==scenes.at(-1)?.name);
-    const previous=i>1?scenes[i-1].transition:null;
-    const fracture=['Shatter','Rough Print'].includes(name);
-    const flight=peak || ['Infinity Tunnel','Particle Galaxy','Black Hole'].includes(name);
-    const choices=fracture?['split','dive']:flight?['dive','roll']:['roll','dive'];
-    const transition=choices.find(kind=>kind!==previous);
-    scenes.push({time,name,transition});
+/* ---------------- three directions ---------------- */
+
+/*
+  Pure arrangement planner. All times are in audio seconds, including lyric
+  starts (the caller subtracts the user's sync offset). No edits to sources.
+
+  propose() turns the sections of a song into three different videos. A concept
+  is a visual language: which visuals belong together, one palette and typeface,
+  how often it cuts and how, and how far its effects may go. Sections are mapped
+  to a few roles, and a role looks the same every time it returns.
+*/
+const CONCEPTS=[
+  {id:'cinematic',name:'Cinematic',tagline:'Wide, slow scenes and film titles',
+    // No look of its own for the calm parts: they stay with the verse, uncut.
+    looks:[
+      {verse:'Afterglow',lift:'Crystal',peak:'Black Hole'},
+      {verse:'Silk',lift:'Afterglow',peak:'Particle Galaxy'},
+      {verse:'Particle Galaxy',lift:'Silk',peak:'Crystal'}],
+    themes:['studio','ember','soda'],
+    font:'serif', caps:false, size:0, long:36, spread:1.1,
+    moves:{verse:'roll',lift:'roll',peak:'dive',extra:'roll'},
+    timed:{slow:'stills',mid:'editorial',fast:'phrase'}, lines:{slow:'stills',mid:'stills',fast:'phrase'},
+    fx:{fxZoom:16,fxTrails:20,fxGlitch:0,fxVignette:52,fxGrain:24,shakeIntensity:0}},
+  {id:'kinetic',name:'Kinetic',tagline:'Fast cuts, hard hits, huge type',
+    looks:[
+      {calm:'Chrome knot',verse:'Shatter',lift:'Molten',peak:'Infinity Tunnel'},
+      {calm:'Molten',verse:'Infinity Tunnel',lift:'Shatter',peak:'Liquid Chrome'},
+      {calm:'Shatter',verse:'Chrome knot',lift:'Infinity Tunnel',peak:'Molten'}],
+    themes:['neon','soda','ember'],
+    font:'anton', caps:true, size:6, long:14, spread:.6,
+    moves:{calm:'split',verse:'split',lift:'dive',peak:'dive',extra:'cut'},
+    timed:{slow:'satellite',mid:'poster',fast:'oneword'}, lines:{slow:'poster',mid:'poster',fast:'phrase'},
+    fx:{fxZoom:52,fxTrails:38,fxGlitch:36,fxVignette:34,fxGrain:10,shakeIntensity:46}},
+  {id:'graphic',name:'Graphic',tagline:'Print, rhythm and moving letters',
+    looks:[
+      {calm:'Pulse',verse:'Rough Print',lift:'Bars',peak:'Type Helix'},
+      {calm:'Type Helix',verse:'Pulse',lift:'Type Helix',peak:'Rough Print'},
+      {calm:'Rough Print',verse:'Type Helix',lift:'Pulse',peak:'Bars'}],
+    themes:['ember','neon','studio'],
+    font:'grotesk', caps:true, size:0, long:22, spread:.75,
+    moves:{calm:'cut',verse:'cut',lift:'cut',peak:'roll',extra:'cut'},
+    timed:{slow:'offset',mid:'offset',fast:'stamp'}, lines:{slow:'stamp',mid:'stamp',fast:'sweep'},
+    fx:{fxZoom:30,fxTrails:0,fxGlitch:14,fxVignette:16,fxGrain:44,shakeIntensity:22}}
+];
+const ROLES={intro:'calm',outro:'calm',break:'calm',verse:'verse',prechorus:'lift',bridge:'lift',
+  chorus:'peak',drop:'peak'};
+const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
+
+// The two bar presets are named after their palette.
+function lookName(name,theme){
+  return name==='Bars' ? {ember:'Ember',studio:'Studio'}[theme]??'Pulse' : name;
+}
+
+// How these lines are sung. `words` may be missing, or true from callers that
+// only know that there are timings.
+function delivery(lines){
+  if(!lines.length) return null;
+  let words=0, seconds=0, held=0, gaps=0, timed=0;
+  for(const line of lines){
+    const count=line.text?.trim().split(/\s+/).length||1;
+    words+=count;
+    seconds+=Math.max(.4,(line.text?sungEnd(line):line.end)-line.time);
+    if(line.words) timed++;
+    if(Array.isArray(line.words)) line.words.forEach((w,i,all)=>{
+      if(!i) return;
+      gaps++;
+      if(w.time-all[i-1].time>.75) held++;
+    });
   }
-  return {base:scenes[0].name,cuts:scenes.slice(1)};
+  const size=lines.map(l=>l.text?.trim().length??0).sort((a,b)=>a-b)[lines.length>>1];
+  const rate=words/seconds;
+  return {pace:gaps && held/gaps>.4 || rate<1.45 ? 'slow' : rate>2.9 ? 'fast' : 'mid',
+    long:size>30, timed:timed>=lines.length*.6};
+}
+
+function typography(concept,sung,level){
+  const {pace,long,timed}=sung??{pace:'slow',timed:false};
+  const size=106+concept.size+{slow:14,mid:0,fast:-6}[pace]-(long?18:0)+Math.round(12*(level-.5));
+  return {lyrAnim:concept[timed?'timed':'lines'][pace],
+    // Long lines in capitals need the narrower of the two poster faces.
+    lyrFont:long && concept.font==='anton'?'bebas':concept.font,
+    lyrSize:clamp(size,76,134), lyrCaps:concept.caps};
+}
+
+// `level` is how hard this scene may hit, 0..1.
+function sceneStyle(concept,look,theme,level,sung){
+  const preset=presets.get(look), hard=clamp((level-.25)/.75), fx={};
+  for(const [key,most] of Object.entries(concept.fx)) fx[key]=Math.round(most*(key==='fxVignette'?.6+.4*level:hard));
+  // Below that a glitch is a fault, not an effect.
+  if(level<.6) fx.fxGlitch=0;
+  fx.fxGrain=Math.max(fx.fxGrain,Math.round(preset.fxGrain*(.5+.5*level)));
+  if(reduceMotion) fx.fxZoom=fx.fxTrails=fx.fxGlitch=fx.fxGrain=0;
+  return validStyle({...presets.get('Studio'),...preset,card:false,theme,...fx,
+    flash:preset.flash && level>.35, particles:!reduceMotion && level>.8 && concept.fx.shakeIntensity>0,
+    shake:!reduceMotion && level>.75 && concept.fx.shakeIntensity>0,
+    ...typography(concept,sung,level),
+    typeSource:state.typeSource, customAccents:state.customAccents, customBgColor:state.customBgColor});
+}
+
+/* Three edits of the same song: [{id,name,tagline,base:{name,style},
+   cuts:[{time,name,transition,style}],highlight}]. The same input gives the
+   same result; another `round` gives other looks for the same three concepts. */
+export function propose({plan,structure,lines=[],round=0}){
+  const {duration}=plan;
+  if(!(duration>0)) throw Error('No audio to analyse');
+  const sections=(structure?.sections??[]).filter(s=>s.start<duration)
+    .map(s=>({...s,end:Math.min(s.end,duration)}));
+  if(!sections.length) sections.push({start:0,end:duration,kind:'instrumental',power:.5,group:0,vocal:null});
+  const single=sections.length===1;
+  const played=(list)=>list.reduce((n,s)=>n+s.power*(s.end-s.start),0)/Math.max(.001,list.reduce((n,s)=>n+s.end-s.start,0));
+  const rest=played(sections.filter(s=>s.kind==='instrumental'));
+  const peakGroups=new Set(sections.filter(s=>ROLES[s.kind]==='peak').map(s=>s.group));
+  const roleOf=s=>ROLES[s.kind] ?? (peakGroups.has(s.group)?'peak':rest>.66 && !single?'lift':rest<.3?'calm':'verse');
+  for(const s of sections) s.role=roleOf(s);
+  const loudest=[...sections].sort((a,b)=>(b.role==='peak')-(a.role==='peak') || b.power-a.power || a.start-b.start)[0];
+
+  // Start listening a moment before the best part, so that it can arrive.
+  let highlight=loudest.start-4;
+  if(single && plan.energy?.length){
+    const rate=plan.energy.length/duration, span=Math.max(1,Math.round(6*rate));
+    let sum=0, best=-1;
+    for(let i=0;i<plan.energy.length;i++){
+      sum+=plan.energy[i]-(plan.energy[i-span]??0);
+      if(i>=span-1 && sum>best+1e-6){ best=sum; highlight=(i-span+1)/rate-2; }
+    }
+  }
+  highlight=clamp(highlight,0,Math.max(0,duration-12));
+
+  // Room to read between cuts, stretched or tightened per concept.
+  const space=duration<45?5:duration<90?7:9, edge=Math.min(space,Math.max(3,duration*.095));
+  const during=(s,l)=>(l.time+Math.min(l.end,l.time+4))/2>=s.start && (l.time+Math.min(l.end,l.time+4))/2<s.end;
+  const whole=delivery(lines);
+  const sings={}, energy={};
+  for(const role of new Set(sections.map(s=>s.role))){
+    const mine=sections.filter(s=>s.role===role);
+    sings[role]=delivery(lines.filter(l=>mine.some(s=>during(s,l))))??whole;
+    energy[role]=played(mine);
+  }
+  const lastPeak=sections.findLast(s=>s.role==='peak');
+  const finale=sections.filter(s=>s.role==='peak').length>1 ? lastPeak : null;
+
+  return CONCEPTS.map(concept=>{
+    const turn=concept.looks.length, set=concept.looks[round%turn];
+    const theme=concept.themes[(round+Math.floor(round/turn))%concept.themes.length];
+    const gap=Math.max(4,space*concept.spread), limit=Math.min(36,Math.floor(duration/(gap*1.52)));
+    const part=s=>set[s.role]?s.role:'verse';
+    const levelOf=s=>{
+      const role=part(s), p=energy[role]??energy[s.role];
+      if(s===finale) return 1;
+      return clamp({calm:.32*p,verse:.22+.4*p,lift:.32+.42*p,peak:.72+.2*p}[role]);
+    };
+    const scene=(s,look=set[part(s)])=>{
+      const name=lookName(look,theme);
+      return {name,style:sceneStyle(concept,name,theme,levelOf(s),sings[part(s)]??whole)};
+    };
+
+    // Whatever starts too early to be cut to is what the video opens with.
+    const first=sections.findLast(s=>s.start<edge);
+    const wanted=[];
+    sections.forEach((s,i)=>{
+      if(s.start>=edge && s.start<=duration-edge){
+        const before=sections[i-1];
+        wanted.push({time:s.start,section:s,...scene(s),transition:concept.moves[part(s)],
+          weight:s.role==='peak'?3:before.role==='peak'?2:1+Math.abs(s.power-before.power)});
+      }
+      // A long stretch gets a second camera, on a strong hit. Only a song with
+      // nothing else to cut on gets more than one.
+      // Without a chorus or drop, that is where the concept's strongest look goes.
+      const length=s.end-s.start, next=sections[i+1], long=concept.long*(lastPeak?1:.7);
+      const other=set[!lastPeak?'peak':s.role==='lift'?'verse':'lift'];
+      // Never within a chorus or drop: it has to be the same each time it returns.
+      if((s.role==='calm' || s.role==='peak') && !single || length<long || next && set[part(next)]===other) return;
+      const parts=single?Math.min(12,Math.floor(length/long)+1):2;
+      for(let k=1;k<parts;k++){
+        const at=s.start+length*k/parts, reach=Math.min(length/parts*.35,8);
+        const hits=(plan.hits??[]).filter(t=>Math.abs(t-at)<=reach && t-s.start>=gap && s.end-t>=gap);
+        const cost=t=>Math.abs(t-at)+(lines.some(l=>t>l.time+.1 && t<l.end-.1)?2.5:0);
+        // Quiet passages have no strong hits: count whole bars instead.
+        const bar=240/structure?.bpm, count=s.start+Math.round((at-s.start)/bar)*bar;
+        const time=hits.sort((a,b)=>cost(a)-cost(b) || a-b)[0]??count;
+        if(!(time-s.start>=gap && s.end-time>=gap && time>=edge && time<=duration-edge)) continue;
+        wanted.push({time,section:s,...scene(s,k%2?other:undefined),transition:concept.moves.extra,weight:.4});
+      }
+    });
+    wanted.sort((a,b)=>b.weight-a.weight || a.time-b.time);
+    // A cut to the look already on screen is none, but would keep others away:
+    // two peaks close together must not hide the verse between them. Take such
+    // cuts out and choose again.
+    const base=scene(first);
+    let chosen, idle;
+    do{
+      chosen=[];
+      for(const cut of wanted)
+        if(chosen.length<limit && chosen.every(c=>Math.abs(c.time-cut.time)>=gap)) chosen.push(cut);
+      chosen.sort((a,b)=>a.time-b.time);
+      idle=chosen.find((c,i)=>c.name===(chosen[i-1]??base).name);
+      if(idle) wanted.splice(wanted.indexOf(idle),1);
+    }while(idle);
+    const cuts=chosen.map(({time,name,transition,style})=>({time,name,transition,style}));
+    return {id:concept.id,name:concept.name,tagline:concept.tagline,base,cuts,highlight};
+  });
 }

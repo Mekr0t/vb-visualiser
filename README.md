@@ -73,7 +73,7 @@ palette extractor handles that, `captureStream()` then throws and the recorder
 
 ## Tests
 
-Open `test.html` on the same server: 390 assertions, no framework, no install,
+Open `test.html` on the same server: 464 assertions, no framework, no install,
 no network. Test audio is synthesised in the page, so it runs offline, and the
 tab title carries the result so you don't have to read the page to know.
 
@@ -232,8 +232,8 @@ new upload — a crop belongs to the picture it was made for.
 and bass locally. The seek bar shows the amplitude envelope, with white
 markers at sustained energy jumps. The camera pulls back for quieter sections,
 pushes in around jumps and reframes the lyrics. Intro and outro are timed
-relative to the full song. These are energy cues, not verse or chorus labels.
-Safe mode and reduced motion suppress camera movement.
+relative to the full song. The camera follows energy only; the verse and
+chorus labels of the **Sections** lane play no part in it. Safe mode and reduced motion suppress camera movement.
 
 **Export MP4** — WebCodecs encodes each 1080×1920 frame at 30 or 60 fps.
 The browser combines H.264 video and AAC audio locally using the bundled
@@ -299,7 +299,7 @@ moving the start back if necessary to fit. Select **Full song** for the
 complete track. Loading a new track clears the previous export range.
 
 **Manual Editor** starts with your chosen style. Select **Smart Create**
-before loading audio to arrange scenes automatically. Selecting a style card
+before loading audio to get three edits to choose from as soon as it loads. Selecting a style card
 on the start screen switches back to Manual Editor.
 
 **Quick** opens with Style, Audio and Lyrics. Choose a track or drop it on
@@ -347,19 +347,40 @@ swap them, and **Use A** or **Use B** to apply one.
 
 ## Smart Create
 
-Load a track, then click **Smart Create** in Style. The editor uses the local
-audio analysis to arrange a base style, scene changes and transitions. It
-favours strong attacks and sustained changes in energy. Short or steady
-tracks may keep a single look. Timing comes from the audio and any visible
-synced lyrics already loaded. Add lyrics first for word-led typography.
-The original lyric text and timestamps stay intact.
+Load a track, then click **Smart Create** in Style. The audio is analysed on
+your device and three edits of the whole song open side by side: **Cinematic**
+(wide, slow scenes and film titles), **Kinetic** (fast cuts, hard hits, huge
+type) and **Graphic** (print, rhythm and moving letters). All three play in
+step with the song, starting just before its strongest part. The strip under
+each picture shows its scenes across the song. Press Space to play or pause,
+seek with the slider or jump to a section by its name. **Show 3 more** offers
+other looks for the same three concepts and **Back** returns to the last set.
+On a phone, swipe between the pictures. With reduced motion they are still
+frames that follow the slider.
 
-The draft replaces the current base style and cuts. **Undo** restores the
-previous edit in one step during this session. Click Smart Create again for
-a different selection of styles, or **Edit timeline** to refine individual
-scenes. Export uses the same timeline. No external generation service is used.
+Scenes follow the song's sections: intro, verse, pre-chorus, chorus, drop,
+bridge, break and outro. A section that returns gets the same look again, and
+the chorus hits harder than the verse. These labels are estimates from
+loudness, tone colour, harmony and repeated words; there is no model behind
+them. Synced lyrics help a lot, so load them first if you can. Lyrics that
+arrive while the dialog is open (from LRCLIB, say) update the three edits.
+Without lyrics, or with approximately timed ones, expect fewer and more
+neutral names. Short or steady tracks may keep a single look.
+
+**Use this** replaces the current base style and cuts; the lyrics and their
+timestamps stay intact. **Undo** restores the previous style and cuts in one
+step during this session. Closing the dialog changes nothing, and either way
+the playhead returns to where it was. **Edit timeline** refines individual
+scenes, and export uses the same timeline. No external generation service is
+used.
 
 ## Timeline
+
+The **Sections** lane under the waveform shows the parts Smart Create detects,
+filled in shortly after a track loads and updated when the lyrics or the sync
+offset change. Click a block to jump to it. It is an estimate to steer by: it
+can't be edited, isn't saved in projects, and stays hidden when there is only
+one section.
 
 Choose a base style, seek on the waveform, choose a style or one of your
 presets in the timeline and click **+ Cut**. That style stays
@@ -417,7 +438,8 @@ js/beat.js          Spectral-flux onset detection (per-frame dynamics)
 js/particles.js     Burst + ambient particle system
 js/lyrics.js        LRC parsing, LRCLIB fetch/search, timing, editing, autosave
 js/wordsync.js      LRCLIB word timings: parsing and the check against the audio
-js/fft.js           FFT shared by the audio check and offline rendering
+js/structure.js     Song sections: intro, verse, chorus, drop, tempo
+js/fft.js           FFT shared by the audio check, sections and offline rendering
 js/vendor/          js-yaml 4.1.0 (MIT), loaded only to read LRCLIB word timings
 js/editor.js        Tap-to-time lyrics editor (modal UI)
 js/recorder.js      Canvas + audio capture to MP4/WebM (MediaRecorder)
@@ -427,6 +449,10 @@ js/hover.js         One preview animator, lazy stills and their fonts
 js/gallery.js       Style cards, favourites and preset management
 js/tiles.js         Animation and transition tiles, setting hover previews
 js/compare.js       A/B compare dialog
+js/ideas.js         Smart Create dialog: three edits side by side
+js/arrange.js       Smart Create planner: looks and cuts for the sections
+js/sections.js      Sections lane in the timeline
+js/director.js      Track energy, strong hits and the camera that follows them
 js/clock.js         Time, randomness and analysers the frame loop reads
 js/offline.js       Analyser emulation and frame stepping for offline renders
 js/automation.js    Entry point used by the Python pipeline instead of main.js

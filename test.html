@@ -1054,28 +1054,6 @@ group('Dynamic Director');
   ok('preset fields exist in render state',[...presets.values()].every(patch=>
     Object.keys(patch).every(key=>key in state)));
 }
-{
-  const {arrange}=await import('./js/arrange.js');
-  const {presets,validCuts}=await import('./js/looks.js');
-  const silent={duration:32,energy:new Float32Array(256),cuts:[],hits:[]};
-  ok('Smart Create keeps silence in one scene',arrange(silent).cuts.length===0);
-  ok('short excerpts avoid rapid edits',!arrange({...silent,duration:5,hits:[2,3]}).cuts.length);
-  const energy=silent.energy.slice();
-  energy.fill(.88,64,192);
-  const plan={...silent,energy,cuts:[8],hits:[8,9,16,24]};
-  const lines=[{time:16,end:22,words:true}];
-  const draft=arrange(plan,lines);
-  ok('drop takes priority over nearby hits',draft.cuts[0]?.time===8 &&
-    draft.cuts[0].name==='Shatter' && !draft.cuts.some(c=>c.time===9));
-  ok('word timings inform the style',draft.cuts[1]?.name==='Depth type' &&
-    arrange(plan).cuts[1]?.name!=='Depth type');
-  ok('every generated scene survives storage',presets.has(draft.base) &&
-    JSON.stringify(validCuts(draft.cuts,32))===JSON.stringify(draft.cuts));
-  ok('cuts leave room to read and vary their transitions',draft.cuts.every((c,i,a)=>
-    !i || (c.time-a[i-1].time>=5 && c.name!==a[i-1].name && c.transition!==a[i-1].transition)));
-  ok('same input gives a repeatable first draft',JSON.stringify(draft)===JSON.stringify(arrange(plan,lines)));
-  ok('another arrangement changes the look',arrange(plan,lines,1).base!==draft.base);
-}
 /* ------------------------------------------------------ previews, library */
 {
   const {presets,looks,validCuts,validStyle,captureCurrentStyle,cutStyle,STYLE_KEYS,sequence}=await import('./js/looks.js');
@@ -1322,7 +1300,10 @@ group('Dynamic Director');
     Object.assign(sequence,{file,cuts:validCuts([
       {time:2,name:'Mine',transition:'roll',style:{...own,flash:false,particles:false,fxVignette:0}},
       {time:4,name:'Studio',transition:'roll'}],9)});
+    const now=performance.now;
+    performance.now=()=>1000;                        // an unplayed track idles on this
     const base=at(.5), into=at(1.8), user=at(3), out=at(4.2), after=at(5);
+    performance.now=now;
     ok('the base keeps its own custom colours',base[1]>30 && base[0]<20 && into[1]>0 && into[0]>0,JSON.stringify([base,into]));
     ok('the user scene has the embedded ones',user[0]>30 && user[1]<20,JSON.stringify(user));
     ok('the built-in after it has neither',Math.abs(after[0]-after[1])<8 && after[0]<40 && out[0]<user[0],JSON.stringify([out,after]));
@@ -1401,6 +1382,248 @@ group('Dynamic Director');
     }
   }
   Object.assign(state,keep);
+}
+/* ------------------------------------------------- sections, proposals */
+{
+  const S=await import('./js/structure.js');
+  const {propose}=await import('./js/arrange.js');
+  const {analyse,prepareDirector}=await import('./js/director.js');
+  const {validCuts,validStyle,presets,activeCut,sequence}=await import('./js/looks.js');
+
+  // Songs with a known layout: [seconds, chords, pad, drums, bass, lead], 120 bpm.
+  const RATE=12000;
+  const Am=[57,60,64],F=[53,57,60],C=[60,64,67],G=[55,59,62],Dm=[50,57,62],Bb=[58,62,65],E=[52,56,59];
+  const part={
+    intro:[12,[Am,F],.03,0,0,0], verse:[24,[Am,F,C,G],.04,.35,.1,0], chorus:[16,[F,G,Dm,Am],.07,.8,.25,.15],
+    bridge:[16,[Bb,Dm,E,E],.06,.15,0,0], outro:[12,[Am,F],.025,0,0,0],
+    calm:[20,[Am,F],.03,0,0,0], loud:[24,[Am,Am,F,G],.08,1,.4,.2]};
+  const track=data=>({sampleRate:RATE,duration:data.length/RATE,numberOfChannels:1,getChannelData:()=>data});
+  function song(...names){
+    const parts=names.map(n=>part[n]??n), data=new Float32Array(RATE*parts.reduce((n,p)=>n+p[0],0));
+    const hz=m=>440*2**((m-69)/12)*2*Math.PI;
+    const add=(t,len,fn)=>{ const from=Math.round(t*RATE), n=Math.min(data.length-from,Math.round(len*RATE));
+      for(let i=0;i<n;i++) data[from+i]+=fn(i/RATE); };
+    let at=0;
+    for(const [length,chords,pad,drums,bass,lead] of parts){
+      for(let t=0;t<length;t+=2){
+        const chord=chords[t/2%chords.length];
+        for(const note of chord) for(const h of [1,2]){
+          const w=hz(note)*h;
+          add(at+t,2,x=>pad/h*Math.sin(w*x)*Math.min(1,x*20,(2-x)*20));
+        }
+        for(let k=0;k<4;k++){
+          const beat=at+t+k/2, low=hz(chord[0]-24), high=hz(chord[k%3]+12);
+          if(bass) add(beat,.5,x=>bass*Math.sin(low*x)*Math.exp(-2*x));
+          if(lead) add(beat,.45,x=>lead*Math.sin(high*x+2*Math.sin(high*x))*Math.exp(-3*x));
+          if(!drums) continue;
+          add(beat,.2,x=>drums*.8*Math.sin(314*x+25*(1-Math.exp(-30*x)))*Math.exp(-18*x));
+          if(k%2) add(beat,.15,x=>drums*.35*(2*rnd()-1)*Math.exp(-25*x));
+        }
+      }
+      at+=length;
+    }
+    return track(data);
+  }
+  const text=(start,step,lines)=>lines.map((line,i)=>({time:start+i*step,end:start+(i+1)*step-.3,text:line,words:null}));
+  const first=['Walking down the river road','Every window has a light','Nobody will ask my name','All the signals look the same','Counting coins beside the door'];
+  const second=['Morning paper in the rain','Someone left a suitcase here','Telephones are out of tune','Half the city sleeps till noon','Letters I will never send'];
+  const hook=['Hold me closer than summer','Never let the music end','Hold me closer than the sky','Never let it end'];
+  const kinds=r=>r.map(s=>s.kind).join(' ');
+  const starts=(r,...times)=>r.length===times.length+1 && times.every((t,i)=>near(r[i+1].start,t,1));
+  const show=r=>r.map(s=>s.start.toFixed(1)+' '+s.label+' '+s.power.toFixed(2)).join(', ');
+  const tiles=(r,duration)=>r[0].start===0 && r.at(-1).end===duration && r.every((s,i)=>s.end>s.start &&
+    (!i || s.start===r[i-1].end) && s.power>=0 && s.power<=1 && s.label);
+
+  group('structure — sections of known songs');
+  const buffer=song('intro','verse','chorus','verse','chorus','outro');
+  const pop=S.extractFeatures(buffer), bare=S.labelSections(pop);
+  ok('finds the boundaries',starts(bare,12,36,52,76,92),show(bare));
+  ok('names them without lyrics',kinds(bare)==='intro verse chorus verse chorus outro',show(bare));
+  ok('sections tile the song',tiles(bare,104) && bare.every(s=>s.vocal===null),show(bare));
+  ok('repeats share a group',bare[1].group===bare[3].group && bare[2].group===bare[4].group && bare[1].group!==bare[2].group);
+  ok('only repeated kinds are numbered',eq(bare.map(s=>s.label),['Intro','Verse 1','Chorus 1','Verse 2','Chorus 2','Outro']));
+  ok('power follows the arrangement',bare[0].power<bare[1].power && bare[1].power<bare[2].power);
+  ok('hears the tempo',near(pop.bpm,120,2),pop.bpm);
+
+  const lines=[...text(12.5,4.6,first),...text(36,4,hook),...text(52.5,4.6,second),...text(76,4,hook)];
+  const sung=S.labelSections(pop,lines);
+  ok('lyrics agree with the audio',kinds(sung)===kinds(bare) && starts(sung,12,36,52,76,92),show(sung));
+  ok('and say where the singing is',sung[0].vocal===0 && sung[2].vocal>.8 && sung[5].vocal===0,sung.map(s=>s.vocal).join());
+  const wordless=S.labelSections(pop,lines.filter(l=>l.time<36 || l.time>52));
+  ok('other lyrics relabel the same audio',wordless[2].kind!=='chorus' && wordless[2].vocal<.2,show(wordless));
+  ok('labelling has no memory',eq(S.labelSections(pop,lines),sung) && eq(S.labelSections(pop),bare));
+  // Lines straddling every boundary, some ahead of it and some after.
+  const across=[...text(10.9,4.4,first),...text(35.1,3.7,hook),...text(50.4,4.6,second),...text(75.2,4.4,hook)];
+  const whole=S.labelSections(pop,across);
+  ok('no sung line is cut in half',whole.length>3 && whole.slice(1).every(s=>across.every(l=>s.start<=l.time || s.start>=l.end)),show(whole));
+  // The singer enters ahead of the bar, and no line has an end of its own.
+  const open=lines.map((l,i,all)=>({...l,end:all[i+1]?.time??l.time+8}));
+  ok('a line without an end is no obstacle',starts(S.labelSections(pop,open),12,36,52,76,92),show(S.labelSections(pop,open)));
+
+  const loop=S.extractFeatures(song([120,[Am,F,C,G],.04,.35,.1,0]));
+  const rap=S.labelSections(loop,[...text(8,4.6,first),...text(32,4,hook),...text(50,4.6,second),...text(74,4,hook)]);
+  ok('one loop is one section',S.labelSections(loop).length===1,show(S.labelSections(loop)));
+  ok('until repeated words tell a chorus',rap.filter(s=>s.kind==='chorus').length===2 && starts(rap.slice(0,3),8,32),show(rap));
+  const club=S.labelSections(S.extractFeatures(song('calm','loud','calm')));
+  ok('a leap out of a calm stretch is a drop',kinds(club)==='intro drop outro' && starts(club,20,44),show(club));
+  const eight=S.labelSections(S.extractFeatures(song('verse','chorus','verse','chorus','bridge','chorus')));
+  ok('a bridge is not a verse',kinds(eight)==='verse chorus verse chorus bridge chorus',show(eight));
+  const silence=S.labelSections(S.extractFeatures(track(new Float32Array(RATE*60))));
+  const tone=S.extractFeatures(track(Float32Array.from({length:RATE*60},(_,i)=>.3*Math.sin(i*.2))));
+  const short=S.labelSections(S.extractFeatures(song([6,[Am],.03,0,0,0],[6,[F],.08,1,.4,.2])));
+  for(const [what,r,length] of [['silence',silence,60],['a steady tone',S.labelSections(tone),60],['a short clip',short,12]])
+    ok(what+' gets no invented parts',r.length<=2 && tiles(r,length) && !/chorus|drop/.test(kinds(r)),show(r));
+  ok('nor a tempo',tone.bpm===null,tone.bpm);
+
+  group('structure — per file');
+  {
+    const wav=b=>{
+      const data=b.getChannelData(0), v=new DataView(new ArrayBuffer(44+data.length*2));
+      const word=(at,s)=>[...s].forEach((c,i)=>v.setUint8(at+i,c.charCodeAt(0)));
+      word(0,'RIFF'); v.setUint32(4,36+data.length*2,true); word(8,'WAVEfmt '); v.setUint32(16,16,true);
+      v.setUint16(20,1,true); v.setUint16(22,1,true); v.setUint32(24,RATE,true); v.setUint32(28,RATE*2,true);
+      v.setUint16(32,2,true); v.setUint16(34,16,true); word(36,'data'); v.setUint32(40,data.length*2,true);
+      data.forEach((x,i)=>v.setInt16(44+i*2,Math.max(-1,Math.min(1,x*.5))*32767,true));
+      return new File([v],'t.wav');
+    };
+    const one=wav(buffer), two=wav(song('calm','loud','calm'));
+    const proto=BaseAudioContext.prototype, decode=proto.decodeAudioData;
+    let decodes=0;
+    proto.decodeAudioData=function(...args){ decodes++; return decode.apply(this,args); };
+    try{
+      const [a,b]=await Promise.all([S.prepareStructure(one,lines),S.prepareStructure(two)]);
+      ok('a new file mid-analysis mixes nothing up',a.duration===104 && b.duration===64 && b.sections[1]?.kind==='drop',show(b.sections));
+      decodes=0;
+      const c=await S.prepareStructure(two); await prepareDirector(two);
+      ok('a file is analysed once',decodes===0 && eq(b,c),decodes);
+      const plan=await prepareDirector(one);
+      const d=await S.prepareStructure(one,lines);
+      ok('the director shares the decoded audio',decodes===1,decodes);
+      ok('and is unchanged by it',eq([plan.cuts,plan.hits],(({cuts,hits})=>[cuts,hits])(analyse(await decode.call(new OfflineAudioContext(1,1,12000),await one.arrayBuffer())))));
+      ok('the result has the documented shape',eq(Object.keys(d),['duration','bpm','sections']) &&
+        eq(Object.keys(d.sections[0]),['start','end','kind','label','power','group','vocal']) && kinds(d.sections)===kinds(sung));
+      const bad=new File(['not audio'],'x');
+      let failed=0;
+      for(let i=0;i<2;i++) await S.prepareStructure(bad).catch(()=>failed++);
+      ok('a broken file fails, and only itself',failed===2 && (await S.prepareStructure(two)).sections.length===3);
+      const three=new File([await two.arrayBuffer()],'three.wav'), counting=proto.decodeAudioData;
+      proto.decodeAudioData=()=>Promise.reject(Error('busy'));
+      const refused=await S.prepareStructure(three).then(()=>false,()=>true);
+      proto.decodeAudioData=counting;
+      ok('a passing failure can be retried',refused && eq(await S.prepareStructure(three),b));
+    }finally{ proto.decodeAudioData=decode; }
+  }
+
+  group('Smart Create — three proposals');
+  const plan=analyse(buffer), structure={duration:104,bpm:pop.bpm,sections:sung};
+  const make=(more={})=>propose({plan,structure,lines,...more});
+  const three=make();
+  const lookAt=(p,t)=>activeCut(p.cuts,t)??p.base;
+  const sound=(list,duration)=>list.length===3 && list.every(p=>presets.has(p.base.name) && eq(validStyle(p.base.style),p.base.style) &&
+    eq(validCuts(p.cuts,duration),p.cuts) && p.highlight>=0 && p.highlight<duration &&
+    [p.base,...p.cuts].every(s=>s.style.mode===presets.get(s.name).mode && !THEMES[s.style.theme].dynamic) && p.base.style.lyrAnim!=='depth');
+  ok('three valid proposals',sound(three,104) && new Set(three.map(p=>p.id)).size===3);
+  ok('of the documented shape',three.every(p=>eq(Object.keys(p),['id','name','tagline','base','cuts','highlight']) && p.name && p.tagline));
+  ok('the same input gives the same result',eq(three,make()));
+  for(const round of [0,1,2,3,4,5]){
+    const set=make({round}), seen=t=>new Set(set.map(p=>lookAt(p,t).name)).size;
+    ok('round '+round+' shows three different openings and choruses',sound(set,104) && seen(1)===3 && seen(40)===3 &&
+      new Set(set.map(p=>p.base.style.theme)).size===3 && new Set(set.map(p=>p.base.style.lyrFont)).size===3,
+      set.map(p=>p.base.name+' / '+lookAt(p,40).name).join(', '));
+    ok('and stays with a few looks',set.every(p=>{ const n=new Set([p.base,...p.cuts].map(s=>s.name)).size; return n>=2 && n<=5; }));
+    ok('unlike the round before',!round || set.every((p,i)=>{ const was=make({round:round-1})[i];
+      return was.base.name!==p.base.name && lookAt(was,40).name!==lookAt(p,40).name; }));
+  }
+  for(const p of three){
+    const verse=lookAt(p,20), chorus=lookAt(p,40), again=lookAt(p,80);
+    ok(p.id+': verses and choruses each have their look',chorus.name===again.name && verse.name===lookAt(p,56).name && chorus.name!==verse.name);
+    ok(p.id+': a chorus is never cut in two',sung.filter(s=>s.kind==='chorus').every(s=>
+      !p.cuts.some(c=>c.time>s.start+.1 && c.time<s.end-.1)));
+    const calm=p.base.style, peak=chorus.style, force=s=>s.fxZoom+s.fxTrails+s.fxGlitch+s.fxGrain+(s.shake?s.shakeIntensity:0);
+    ok(p.id+': the chorus hits harder',peak.fxZoom>calm.fxZoom+5 && force(peak)>force(verse.style)+15 && !calm.shake && !calm.particles,
+      [calm,verse.style,peak].map(force).join());
+    ok(p.id+': the last chorus goes furthest',force(again.style)>force(peak));
+    ok(p.id+': cuts keep their distance',p.cuts.every((c,i,all)=>c.time>=9 && c.time<=104-9 &&
+      (!i || c.time-all[i-1].time>={cinematic:9.9,kinetic:5.4,graphic:6.7}[p.id])),
+      p.cuts.map(c=>c.time.toFixed(1)).join());
+    ok(p.id+': listening starts just before a chorus',sung.some(s=>s.kind==='chorus' && s.start>p.highlight && s.start-p.highlight<=6));
+  }
+  {
+    // Two peaks with a short verse between them, closer than some concepts cut.
+    const kinds=[['intro',0],['chorus',17],['verse',29],['drop',36.5],['chorus',44],['verse',58],['chorus',89]];
+    const tight={duration:104,bpm:null,sections:kinds.map(([kind,start],i)=>({start,end:kinds[i+1]?.[1]??104,
+      kind,label:kind,power:kind==='verse'?.5:.8,group:kind==='verse'?1:2,vocal:null}))};
+    ok('neighbouring peaks don\'t swallow what is between them',make({structure:tight}).every(p=>
+      lookAt(p,35).name!==lookAt(p,20).name && lookAt(p,45).name===lookAt(p,20).name),
+      make({structure:tight}).map(p=>p.cuts.map(c=>c.time+' '+c.name).join()).join(' / '));
+  }
+  ok('each has its own pace',three[0].cuts.length<three[1].cuts.length,three.map(p=>p.cuts.length).join());
+  {
+    const timed=(rate,words=5)=>Array.from({length:20},(_,i)=>{ const time=13+i*4;
+      const list=Array.from({length:words},(_,k)=>({time:time+k/rate,text:'word '}));
+      return {time,end:Math.min(time+4,time+words/rate+.4),text:'word '.repeat(words).trim(),words:list}; });
+    const slow=make({lines:timed(1,3)}), fast=make({lines:timed(4.5,12)}), plainLines=make({lines:timed(2.2).map(l=>({...l,words:null}))});
+    const type=s=>[s.style.lyrAnim,s.style.lyrFont,s.style.lyrSize].join();
+    ok('type follows the delivery',three.every((_,i)=>slow[i].base.style.lyrAnim!==fast[i].base.style.lyrAnim &&
+      slow[i].base.style.lyrSize>fast[i].base.style.lyrSize+10),slow.map((p,i)=>type(p.base)+' '+type(fast[i].base)).join('; '));
+    ok('no word effects without word timings',[...plainLines,...make({lines:[]})].every(p=>[p.base,...p.cuts].every(s=>
+      !LYRIC_ANIMS[s.style.lyrAnim].word && s.style.lyrAnim!=='roll')));
+    ok('every variant is valid',[slow,fast,plainLines,make({lines:[]})].every(set=>sound(set,104)));
+  }
+  {
+    const quiet={duration:32,energy:new Float32Array(256),cuts:[],hits:[]};
+    const lone=duration=>({duration,bpm:null,sections:[{start:0,end:duration,kind:'instrumental',label:'Instrumental',power:0,group:0,vocal:null}]});
+    const one=propose({plan:quiet,structure:lone(32)});
+    ok('a single section still gives three',sound(one,32) && new Set(one.map(p=>p.base.name)).size===3 && one.every(p=>!p.cuts.length));
+    ok('so does a very short clip',sound(propose({plan:{...quiet,duration:5,hits:[2,3]},structure:lone(5)}),5) &&
+      propose({plan:{...quiet,duration:5,hits:[2,3]},structure:lone(5)}).every(p=>!p.cuts.length));
+    const own={typeSource:state.typeSource,customBgColor:state.customBgColor};
+    Object.assign(state,{typeSource:'artist',customBgColor:'#123456'});
+    ok('leaves the user\'s own values in place',make().every(p=>p.base.style.typeSource==='artist' && p.base.style.customBgColor==='#123456'));
+    Object.assign(state,own);
+  }
+
+  group('previews — a whole draft');
+  {
+    const V=await import('./js/preview.js');
+    const {clock:CK}=await import('./js/clock.js');
+    const {dyn}=await import('./js/beat.js');
+    const canvas=()=>{ const c=document.createElement('canvas'); c.width=135; c.height=240; c.getContext('2d',{willReadFrequently:true}); return c; };
+    const pixels=c=>c.getContext('2d').getImageData(0,0,135,240).data;
+    const differing=(a,b)=>a.reduce((n,v,i)=>n+(Math.abs(v-b[i])>6),0);
+    const keep={...state}, custom=THEMES.custom.bg;
+    Object.assign(state,{hasTrack:true,audioFile:null,director:false,lyrics:false,safe:false});
+    const now=performance.now;
+    performance.now=()=>1000;                        // an unplayed track idles on this
+    const base={...three[0].base.style,fxTrails:0,fxGrain:0,flash:false,lyrAnim:'phrase',customBgColor:'#003000'};
+    const other={...three[1].base.style,fxTrails:0,fxGrain:0,flash:false,lyrAnim:'poster'};
+    const draft={base:{style:base},cuts:[{time:10,name:'A',transition:'roll',style:other},{time:20,name:'Studio',transition:'cut'}]};
+    ok('finds the scene at a time',V.draftStyle(draft,9.9).mode===base.mode && V.draftStyle(draft,10).mode===other.mode &&
+      V.draftStyle(draft,25).mode==='bars' && V.draftStyle(draft,25).customBgColor==='#003000');
+    const deep=V.draftStyle({...draft,base:{style:{...base,lyrAnim:'depth',lyrSize:91}}},12);
+    ok('Depth type as the base keeps its type',deep.lyrAnim==='depth' && deep.lyrSize===91 && deep.mode===other.mode);
+    const held=()=>[{...state},{...CK},{...dyn},{...THEMES.custom},{f:sequence.file,c:sequence.cuts,i:L.lyr.lastIdx,a:L.lyr.animStart}];
+    const same=(a,b)=>a.every((part,i)=>Object.keys({...part,...b[i]}).every(k=>Object.is(part[k],b[i][k])));
+    const drawn=(draw,t)=>{ clock=t; const c=canvas(); const did=draw(c); return {did,data:pixels(c)}; };
+    const before=held();
+    const live=t=>drawn(c=>V.renderDraft(c,draft),t), plain=(style,t)=>drawn(c=>V.renderLive(c,style),t);
+    const early=live(5), mid=live(9.95), late=live(15);
+    ok('draws the scene at the playhead',early.did && !differing(early.data,plain(V.draftStyle(draft,5),5).data) &&
+      !differing(late.data,plain(V.draftStyle(draft,15),15).data) && differing(early.data,late.data)>300);
+    ok('and the transition between two',differing(mid.data,plain(base,9.95).data)>300 && differing(mid.data,plain(other,9.95).data)>300);
+    ok('leaving everything as it was',same(before,held()) && THEMES.custom.bg===custom);
+    let error='';
+    const broken={base:{style:base},cuts:[{time:10,name:'A',transition:'roll',style:{...other,mode:'silk',theme:'nope'}}]};
+    try{ clock=10.1; V.renderDraft(canvas(),broken); }catch(e){ error=e.message; }
+    ok('also when the drawing throws',error && same(before,held()),error);
+    CK.offline=true;
+    const export_=drawn(c=>V.renderDraft(c,draft),5);
+    CK.offline=false;
+    ok('nothing is drawn during an export',export_.did===false && export_.data.every(v=>!v));
+    clock=0;
+    performance.now=now;
+    Object.assign(state,keep);
+  }
 }
 /* --------------------------------------------------------------- report */
 const sum=document.getElementById('summary');

@@ -13,12 +13,13 @@
 */
 import {state} from './state.js';
 import {reduceMotion} from './config.js';
-import {clock,mulberry32} from './clock.js';
+import {clock,mediaTime,mulberry32} from './clock.js';
 import {dyn} from './beat.js';
 import {clamp} from './utils.js';
 import {lyr,splitWords,sweepChars} from './lyrics.js';
 import {renderView,tickLive,WAVE_COLS,WAVE_HOP} from './render.js';
-import {resolveTransition,smooth} from './transitions.js';
+import {resolveTransition,smooth,transitionAt} from './transitions.js';
+import {activeCut,captureCurrentStyle,cutStyle} from './looks.js';
 
 export {tickLive,resolveTransition};
 
@@ -149,5 +150,34 @@ export function renderTransition(canvas,kind,from,to,p,{time=0,crop,disp=sampleD
 export function renderLive(canvas,style){
   if(clock.offline) return false;
   renderView(canvas,style);
+  return true;
+}
+
+/* ---------------- a whole edit ---------------- */
+
+// The look of a draft {base:{style},cuts} at `time`, resolved the way
+// renderFrame() does it: Depth type as the base keeps its typography, and a
+// built-in style takes its custom colours from the base.
+export function draftStyle({base,cuts=[]},time){
+  const style={...captureCurrentStyle(),...base.style}, cut=activeCut(cuts,time);
+  if(!cut) return style;
+  const scene=Object.entries(cutStyle(cut))
+    .filter(([key])=>style.lyrAnim!=='depth' || !key.startsWith('lyr'));
+  return {...style,...Object.fromEntries(scene)};
+}
+
+/* renderLive() for a draft: the scene at the playhead, transitions included.
+   Pass `director` to show the camera it will be applied with, instead of the
+   current setting. */
+export function renderDraft(canvas,draft){
+  if(clock.offline) return false;
+  const {cuts=[],director=state.director}=draft, time=mediaTime();
+  const move=state.safe || reduceMotion ? null : transitionAt(cuts,time,draft.base.style);
+  if(move){
+    const base={...captureCurrentStyle(),...draft.base.style};
+    move.from={...base,...move.from};
+    move.to={...base,...move.to};
+  }
+  renderView(canvas,{...draftStyle(draft,time),director},{move});
   return true;
 }

@@ -156,7 +156,8 @@ export function initGallery({current,apply,repaint}){
     else if(cut){
       if(cut.style){
         const same=all.filter(c=>!c.look && matches(getStyle(c.id),cut.style));
-        active=pickFrom(same.filter(c=>c.name===cut.name).concat(same));
+        // Smart Create adjusts a built-in look under its own name.
+        active=pickFrom(same.filter(c=>c.name===cut.name).concat(same))??cards.get('builtin:'+cut.name);
       }else active=cards.get('builtin:'+cut.name);
     }
     for(const c of all) c.pick.setAttribute('aria-pressed',String(!automatic && c===active));

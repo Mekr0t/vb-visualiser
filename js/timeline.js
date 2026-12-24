@@ -112,11 +112,11 @@ export function initTimeline(refreshStyle,showTool){
     const before=sequence.cuts;
     commit({apply:()=>{sequence.cuts=next;},reverse:()=>{sequence.cuts=before;}});
   }
-  function applyDraft(file,next,applyBase,restoreBase){
+  function applyDraft(file,next,applyBase,restoreBase,name){
     if(!duration || moving || sequence.file!==file) return false;
     const before=sequence.cuts;
     const count=next.length+1;
-    const draft=count===1?'1 scene':count+' scenes';
+    const draft=(name?name+' · ':'')+(count===1?'1 scene':count+' scenes');
     commit({draft,
       apply:()=>{ sequence.cuts=next; applyBase(); },
       reverse:()=>{ sequence.cuts=before; restoreBase(); }

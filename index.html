@@ -103,7 +103,7 @@
 
     <section id="looks">
       <div id="createRow">
-      <button id="smartCreate" hidden title="Arrange a base style and cuts from the music. Undo restores the previous edit.">
+      <button id="smartCreate" hidden title="Three edits of the song to choose from. Undo restores the previous one." aria-haspopup="dialog">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 3l2.4 7.6L20 13l-7.6 2.4L10 23l-2.4-7.6L0 13l7.6-2.4zM19 0l1.2 3.8L24 5l-3.8 1.2L19 10l-1.2-3.8L14 5l3.8-1.2z"/></svg>
         <span id="smartLabel">Smart Create</span>
       </button>
@@ -515,7 +515,7 @@
       <h1>Start with a song</h1>
       <p>Drop an audio file or choose one below.</p>
       <div id="launchChoice" role="group" aria-label="How to start">
-        <button data-launch="smart" aria-pressed="false"><strong>Smart Create</strong><span>Match scenes and cuts to the music.</span></button>
+        <button data-launch="smart" aria-pressed="false"><strong>Smart Create</strong><span>Pick one of three edits of your song.</span></button>
         <button data-launch="manual" aria-pressed="true"><strong>Manual Editor</strong><span>Pick a style and build your own edit.</span></button>
       </div>
       <button id="startAudio">Choose audio</button>
@@ -556,6 +556,7 @@
       <div id="timelineBody">
       <div id="laneLabels">
         <button data-lane="track">Audio</button>
+        <span id="sectionLabel" title="Detected from the audio and lyrics. An estimate." hidden>Sections</span>
         <button data-lane="style">Scenes</button>
         <button data-lane="lyrics">Lyrics</button>
       </div>
@@ -566,6 +567,7 @@
             <canvas id="energy" width="1000" height="72" aria-hidden="true" hidden></canvas>
             <input type="range" id="seek" min="0" max="100000" value="0" aria-label="Seek" autocomplete="off">
           </div>
+          <div id="sectionLane" class="lane" role="group" aria-label="Song sections, estimated" hidden></div>
           <div id="sceneLane" class="lane" aria-label="Styles"></div>
           <div id="lyricLane" class="lane" aria-label="Lyric timings"></div>
           <div id="cursorLine"></div>
@@ -693,6 +695,27 @@
       <span id="compareTime"></span>
     </div>
     <button type="button" id="compareSwap">Swap</button>
+  </div>
+</dialog>
+<dialog id="ideasDialog" aria-labelledby="ideasTitle" aria-describedby="ideasHint">
+  <div class="ideasTop">
+    <h2 id="ideasTitle">Choose a direction</h2>
+    <button type="button" id="closeIdeas" aria-label="Close without changes">×</button>
+  </div>
+  <p class="hint" id="ideasHint">Three edits of your song. Sections are estimates, synced lyrics make them better. Particles are not shown here.</p>
+  <div id="ideasGrid"></div>
+  <div id="ideasSections" role="group" aria-label="Jump to a section"></div>
+  <div class="ideasBar">
+    <div class="ideasTransport">
+      <button type="button" id="ideasPlay">Play</button>
+      <input type="range" id="ideasSeek" min="0" max="100000" value="0" aria-label="Seek" autocomplete="off">
+      <span id="ideasTime"></span>
+    </div>
+    <div class="ideasRounds">
+      <button type="button" id="ideasBack">Back</button>
+      <span id="ideasRound" role="status"></span>
+      <button type="button" id="ideasMore">Show 3 more</button>
+    </div>
   </div>
 </dialog>
 <script type="module" src="js/main.js"></script>

@@ -45,7 +45,185 @@ def load_sample(page, time=None):
         audio.pause(); if(t!==null) audio.currentTime=t}""", time)
 
 
+def use_idea(page, index=0):
+    """Smart Create proposes three edits; take one."""
+    page.wait_for_selector('#ideasDialog[open]')
+    page.locator('.ideaUse').nth(index).click()
+    page.wait_for_selector('#ideasDialog', state='hidden')
+
+
+# The whole style, custom colours included, with the director and the cuts.
+def edit_state(page):
+    return page.evaluate("""async()=>{
+      const {captureCurrentStyle,sequence}=await import('./js/looks.js');
+      const {state}=await import('./js/state.js');
+      const {lyr}=await import('./js/lyrics.js');
+      const style=captureCurrentStyle();
+      style.lyrColor=style.lyrColor.toLowerCase();   // a colour input lowercases it
+      return {style,director:state.director,cuts:sequence.cuts,lines:lyr.lines};
+    }""")
+
+
+def playback(page):
+    return page.evaluate("async()=>{const {audio}=await import('./js/audio.js'); return [audio.currentTime,audio.paused]}")
+
+
+# Counts the stage's own frame loop: one request a frame, neither none nor two.
+COUNT_LOOP = """const raf=window.requestAnimationFrame.bind(window); window.__loop=0;
+    window.requestAnimationFrame=cb=>{ if(String(cb).includes('renderFrame(')) window.__loop++; return raf(cb); };"""
+
+
 class BrowserTests(unittest.TestCase):
+    def assert_one_loop(self, page):
+        page.wait_for_timeout(100)
+        requests = page.evaluate("""()=>new Promise(done=>{
+          let frames=0; const from=window.__loop;
+          const tick=()=>++frames<12 ? requestAnimationFrame(tick) : done(window.__loop-from);
+          requestAnimationFrame(tick);})""")
+        self.assertTrue(10 <= requests <= 14, requests)
+
+    def test_ideas_dialog(self):
+        with studio() as page:
+            page.add_init_script(COUNT_LOOP)
+            page.reload()
+            load_sample(page, 10)
+            self.assert_one_loop(page)
+            before = edit_state(page)
+            page.click('#smartCreate')
+            page.wait_for_selector('#ideasDialog[open]')
+            self.assertEqual(page.locator('.idea h3').all_inner_texts(), ['Cinematic', 'Kinetic', 'Graphic'])
+            self.assertEqual(page.evaluate('document.activeElement.id'), 'ideasPlay')
+            page.wait_for_function("document.querySelector('#ideasPlay').textContent==='Pause'")
+            page.wait_for_timeout(100)
+            resting = page.evaluate('window.__loop')
+            page.wait_for_timeout(200)
+            self.assertEqual(page.evaluate('window.__loop'), resting, 'the stage loop rests')
+            drawn = lambda: page.locator('.idea canvas').first.evaluate('c=>c.toDataURL()')
+            first = drawn()
+            page.wait_for_timeout(300)
+            self.assertNotEqual(drawn(), first)
+            page.keyboard.press('Space')
+            page.wait_for_function("document.querySelector('#ideasPlay').textContent==='Play'")
+            chips = page.locator('#ideasSections button')
+            self.assertGreater(chips.count(), 1)
+            chips.last.click()
+            self.assertGreater(playback(page)[0], 1)
+            self.assertEqual(chips.last.get_attribute('aria-current'), '')
+            self.assertTrue(page.is_disabled('#ideasBack'))
+            strips = lambda: page.locator('.ideaStrip').evaluate_all('all=>all.map(e=>e.innerHTML)')
+            opening = strips()
+            at = playback(page)[0]
+            page.click('#ideasMore')
+            self.assertEqual(page.inner_text('#ideasRound'), 'Set 2')
+            self.assertNotEqual(strips(), opening)
+            self.assertEqual(playback(page)[0], at)
+            page.click('#ideasBack')
+            self.assertEqual(page.inner_text('#ideasRound'), 'Set 1')
+            self.assertEqual(strips(), opening)
+            page.locator('.idea canvas').first.click()
+            self.assertTrue(page.is_visible('#ideasDialog'))
+
+            # Every way out leaves the song and the edit as they were.
+            for leave in (lambda: page.keyboard.press('Escape'), lambda: page.click('#closeIdeas')):
+                if not page.is_visible('#ideasDialog'):
+                    page.click('#smartCreate')
+                    page.wait_for_selector('#ideasDialog[open]')
+                leave()
+                page.wait_for_selector('#ideasDialog', state='hidden')
+                page.wait_for_function("async()=>{const {audio}=await import('./js/audio.js'); return audio.paused}")
+                self.assertAlmostEqual(playback(page)[0], 10, delta=.05)
+                self.assertEqual(edit_state(page), before)
+                self.assert_one_loop(page)
+
+            page.click('#playBtn')
+            page.click('#smartCreate')
+            use_idea(page, 2)
+            page.wait_for_timeout(200)
+            position, paused = playback(page)
+            self.assertFalse(paused, 'choosing leaves a playing song playing')
+            self.assertTrue(10 <= position < 14, position)
+            self.assert_one_loop(page)
+
+            # Another track while it is analysing: nothing opens.
+            page.evaluate("""async()=>{
+              const {loadFile}=await import('./js/audio.js');
+              const file=await (await fetch('demo/track.wav')).blob();
+              document.querySelector('#smartCreate').click();
+              loadFile(new File([file],'other.wav'));
+            }""")
+            page.wait_for_selector('#smartCreate:enabled')
+            self.assertFalse(page.is_visible('#ideasDialog'))
+
+    def test_ideas_apply(self):
+        with studio() as page:
+            load_sample(page, 0)
+            page.click('#timelineToggle')
+            page.evaluate("""()=>{
+              const set=(id,value,type='input')=>{const e=document.getElementById(id);
+                if(e.type==='checkbox') e.checked=value; else e.value=value;
+                e.dispatchEvent(new Event(type,{bubbles:true}));};
+              document.querySelector('[data-theme=custom]').click();
+              set('cc0','#123456'); set('cc1','#654321'); set('cc2','#abcdef'); set('ccBg','#010203');
+              set('typeSource','artist','change'); set('shakeInt',17); set('lyrSize',91);
+              set('director',false,'change');
+            }""")
+            before = edit_state(page)
+            page.click('#smartCreate')
+            use_idea(page, 1)
+            page.wait_for_selector('#smartUndo')
+            draft = edit_state(page)
+            self.assertNotEqual(draft['style'], before['style'])
+            self.assertTrue(draft['director'])
+            self.assertEqual(draft['lines'], before['lines'])
+            self.assertEqual(page.inner_text('#smartStatus'), f"Kinetic · {len(draft['cuts']) + 1} scenes")
+            self.assertEqual(page.inner_text('#activeLook'), 'Base · Kinetic')
+
+            # A scene keeps a built-in's name with its own settings.
+            cut = draft['cuts'][0]
+            page.locator('#sceneLane button').nth(1).click()
+            self.assertEqual(page.inner_text('#activeLook'), 'Scene · ' + cut['name'])
+            card = page.get_by_role('button', name=cut['name'], exact=True).and_(page.locator('.lookPick'))
+            self.assertEqual(card.get_attribute('aria-pressed'), 'true')
+            page.select_option('#transition', 'roll' if cut['transition'] != 'roll' else 'dive')
+            self.assertEqual(edit_state(page)['cuts'][0]['style'], cut['style'])
+            page.locator('#sceneLane button').nth(1).press('ArrowRight')
+            moved = edit_state(page)['cuts'][0]
+            self.assertNotEqual(moved['time'], cut['time'])
+            self.assertEqual(moved['style'], cut['style'])
+            page.evaluate("async t=>{(await import('./js/audio.js')).audio.currentTime=t}", moved['time'] + .3)
+            page.wait_for_function("name=>document.querySelector('#activeLook').textContent==='Scene · '+name",
+                                   arg=cut['name'])
+            page.click('#compareBtn')
+            self.assertIn(cut['name'], page.inner_text('#compareHint'))
+            page.keyboard.press('Escape')
+            page.click('#undoCut')
+            page.click('#undoCut')
+
+            page.click('#smartUndo')
+            self.assertEqual(edit_state(page), before)
+            page.click('#redoCut')
+            self.assertEqual(edit_state(page), draft)
+            page.locator('#sceneLane button').first.click()
+            self.assertEqual(page.inner_text('#activeLook'), 'Base · Kinetic')
+
+    def test_section_lane(self):
+        with studio() as page:
+            load_sample(page, 0)
+            page.click('#timelineToggle')
+            blocks = page.locator('#sectionLane button')
+            blocks.nth(1).wait_for()
+            self.assertTrue(page.is_visible('#sectionLabel'))
+            self.assertEqual(blocks.first.get_attribute('aria-current'), '')
+            blocks.nth(1).click()
+            start = page.evaluate("""async()=>{
+              const {prepareStructure}=await import('./js/structure.js');
+              const {state}=await import('./js/state.js');
+              const {songLines}=await import('./js/sections.js');
+              return (await prepareStructure(state.audioFile,songLines())).sections[1].start;
+            }""")
+            self.assertAlmostEqual(playback(page)[0], start, delta=.05)
+            page.wait_for_selector('#sectionLane button:nth-child(2).active')
+
     def test_project_backup(self):
         routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
                   '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
@@ -59,6 +237,7 @@ class BrowserTests(unittest.TestCase):
                 page.fill('#projectName', 'Nočné mesto')
                 page.click('[data-launch=smart]')
                 page.click('#startSample')
+                use_idea(page)
                 page.wait_for_selector('#smartUndo')
                 page.click('#projectsBtn')
                 page.click('#saveVersion')
@@ -113,6 +292,7 @@ class BrowserTests(unittest.TestCase):
                 page.fill('#projectName', 'Original')
                 page.click('[data-launch=smart]')
                 page.click('#startSample')
+                use_idea(page)
                 page.wait_for_selector('#smartUndo')
                 page.evaluate("""async()=>{
                     const {audio}=await import('./js/audio.js');
@@ -161,6 +341,7 @@ class BrowserTests(unittest.TestCase):
                 page.fill('#projectName', 'My edit')
                 page.click('[data-launch=smart]')
                 page.click('#startSample')
+                use_idea(page)
                 page.wait_for_selector('#smartUndo')
                 page.evaluate("async()=>{(await import('./js/audio.js')).audio.pause()}")
                 page.click('#timelineToggle')
@@ -279,6 +460,8 @@ class BrowserTests(unittest.TestCase):
                     }""")
                 manual = snapshot()
                 page.click('#smartCreate')
+                # The kinetic edit of this short track has two cuts.
+                use_idea(page, 1)
                 page.wait_for_selector('#smartUndo')
                 draft = snapshot()
                 self.assertGreater(len(draft['cuts']), 1)

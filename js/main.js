@@ -1,9 +1,10 @@
 import {looks,presets,lookValues,captureCurrentStyle,cutStyle} from './looks.js';
+import {initIdeas} from './ideas.js';
+import {initSections} from './sections.js';
 import {getStyle,library} from './library.js';
 import {initGallery} from './gallery.js';
 import {initTiles} from './tiles.js';
 import {initCompare} from './compare.js';
-import {arrange} from './arrange.js';
 import {initTimeline} from './timeline.js';
 import { THEMES, MODES, LYRIC_FONTS, LYRIC_ANIMS, reduceMotion } from './config.js';
 import { state } from './state.js';
@@ -157,7 +158,7 @@ document.addEventListener('dragleave',e=>{
 document.addEventListener('drop',e=>{
   dragDepth=0;
   dz.classList.remove('drag');
-  if($('exportDialog').open || $('compareDialog').open){e.preventDefault();return;}
+  if($('exportDialog').open || $('compareDialog').open || $('ideasDialog').open){e.preventDefault();return;}
   const dt=e.dataTransfer;
   const f=dt && dt.files[0];
   if(!f){
@@ -885,7 +886,7 @@ $('stage').addEventListener('click',()=>{
 
 /* ---------------- keyboard ---------------- */
 document.addEventListener('keydown',e=>{
-  if($('exportDialog').open || $('projectsDialog').open || $('compareDialog').open) return;
+  if(['exportDialog','projectsDialog','compareDialog','ideasDialog'].some(id=>$(id).open)) return;
   if(e.key==='Escape' && !$('lyrModal').hidden){ closeLyricsModal(); return; }
   if(e.key==='Escape' && isEditorOpen()){ closeEditor(); return; }
   /* A focused control owns the keys it already answers to. Claiming Space
@@ -1059,61 +1060,41 @@ function applyStyle(mode,theme,values){
   }
   paintLook();
 }
-function captureStyle(){
-  const {mode,theme}=state;
-  const values={};
-  for(const id of [...Object.keys(lookValues(looks[0])),'director']){
-    const el=$(id);
-    values[id]=el.type==='checkbox'?el.checked:el.value;
-  }
-  return ()=>applyStyle(mode,theme,values);
+function setDirector(on){
+  $('director').checked=on;
+  $('director').dispatchEvent(new Event('change',{bubbles:true}));
 }
-let variation=0;
-audio.addEventListener('loadedmetadata',()=>{ variation=0; });
-$('smartCreate').onclick=async()=>{
-  const file=state.audioFile;
-  if(!file || !metaReady || audio.error) return;
-  const button=$('smartCreate');
-  if(isRecording()) return setStatus('Finish recording before creating an edit.',true);
-  button.disabled=true;
-  $('smartLabel').textContent='Analysing…';
-  try{
-    const plan=await prepareDirector(file);
-    if(file!==state.audioFile || audio.error || !metaReady) return;
-    if(isRecording() || $('exportDialog').open) return;
-    const offset=lyr.offsetMs/1000;
-    const lines=state.lyrics && !lyr.plain ? lyr.timed.map((line,i)=>({
-      time:line.time-offset,
-      end:(lyr.timed[i+1]?.time??line.time+8)-offset,
-      words:wordsFullyTimed(line),
-      text:line.text
-    })).filter(l=>l.text.trim() && l.end>0 && l.time<audio.duration) : [];
-    const draft=arrange({...plan,duration:audio.duration},lines,variation);
-    const base=looks.find(look=>look[0]===draft.base);
-    const values={...lookValues(base),director:!reduceMotion&&!state.safe};
-    const applied=timeline.applyDraft(file,draft.cuts,
-      ()=>applyStyle(base[1],base[2],values),captureStyle());
-    if(!applied) return setStatus('Finish moving the block and try again.',true);
-    queueProject();
-    variation++;
-    $('styleFilter').value='all';
-    gallery.filter();
-    if(audio.ended) audio.currentTime=0;
-    if(state.studio) expandTimeline(true);
-  }catch(error){
-    if(file===state.audioFile) setStatus('Could not create an edit. Check the audio or choose a style manually.',true);
-    console.warn('Smart Create',error);
-  }finally{
-    button.disabled=false;
-    $('smartLabel').textContent='Smart Create';
-  }
-};
+// Puts back the whole style on screen now, custom colours included.
+function captureStyle(){
+  const style=captureCurrentStyle(), director=$('director').checked;
+  return ()=>{ applyPreset(style); setDirector(director); };
+}
+// What Smart Create applied this session, so the base keeps its name.
+const drafted=new Map();
+function applyIdea(file,idea,director){
+  const applied=timeline.applyDraft(file,idea.cuts,()=>{
+    applyPreset(idea.base.style);
+    setDirector(director);
+    drafted.set(JSON.stringify(captureCurrentStyle()),idea.name);
+  },captureStyle(),idea.name);
+  if(!applied) return setStatus('Finish moving the block and try again.',true);
+  paintLook();
+  queueSavePrefs();
+  queueProject();
+  $('styleFilter').value='all';
+  gallery.filter();
+  if(state.studio) expandTimeline(true);
+}
+const ideas=initIdeas({ready:()=>metaReady,apply:applyIdea});
+$('smartCreate').onclick=()=>ideas.open();
+initSections();
 let timeline, gallery, tiles;
 function paintLook(){
   const cut=timeline?.current();
   const automatic=smartStart && !$('startPanel').hidden;
   const name=gallery?.paint(cut,automatic) ?? 'Custom';
-  $('activeLook').textContent=automatic?'Automatic selection':cut?'Scene · '+cut.name:'Base · '+name;
+  const idea=drafted.size && drafted.get(JSON.stringify(captureCurrentStyle()));
+  $('activeLook').textContent=automatic?'Automatic selection':cut?'Scene · '+cut.name:'Base · '+(idea||name);
   $('baseNotice').hidden=!cut;
   $('baseNotice').textContent=cut?cut.name+' is active. Manual style controls affect the base only.':'';
   $('styleHelp').textContent=cut?'Choosing a style replaces this scene.':'';
@@ -1180,7 +1161,7 @@ function showTool(key){
   $('console').scrollTop=0;
 }
 for(const b of tools) b.addEventListener('click',()=>showTool(b.dataset.tool));
-for(const b of $('laneLabels').children) b.onclick=()=>showTool(b.dataset.lane);
+for(const b of $('laneLabels').querySelectorAll('button')) b.onclick=()=>showTool(b.dataset.lane);
 $('backToStyle').onclick=()=>showTool('style');
 timeline=initTimeline(paintLook,showTool);
 function expandTimeline(open){

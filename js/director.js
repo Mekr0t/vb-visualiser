@@ -96,6 +96,21 @@ export function shot(plan,t){
   };
 }
 
+// One decode per file, shared with structure.js, which lets go of it when it
+// has measured the samples: they take some 20 MB for a four-minute song.
+let decoded={};
+export function decodeTrack(file){
+  if(decoded.file!==file){
+    const mine=decoded={file,audio:(async()=>
+      new OfflineAudioContext(1,1,12000).decodeAudioData(await file.arrayBuffer()))()};
+    mine.audio.catch(()=>releaseTrack(file));
+  }
+  return decoded.audio;
+}
+export function releaseTrack(file){
+  if(decoded.file===file) decoded={};
+}
+
 let source, pending, plan;
 export function nearestHit(file,time,min,max){
   if(!plan || file!==source) return null;
@@ -111,12 +126,13 @@ export function prepareDirector(file){
   source=file;
   plan=null;
   pending=(async()=>{
-    const bytes=await file.arrayBuffer();
-    const buffer=await new OfflineAudioContext(1,1,12000).decodeAudioData(bytes);
-    const result=analyse(buffer);
+    const result=analyse(await decodeTrack(file));
     if(file===source) plan=result;
     return result;
   })();
+  // A failure must not be remembered: the next call tries again.
+  const mine=pending;
+  mine.catch(()=>{ if(pending===mine) pending=null; });
   return pending;
 }
 export function currentShot(file,time){

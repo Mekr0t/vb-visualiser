@@ -79,7 +79,12 @@ def server(inputs):
             self.end_headers()
             self.wfile.write(content)
 
-    service = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    class Server(ThreadingHTTPServer):
+        # The app asks for dozens of modules at once; the default queue of 5
+        # refuses some of them on a busy machine.
+        request_queue_size = 64
+
+    service = Server(('127.0.0.1', 0), Handler)
     thread = threading.Thread(target=service.serve_forever, daemon=True)
     thread.start()
     try:

@@ -1,8 +1,15 @@
 import {W,H} from './config.js';
-import {presets} from './looks.js';
+import {cutStyle} from './looks.js';
 import {clamp,withAlpha} from './utils.js';
 
-const smooth=x=>x*x*(3-2*x);
+export const smooth=x=>x*x*(3-2*x);
+
+// The one rule for what 'auto' means between two styles.
+export function resolveTransition(kind,from,to){
+  if(kind!=='auto') return kind;
+  if([from.mode,to.mode].includes('shatter') || from.mode==='crystal') return 'split';
+  return ['tunnel','galaxy','eclipse'].includes(to.mode) ? 'dive' : 'roll';
+}
 
 // The edit point is the centre of the move. Neighbouring moves never overlap.
 // All poses come from track time, including on a seek or a partial export.
@@ -14,13 +21,8 @@ export function transitionAt(cuts,t,base){
   const half=Math.min(.52,(cut.time-(cuts[i-1]?.time??0))*.5,((cuts[i+1]?.time??Infinity)-cut.time)*.5);
   const dt=t-cut.time;
   if(half<.1 || Math.abs(dt)>=half) return null;
-  const from=i?presets.get(cuts[i-1].name):base, to=presets.get(cut.name);
-  let kind=cut.transition;
-  if(kind==='auto'){
-    if([from.mode,to.mode].includes('shatter') || from.mode==='crystal') kind='split';
-    else if(['tunnel','galaxy','eclipse'].includes(to.mode)) kind='dive';
-    else kind='roll';
-  }
+  const from=i?cutStyle(cuts[i-1]):base, to=cutStyle(cut);
+  const kind=resolveTransition(cut.transition,from,to);
   return {from,to,kind,p:smooth(.5+.5*dt/half),sign:i%2?-1:1};
 }
 
@@ -33,8 +35,11 @@ function texture(draw,style,travel){
   }
   buffer.clearRect(0,0,W,H);
   buffer.save();
-  try{draw(buffer,style,travel);}finally{buffer.restore();}
-  return buffer.canvas;
+  const {canvas}=buffer;
+  try{ draw(buffer,style,travel); buffer.restore(); }
+  // An interrupted drawing leaves its own saves behind: start over next time.
+  catch(error){ buffer=null; throw error; }
+  return canvas;
 }
 
 // Shared irregular mesh. Each triangle retains its own piece of the live

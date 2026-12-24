@@ -7,7 +7,7 @@
 */
 import { LYRIC_FONTS, DEPTH_MODES } from './config.js';
 import {prepareDirector} from './director.js';
-import {trackCuts,presets} from './looks.js';
+import {trackCuts,cutStyle} from './looks.js';
 import { state } from './state.js';
 import { audio, graph, ensureAudioGraph } from './audio.js';
 import { clock, mulberry32 } from './clock.js';
@@ -97,11 +97,10 @@ async function loadFonts(){
   const styled=[`${lyric.active} 54px ${lyric.stack}`, `${lyric.ghost} 34px ${lyric.stack}`];
   const ui=['500 32px "Space Grotesk"', '700 46px "Space Grotesk"'];
   const wanted=[...ui, ...styled];
-  for(const name of new Set(trackCuts(state.audioFile).map(c=>c.name))){
-    const preset=presets.get(name);
-    const face=LYRIC_FONTS[preset.lyrFont];
-    wanted.push(`${face.active} 54px ${face.stack}`);
-    if(preset.lyrAnim==='editorial') wanted.push('400 120px "Anton"');
+  for(const style of new Set(trackCuts(state.audioFile).map(cutStyle))){
+    const face=LYRIC_FONTS[style.lyrFont];
+    wanted.push(`${face.active} 54px ${face.stack}`, `${face.ghost} 34px ${face.stack}`);
+    if(style.lyrAnim==='editorial') wanted.push('400 120px "Anton"');
   }
   if(state.lyrAnim==='editorial') wanted.push('400 120px "Anton"');
   let timer;
@@ -154,7 +153,7 @@ export async function beginOffline({from=0, fps=30, seed=1, warmup=0}={}){
   try{
     ensureAudioGraph();
     if(state.director || DEPTH_MODES.includes(state.mode) ||
-       trackCuts(state.audioFile).some(c=>DEPTH_MODES.includes(presets.get(c.name).mode)))
+       trackCuts(state.audioFile).some(c=>DEPTH_MODES.includes(cutStyle(c).mode)))
       await prepareDirector(state.audioFile);
     audioData=await decodeMono(state.audioFile);
     font=await loadFonts();

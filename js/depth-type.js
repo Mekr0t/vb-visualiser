@@ -56,7 +56,7 @@ export function depthCue(disp){
 // A word follows an elliptical path in depth. Its back half is painted
 // before the sculpture, its near half over it, with perspective from z.
 export function depthPass(c,cue,back,opts){
-  const {font,accent,scale,cy,dy,format,motion,card,outline,turn}=opts;
+  const {font,accent,scale,cy,dy,format,motion,card,outline,turn,shadow=14}=opts;
   if(back && (!motion || !cue.next)) return;
   const text=format(back?cue.next:cue.text);
   const side=back?-cue.direction:cue.direction;
@@ -121,7 +121,7 @@ export function depthPass(c,cue,back,opts){
   c.textAlign='center';
   c.fillStyle='#fff';
   c.shadowColor='#000';
-  c.shadowBlur=14;
+  c.shadowBlur=shadow;
   const baseline=clamp(1370+dy*.68,1200,card?1410:1590);
   fit.rows.forEach((row,i)=>c.fillText(row,540,baseline+i*fit.px*1.22));
   c.restore();

@@ -1076,6 +1076,332 @@ group('Dynamic Director');
   ok('same input gives a repeatable first draft',JSON.stringify(draft)===JSON.stringify(arrange(plan,lines)));
   ok('another arrangement changes the look',arrange(plan,lines,1).base!==draft.base);
 }
+/* ------------------------------------------------------ previews, library */
+{
+  const {presets,looks,validCuts,validStyle,captureCurrentStyle,cutStyle,STYLE_KEYS,sequence}=await import('./js/looks.js');
+  const V=await import('./js/preview.js');
+  const R=await import('./js/render.js');
+  const {clock:CK,mulberry32}=await import('./js/clock.js');
+  const {dyn}=await import('./js/beat.js');
+  const {graph}=await import('./js/audio.js');
+  const {spawnBurst}=await import('./js/particles.js');
+  const keep={...state}, keepCustom={...THEMES.custom}, keepSequence={...sequence};
+  const surface=(w=135,h=240)=>{
+    const c=document.createElement('canvas');
+    c.width=w; c.height=h;
+    c.getContext('2d',{willReadFrequently:true});
+    return c;
+  };
+  // One read per canvas where two are compared: after a few, Chromium moves it
+  // from the GPU to the CPU, whose antialiasing differs.
+  const pixels=c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+  // A GPU layer in between may round a channel differently by a step or two.
+  const differing=(a,b)=>{ let n=0; for(let i=0;i<a.length;i++) if(Math.abs(a[i]-b[i])>6) n++; return n; };
+  const scene=(style,options)=>{ const c=surface(); V.renderScene(c,style,options); return pixels(c); };
+  const own={...captureCurrentStyle(),...presets.get('Studio'),typeSource:'artist',shakeIntensity:20,
+    mode:'orbit',theme:'custom',customAccents:['#ff0000','#ff0000','#ff0000'],customBgColor:'#300000'};
+  const broken=()=>({active:'x',t:1,lineStart:0,get words(){ throw Error('drawing failed'); }});
+  const bursting={...presets.get('Pulse'),lyrAnim:'satellite'};
+  const throws=fn=>{ try{ fn(); return null; }catch(e){ return e.message; } };
+  // state holds images and files, which are compared by identity.
+  const snapshot=()=>[{...state},{...CK},{...dyn},{...THEMES.custom},
+    {i:L.lyr.lastIdx,a:L.lyr.animStart,g:document.documentElement.style.getPropertyValue('--glow')}];
+  const same=(a,b)=>a.every((part,i)=>Object.keys({...part,...b[i]}).every(k=>Object.is(part[k],b[i][k])));
+
+  group('previews — the real renderer on small canvases');
+  Object.assign(dyn,{flash:.3,pulse:.2,rotA:1.5,shakeAmp:.4});
+  const before=snapshot();
+  for(const name of ['Pulse','Rough Print','Studio','Crystal']){
+    const first=scene(presets.get(name),{time:.7});
+    scene(own,{time:2}); scene(presets.get('Ember'),{time:.1});
+    Object.assign(dyn,{pulse:1,rotA:9});
+    const again=scene(presets.get(name),{time:.7});
+    Object.assign(dyn,before[2]);
+    ok(name+' depends on style and time only',differing(first,again)===0,differing(first,again));
+    ok(name+' moves',differing(first,scene(presets.get(name),{time:1.1}))>100);
+  }
+  for(const mode of MODES){
+    const lit=scene({...presets.get('Studio'),mode,visualiser:true,card:false},{time:.4,disp:null});
+    const empty=scene({...presets.get('Studio'),mode,visualiser:false,card:false},{time:.4,disp:null});
+    ok(mode+' shows in a preview',differing(lit,empty)>300,differing(lit,empty));
+  }
+  const plainStage={...presets.get('Studio'),visualiser:false,card:false,flash:false};
+  const empty=scene(plainStage,{disp:null});
+  for(const lyrAnim of Object.keys(LYRIC_ANIMS)){
+    const at=time=>scene({...plainStage,lyrAnim},{time});
+    const a=at(0), b=at(.55);
+    ok(lyrAnim+' shows in a preview',differing(a,empty)>150,differing(a,empty));
+    // These two animate the start of a line, or nothing at all.
+    if(lyrAnim!=='none' && lyrAnim!=='stills')
+      ok(lyrAnim+' follows the words',differing(a,b)>40,differing(a,b));
+  }
+  {
+    const crop=surface(200,100), full=surface(400,Math.round(400*16/9));
+    V.renderScene(crop,presets.get('Afterglow'),{crop:{x:0,y:1200,w:1080,h:540}});
+    ok('a crop fills its canvas',pixels(crop).every((v,i)=>i%4!==3 || v===255));
+    V.renderScene(full,presets.get('Afterglow'));
+    ok('any canvas size works',pixels(full).some(v=>v>150));
+  }
+  ok('previews leave state, clock and dynamics alone',same(before,snapshot()));
+  let error=throws(()=>scene(bursting,{disp:broken()}));
+  ok('also when the drawing throws',error==='drawing failed' && same(before,snapshot()),error);
+  error=throws(()=>V.renderTransition(surface(),'dive',bursting,{...own,lyrAnim:'satellite'},.4,{disp:broken()}));
+  ok('and inside a transition',error==='drawing failed' && same(before,snapshot()),error);
+  ok('the next preview is unharmed',differing(scene(presets.get('Pulse'),{time:.7}),
+    (scene(own),scene(presets.get('Pulse'),{time:.7})))===0);
+  CK.offline=true;
+  const untouched=surface();
+  ok('nothing is drawn during an export',!V.renderScene(untouched,own) && !V.renderLive(untouched,own) &&
+    !V.renderTransition(untouched,'dive',own,own,.5) && !V.tickLive(1) && pixels(untouched).every(v=>!v));
+  CK.offline=false;
+
+  group('previews — sample lyrics');
+  {
+    const {lyr,ingestLyricsText,clearLyrics}=L;
+    clearLyrics();
+    const d=V.sampleDisplay(.3);
+    ok('has a line of its own before lyrics are loaded',d.active && d.prev && d.next && !d.plain);
+    ok('words rejoin to the line',d.words.map(w=>w.text).join('')===d.active);
+    ok('words are evenly spaced',d.words.every((w,i)=>near(w.time-d.lineStart,i*(d.words[1].time-d.words[0].time))));
+    const {t}=V.sampleDisplay(0), period=d.lineEnd-d.lineStart;
+    ok('it loops',near(V.sampleDisplay(period).t,t) && near(V.sampleDisplay(-period).t,t));
+    ingestLyricsText('[00:01.00]Oh\n[00:02.00]A line that is far too long to be of any use as a sample\n[00:05.00]Pomaly zmyje dážď\n[00:08.00]Koniec','t');
+    const mine=V.sampleDisplay();
+    ok('prefers a short line of the song',mine.active==='Pomaly zmyje dážď' && mine.next==='Koniec',mine.active);
+    clearLyrics();
+  }
+
+  group('previews — custom colours and transitions');
+  {
+    const red=d=>{ let r=0,o=0; for(let i=0;i<d.length;i+=4){ if(d[i]>90 && d[i+1]<40) r++; if(d[i+2]>90 && d[i]<60) o++; } return {r,o}; };
+    const blue={...own,customAccents:['#0000ff','#0000ff','#0000ff'],customBgColor:'#000030'};
+    const a=red(scene(own)), b=red(scene(blue)), again=red(scene(own));
+    ok('a style brings its own custom colours',a.r>100 && !a.o && b.o>100 && !b.r && eq(a,again),JSON.stringify([a,b,again]));
+    ok('which stay out of the theme',eq(THEMES.custom.accents,keepCustom.accents) && THEMES.custom.bg===keepCustom.bg);
+    ok('nor reach a plain preset',!red(scene({...presets.get('Studio'),mode:'orbit'})).r);
+    const mid=surface(); V.renderTransition(mid,'roll',own,blue,.5);
+    const both=red(pixels(mid));
+    ok('a transition shows both sides in their own colours',pixels(mid).some((v,i)=>i%4===0 && v>60) && pixels(mid).some((v,i)=>i%4===2 && v>60),JSON.stringify(both));
+    // The incoming side names no colours, so it gets the user's, not the red ones.
+    Object.assign(state,{customAccents:blue.customAccents,customBgColor:blue.customBgColor});
+    Object.assign(THEMES.custom,{accents:blue.customAccents,bg:blue.customBgColor});
+    const late=surface();
+    V.renderTransition(late,'roll',own,{...presets.get('Studio'),mode:'orbit',theme:'custom'},.93);
+    const side=red(pixels(late));
+    ok('custom colours stay on their side',side.o>100 && !side.r,JSON.stringify(side));
+    Object.assign(THEMES.custom,keepCustom); Object.assign(state,keep);
+    const from=presets.get('Crystal'), to=presets.get('Pulse');
+    for(const kind of ['dive','split','roll','cut']){
+      const move=p=>{ const c=surface(); ok(kind+' draws at '+p,V.renderTransition(c,kind,from,to,p,{time:.6})); return pixels(c); };
+      const start=scene(from,{time:.6}), end=scene(to,{time:.6});
+      ok(kind+' starts and ends on the two styles',!differing(move(0),start) && !differing(move(1),end));
+      const half=move(.45);
+      ok(kind+(kind==='cut'?' has nothing in between':' blends in between'),
+        kind==='cut' ? !differing(half,start) : differing(half,start)>500 && differing(half,end)>500);
+    }
+    ok('auto has one rule',V.resolveTransition('auto',from,to)==='split' &&
+      V.resolveTransition('auto',to,presets.get('Black Hole'))==='dive' &&
+      V.resolveTransition('auto',to,presets.get('Studio'))==='roll' && V.resolveTransition('cut',from,to)==='cut');
+  }
+
+  group('previews — the stage carries on undisturbed');
+  {
+    // Drive the stage through a fixed sequence, once alone and once with
+    // previews drawn between its frames. Any shared leftover — trails, wave
+    // history, held spectrum, particles, noise, beat history — shows up.
+    const real={analyser:graph.analyser,beatAnalyser:graph.beatAnalyser,freqData:graph.freqData,
+      timeData:graph.timeData,beatFreq:graph.beatFreq};
+    const paused=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'paused');
+    let step=0, playing=true;
+    const node={
+      getByteFrequencyData(a){ for(let i=0;i<a.length;i++) a[i]=step%6===0?230:60+50*Math.sin(i/9+step); },
+      getByteTimeDomainData(a){ for(let i=0;i<a.length;i++) a[i]=128+90*Math.sin(i/40+step); }
+    };
+    Object.assign(graph,{analyser:node,beatAnalyser:node,freqData:new Uint8Array(1024),
+      timeData:new Uint8Array(2048),beatFreq:new Uint8Array(512)});
+    Object.defineProperty(audio,'paused',{configurable:true,get:()=>!playing});
+    Object.assign(state,presets.get('Pulse'),{hasTrack:true,audioFile:null,lyrics:true,mode:'wave',particles:true,
+      shake:true,fxTrails:60,fxGrain:60,fxGlitch:60,safe:false,sensV:100});
+    L.ingestLyricsText('[00:00.00]first line\n[00:01.00]second line','t');
+    const stage=document.getElementById('cv');
+    const live=surface(270,480);
+    const run=between=>{
+      R.resetRenderState();
+      const random=mulberry32(5), frames=[];
+      step=0; between?.();
+      for(step=0;step<14;step++){
+        Object.assign(CK,{offline:true,media:step/12,wall:step*1000/12,step:2,random,analyser:node,beatAnalyser:node});
+        R.renderFrame(CK.wall);
+        CK.offline=false;
+        if(step>=10) frames.push(stage.getContext('2d').getImageData(0,0,1080,1920).data);
+        between?.();
+      }
+      return frames;
+    };
+    const alone=run();
+    const mixed=run(()=>{
+      scene(presets.get('Pulse'),{time:step}); scene(own); V.renderLive(live,{...own,fxTrails:80});
+      V.renderLive(live,presets.get('Rough Print'));
+      throws(()=>scene(bursting,{disp:broken()}));
+      throws(()=>V.renderTransition(surface(),'roll',bursting,own,.3,{disp:broken()}));
+    });
+    ok('every stage frame is the same',alone.every((f,i)=>!differing(f,mixed[i])),alone.map((f,i)=>differing(f,mixed[i])).join());
+
+    /* ---- compare ---- */
+    R.resetRenderState();
+    const a=surface(), b=surface(), style={...presets.get('Pulse'),lyrAnim:'none',fxVignette:0};
+    const steps=[];
+    for(step=0;step<14;step++){
+      clock=step/12;
+      V.tickLive(1000+step*16);
+      const held=snapshot();
+      V.renderLive(a,{...style,fxTrails:90}); V.renderLive(b,{...style,fxTrails:0});
+      steps.push(same(held,snapshot()));
+    }
+    ok('comparing only advances in tickLive',steps.every(Boolean));
+    ok('tickLive hears the beat',dyn.pulse>.2 && dyn.rotA>0,JSON.stringify(dyn));
+    const lit=c=>{ let n=0; const d=pixels(c); for(let i=0;i<d.length;i+=4) if(Math.max(d[i],d[i+1],d[i+2])>70) n++; return n; };
+    ok('trails belong to one canvas',lit(a)>lit(b)*1.15,`${lit(a)} vs ${lit(b)}`);
+    ok('a live view shows the current line',(()=>{ clock=.2; V.tickLive(2000); V.tickLive(2016);
+      V.renderLive(b,plainStage); const one=pixels(b);
+      clock=1.2; V.tickLive(2032); V.renderLive(b,plainStage);
+      return differing(one,pixels(b))>40; })());
+    state.lyrics=false;                              // a line would still be fading in
+    playing=false;
+    graph.analyser={getByteFrequencyData(x){x.fill(0);},getByteTimeDomainData(x){x.fill(128);}};
+    const bars={...presets.get('Studio'),card:false,flash:false,shake:false};
+    for(const [note,reset] of [['',()=>{}],[' it was not drawn in',()=>{
+      // Only what the stage itself drew last is held: Bars.
+      R.resetRenderState(); playing=true; graph.analyser=node; Object.assign(state,bars,{fxTrails:0});
+      R.renderFrame(5000); playing=false; }]]){
+      reset();
+      const sizes=['bars','orbit','silk','type'];
+      const shots=()=>sizes.map(mode=>{ const c=surface(); V.renderLive(c,{...bars,mode}); return pixels(c); });
+      const one=shots();
+      await new Promise(done=>setTimeout(done,150));   // idle motion would show by now
+      const two=shots();
+      ok('pausing holds the picture, also in a mode'+(note||' switched to'),one.every((p,i)=>!differing(p,two[i])),
+        one.map((p,i)=>differing(p,two[i])).join());
+    }
+
+    delete audio.paused;
+    if(paused && Object.hasOwn(audio,'paused')) Object.defineProperty(audio,'paused',paused);
+    Object.assign(graph,real);
+    L.clearLyrics();
+    clock=0;
+    R.resetRenderState();
+    Object.assign(state,keep);
+  }
+
+  group('cuts — scenes with an embedded style');
+  {
+    const legacy=[{time:1,name:'Crystal',transition:'roll'},{time:2,name:'Shatter'}];
+    ok('built-in cuts keep their exact shape',JSON.stringify(validCuts(legacy,9))===
+      '[{"time":1,"name":"Crystal","transition":"roll"},{"time":2,"name":"Shatter","transition":"cut"}]');
+    const mine={time:3,name:'Môj štýl',transition:'dive',style:own};
+    const [cut]=validCuts(JSON.parse(JSON.stringify([mine])),9);
+    ok('a user style survives storage',eq(Object.keys(cut),['time','name','transition','style']) && eq(cut.style,validStyle(own)));
+    ok('and is the scene\'s look',cutStyle(cut)===cut.style && cutStyle(legacy[0])===presets.get('Crystal'));
+    const {mode,...partial}=own;
+    const bad=[{...mine,style:partial},{...mine,style:{...own,lyrSize:900}},{...mine,style:{...own,customAccents:['red']}},
+      {...mine,style:'x'},{...mine,name:''},{...mine,name:'x'.repeat(41)},{...mine,name:7},{time:3,name:'Môj štýl'}];
+    ok('anything incomplete or out of range is dropped',bad.every(c=>validCuts([c],9).length===0),
+      bad.map(c=>validCuts([c],9).length).join());
+    const clean=validStyle({...own,audioFile:'x',evil:1});
+    ok('unknown settings are stripped',eq(Object.keys(clean),STYLE_KEYS));
+    ok('a style is a copy',clean.customAccents!==own.customAccents &&
+      captureCurrentStyle().customAccents!==state.customAccents);
+    ok('the current look is a valid style',!!validStyle(captureCurrentStyle()));
+
+    // Through the real frame path: base → user style → built-in.
+    const file={}, at=time=>{ clock=time; R.renderFrame(performance.now());
+      const {data}=document.getElementById('cv').getContext('2d').getImageData(20,900,1,1); return [...data.slice(0,3)]; };
+    Object.assign(state,{...presets.get('Studio'),hasTrack:false,audioFile:file,lyrics:false,safe:false,
+      theme:'custom',mode:'orbit',flash:false,particles:false,director:false,artBg:false,customBg:false,videoBg:false});
+    THEMES.custom.bg='#003000'; state.customBgColor='#003000';
+    Object.assign(sequence,{file,cuts:validCuts([
+      {time:2,name:'Mine',transition:'roll',style:{...own,flash:false,particles:false,fxVignette:0}},
+      {time:4,name:'Studio',transition:'roll'}],9)});
+    const base=at(.5), into=at(1.8), user=at(3), out=at(4.2), after=at(5);
+    ok('the base keeps its own custom colours',base[1]>30 && base[0]<20 && into[1]>0 && into[0]>0,JSON.stringify([base,into]));
+    ok('the user scene has the embedded ones',user[0]>30 && user[1]<20,JSON.stringify(user));
+    ok('the built-in after it has neither',Math.abs(after[0]-after[1])<8 && after[0]<40 && out[0]<user[0],JSON.stringify([out,after]));
+    ok('the base is untouched afterwards',state.customBgColor==='#003000' && THEMES.custom.bg==='#003000' && state.typeSource===keep.typeSource);
+    clock=0;
+    Object.assign(sequence,keepSequence);
+    Object.assign(state,keep);
+    Object.assign(THEMES.custom,keepCustom);
+  }
+
+  group('library — favourites and own presets');
+  {
+    const KEY='vb.library.v1', stored=localStorage.getItem(KEY);
+    const good={id:'user:a',name:'Mine',style:own};
+    let copy=0;
+    // A module is evaluated once per URL, so a query gives a fresh page load.
+    const fresh=data=>{
+      if(data===undefined) localStorage.removeItem(KEY);
+      else localStorage.setItem(KEY,typeof data==='string'?data:JSON.stringify(data));
+      return import('./js/library.js?test='+copy++);
+    };
+    const saved=()=>JSON.parse(localStorage.getItem(KEY));
+    try{
+      for(const bad of ['{{{','null','7','[]','{"presets":5,"favorites":{}}'])
+        ok('malformed storage reads as empty: '+bad,await fresh(bad).then(({library})=>!library.presets.length && !library.favorites.length));
+      let M=await fresh({favorites:['builtin:Crystal','builtin:Gone','user:a','user:b',null,'user:a'],
+        presets:[null,{...good,id:'user:b',style:{mode:'bars'}},good,good,{...good,id:'user:c',name:' '}]});
+      ok('invalid entries are skipped, the rest kept',eq(M.library.presets.map(p=>p.id),['user:a']) &&
+        eq(M.library.favorites,['builtin:Crystal','user:a']),JSON.stringify(M.library.favorites));
+
+      M=await fresh();
+      let calls=0;
+      const stop=M.onLibraryChange(()=>calls++);
+      ok('favourites toggle and persist',M.toggleFavorite('builtin:Silk') && M.isFavorite('builtin:Silk') &&
+        eq(saved().favorites,['builtin:Silk']) && !M.toggleFavorite('builtin:Silk') && !M.isFavorite('builtin:Silk'));
+      ok('an unknown id is never a favourite',!M.toggleFavorite('user:nope') && calls===2,calls);
+      const names=['  Neon rain ','neon RAIN','crystal','',null,'x'.repeat(50),'x'.repeat(40)].map(n=>M.addPreset(n,own).name);
+      ok('names are trimmed, limited and unique',eq(names,['Neon rain','neon RAIN 2','crystal 2','My style','My style 2',
+        'x'.repeat(40),'x'.repeat(38)+' 2']),JSON.stringify(names));
+      const [first,second]=M.library.presets;
+      ok('a preset is a copy of the style',first.style!==own && eq(first.style,validStyle(own)) &&
+        M.getStyle(first.id)!==first.style && eq(M.getStyle('builtin:Silk'),presets.get('Silk')) && M.getStyle('user:nope')===null);
+      ok('renaming keeps names unique',M.renamePreset(second.id,'Neon Rain').name==='Neon Rain 2' &&
+        M.renamePreset(first.id,'NEON RAIN').name==='NEON RAIN' && M.renamePreset('user:nope','x')===null);
+      M.updatePreset(first.id,{...own,lyrSize:77});
+      ok('updating replaces the style',saved().presets[0].style.lyrSize===77);
+      ok('an invalid style is refused',/invalid/.test(throws(()=>M.addPreset('x',{mode:'bars'}))) &&
+        /invalid/.test(throws(()=>M.updatePreset(first.id,{}))) && M.library.presets.length===7);
+      M.toggleFavorite(second.id); M.toggleFavorite('builtin:Silk');
+      const was=JSON.stringify(M.library);
+      const removed=M.removePreset(second.id);
+      ok('removing drops the favourite too',!M.isFavorite(second.id) && M.library.presets.length===6 && M.getStyle(second.id)===null);
+      M.restorePreset(removed);
+      ok('and can be undone in place',JSON.stringify(M.library)===was);
+      ok('a reload brings everything back',eq((await import('./js/library.js?test='+copy++)).library.presets,M.library.presets));
+      while(M.library.presets.length<60) M.addPreset('Many',own);
+      ok('the limit is explained',/60 presets/.test(throws(()=>M.addPreset('One more',own))));
+
+      localStorage.setItem(KEY,JSON.stringify({favorites:['builtin:Pulse'],presets:[good]}));
+      calls=0;
+      window.dispatchEvent(new StorageEvent('storage',{key:KEY}));
+      ok('other tabs are followed',calls===1 && M.isFavorite('builtin:Pulse') && M.library.presets.length===1);
+      window.dispatchEvent(new StorageEvent('storage',{key:'other'}));
+      stop(); M.toggleFavorite('builtin:Silk');
+      ok('listeners hear only library changes, until removed',calls===1,calls);
+
+      const set=Storage.prototype.setItem;
+      Storage.prototype.setItem=()=>{ throw Error('full'); };
+      try{
+        ok('works without storage',!!M.addPreset('Unsaved',own) && M.library.presets.length===2 && M.library.persistent===false);
+      }finally{ Storage.prototype.setItem=set; }
+      M.toggleFavorite('builtin:Silk');
+      ok('and saves once it can',M.library.persistent && saved().presets.length===2);
+    }finally{   // this may be the user's own library
+      if(stored===null) localStorage.removeItem(KEY); else localStorage.setItem(KEY,stored);
+    }
+  }
+  Object.assign(state,keep);
+}
 /* --------------------------------------------------------------- report */
 const sum=document.getElementById('summary');
 sum.innerHTML = fail

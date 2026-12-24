@@ -129,15 +129,34 @@
         </div>
         <select id="styleFilter" aria-label="Filter styles" autocomplete="off">
           <option value="all">All styles</option>
+          <option value="favorites">Favorites</option>
+          <option value="mine">My presets</option>
           <option value="3d">3D</option>
           <option value="type">Typography</option>
           <option value="art">Art</option>
           <option value="minimal">Minimal</option>
         </select>
       </div>
+      <div id="styleActions">
+        <button type="button" id="saveLook" aria-expanded="false" aria-controls="saveForm">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Save look
+        </button>
+        <button type="button" id="compareBtn" aria-haspopup="dialog">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/></svg>Compare
+        </button>
+      </div>
+      <form id="saveForm" hidden>
+        <input id="saveName" maxlength="40" placeholder="Name this look" aria-label="Preset name" autocomplete="off">
+        <button type="submit">Save</button>
+        <button type="button" id="saveCancel">Cancel</button>
+        <div id="saveError" class="hint warn" role="alert"></div>
+      </form>
+      <div class="hint" id="libraryHint" hidden>Presets and favorites last only until this tab closes.</div>
       <div class="hint" id="styleHelp"></div>
       <button class="mini-btn" id="quickTiming" hidden>Estimate word timings</button>
       <div id="lookGrid"></div>
+      <p class="hint" id="styleEmpty" hidden></p>
+      <div id="styleNotice" role="status" hidden><span></span><button type="button">Undo</button></div>
     </section>
 
     <details class="sec" id="sec-lyrics" open>
@@ -167,7 +186,7 @@
         <input type="range" id="lyrOff" min="-3000" max="3000" step="50" value="0" aria-label="Lyrics sync offset" autocomplete="off">
       </div>
       <div class="field">
-        <label for="lyrAnim">Animation</label>
+        <label>Animation</label>
         <select id="lyrAnim" autocomplete="off"></select>
       </div>
       <div id="lyrAnimHint" class="hint"></div>
@@ -643,6 +662,38 @@
   <strong>Rendering MP4</strong>
   <progress max="1" aria-label="Export progress"></progress>
   <button class="mini-btn">Cancel</button>
+</dialog>
+<div id="lookMenu" role="menu" hidden>
+  <button type="button" role="menuitem" data-action="rename">Rename</button>
+  <button type="button" role="menuitem" data-action="update">Update to current look</button>
+  <button type="button" role="menuitem" data-action="delete">Delete</button>
+</div>
+<dialog id="compareDialog" aria-labelledby="compareTitle">
+  <div class="compareTop">
+    <h2 id="compareTitle">Compare styles</h2>
+    <button type="button" id="closeCompare" aria-label="Close comparison">×</button>
+  </div>
+  <p class="hint">Particles are not shown here. <span id="compareHint"></span></p>
+  <div class="compareGrid">
+    <section aria-label="Design A">
+      <label><b>A</b><select id="compareA" aria-label="Design A" autocomplete="off"></select></label>
+      <canvas id="canvasA" width="540" height="960" role="img" aria-label="Preview of design A"></canvas>
+      <button type="button" id="useA">Use A</button>
+    </section>
+    <section aria-label="Design B">
+      <label><b>B</b><select id="compareB" aria-label="Design B" autocomplete="off"></select></label>
+      <canvas id="canvasB" width="540" height="960" role="img" aria-label="Preview of design B"></canvas>
+      <button type="button" id="useB">Use B</button>
+    </section>
+  </div>
+  <div class="compareBar">
+    <div id="compareTransport">
+      <button type="button" id="comparePlay">Play</button>
+      <input type="range" id="compareSeek" min="0" max="100000" value="0" aria-label="Seek" autocomplete="off">
+      <span id="compareTime"></span>
+    </div>
+    <button type="button" id="compareSwap">Swap</button>
+  </div>
 </dialog>
 <script type="module" src="js/main.js"></script>
 </body>

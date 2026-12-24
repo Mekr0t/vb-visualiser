@@ -4,7 +4,7 @@ import {ART_MODES} from './config.js';
 import {artScene,artLyrics,artAnimations} from './art.js';
 import { W, H, THEMES, LYRIC_FONTS, LYRIC_ANIMS, DEPTH_MODES, reduceMotion } from './config.js';
 import { state } from './state.js';
-import {activeCut,trackCuts,presets} from './looks.js';
+import {activeCut,trackCuts,presets,cutStyle,STYLE_KEYS} from './looks.js';
 import { sculpture } from './sculpture.js';
 import { optics } from './optics.js';
 import {depthScene} from './depth.js';
@@ -16,9 +16,18 @@ import { audio, graph } from './audio.js';
 import { dyn, detectBeat, resetBeat } from './beat.js';
 import { spawnBurst, stepParticles, drawParticles, clearParticles } from './particles.js';
 import { getDisplay, lyr, resetLyricAnim } from './lyrics.js';
-import { clock, mediaTime, mediaPaused, wallMs, rand, analyser } from './clock.js';
+import { clock, mulberry32, mediaTime, mediaPaused, wallMs, rand, analyser } from './clock.js';
 
-const cv = $('cv'), ctx = cv.getContext('2d');
+// Where the frame goes: the stage, or for the length of a renderView() call the
+// canvas of that view.
+let cv = $('cv'), ctx = cv.getContext('2d');
+
+/* Set only inside renderView(). A view reads what the frame loop keeps from one
+   frame to the next but never writes it, see there. */
+let view=null;
+// Shadows ignore the transform, so on a scaled-down canvas they would come out
+// that much wider than on the stage.
+const blurPx=(c,px)=>!view ? px : c===ctx ? px*view.k : c===view.echo?.c ? px*view.echo.w/TW : px;
 
 /* The overscan rect everything behind the visual is painted into, so screen
    shake can never expose an edge. assets.js prerenders the still backgrounds
@@ -30,10 +39,13 @@ const OX=-OVERSCAN, OY=-OVERSCAN, OW=W+OVERSCAN*2, OH=H+OVERSCAN*2;
 
 /* ---------------- theme-derived caches ---------------- */
 
-// Per-theme precomputed spoke colors (Orbit) — circular gradient a0→a1→a2→a0
-let spokeColors=[];
+// Precomputed spoke colors (Orbit) — circular gradient a0→a1→a2→a0. Keyed by the
+// accents themselves, since a scene or a view can bring its own for one drawing.
+let spokeColors=[], spokesFor='';
 export function buildSpokeColors(){
-  const a=THEMES[state.theme].accents, n=110;
+  const a=THEMES[state.theme].accents, n=110, key=a.join();
+  if(spokesFor===key) return;
+  spokesFor=key;
   spokeColors=[];
   for(let i=0;i<n;i++){
     const t=(i/n)*3, seg=Math.floor(t)%3, f=t-Math.floor(t);
@@ -41,6 +53,10 @@ export function buildSpokeColors(){
   }
 }
 buildSpokeColors();
+
+// The theme colours of a style that isn't applied at the moment.
+const palette=style=>style.theme==='custom'
+  ? {bg:style.customBgColor,accents:style.customAccents} : THEMES[style.theme];
 
 /* ---------------- layout ----------------
    When a lyrics stack is on screen the visual shifts up and shrinks
@@ -107,8 +123,18 @@ audio.addEventListener('emptied',dropHeld);
 
 const playing = () => state.hasTrack && !mediaPaused();
 
+// A view of a paused track also holds the last frame, but may ask for a size
+// the stage never drew. All sizes sample the same curve, so stretch one of them.
+function viewBuf(bufs,n){
+  const out=new Float32Array(n);
+  const from=bufs.get(n)?.held ? bufs.get(n) : [...bufs.values()].find(b=>b.held);
+  if(from) for(let i=0;i<n;i++) out[i]=from.out[Math.round(i/(n-1)*(from.out.length-1))];
+  return {out,held:!!from};
+}
+
 function getSpectrum(n){
-  const b=bufFor(specBufs,n), out=b.out;
+  if(view?.spectrum) return view.spectrum(n);
+  const b=view?viewBuf(specBufs,n):bufFor(specBufs,n), out=b.out;
   const an=analyser();
   if(an && playing()){
     an.getByteFrequencyData(graph.freqData);
@@ -133,7 +159,8 @@ function getSpectrum(n){
   return out;                     // paused on a loaded track: last live frame
 }
 function getWave(n){
-  const b=bufFor(waveBufs,n), out=b.out;
+  if(view?.wave) return view.wave(n);
+  const b=view?viewBuf(waveBufs,n):bufFor(waveBufs,n), out=b.out;
   const an=analyser();
   if(an && playing()){
     an.getByteTimeDomainData(graph.timeData);
@@ -200,6 +227,7 @@ function drawArtDisc(cx,cy,r,c){
 }
 
 function drawOrbit(g,c=ctx){
+  buildSpokeColors();
   const n=110, spec=getSpectrum(n);
   const cx=W/2, cy=g.cy;
   const r0=g.r0*(1+dyn.pulse*0.05);
@@ -251,7 +279,7 @@ function drawRing(g,c=ctx){
   c.save();
   if(!state.safe){
     c.shadowColor=acc[0];
-    c.shadowBlur=24;
+    c.shadowBlur=blurPx(c,24);
   }
   const lg=c.createLinearGradient(cx-base,cy,cx+base,cy);
   lg.addColorStop(0,acc[0]); lg.addColorStop(1,acc[1]);
@@ -270,8 +298,8 @@ function drawRing(g,c=ctx){
    Columns are pushed on a clock, not per frame. Pushing per frame would tie
    the scroll speed to the frame rate, which would make a 30 fps export and a
    60 fps export of the same song scroll at different speeds. */
-const WAVE_COLS=270;
-const WAVE_HOP=1000/30;          // columns per second, so ~9 s of history
+export const WAVE_COLS=270;
+export const WAVE_HOP=1000/30;          // columns per second, so ~9 s of history
 const wavePeak=new Float32Array(WAVE_COLS);
 const waveRms =new Float32Array(WAVE_COLS);
 let waveHead=0, waveLastPush=0;
@@ -314,6 +342,7 @@ function pushWaveColumn(now){
 
 function drawWave(g,c=ctx){
   const acc=THEMES[state.theme].accents;
+  const {peak,rms,head}=view?.history??{peak:wavePeak,rms:waveRms,head:waveHead};
   const x0=60, x1=W-60, span=x1-x0;
   const colW=span/WAVE_COLS, barW=Math.max(1,colW-1);
   const cy=g.cy, amp=g.amp*(1+dyn.pulse*0.10);
@@ -329,13 +358,13 @@ function drawWave(g,c=ctx){
   c.save();
   c.globalAlpha=0.38;
   for(let i=0;i<WAVE_COLS;i++){
-    const h=wavePeak[(waveHead+i)%WAVE_COLS]*amp;
+    const h=peak[(head+i)%WAVE_COLS]*amp;
     if(h<0.6) continue;
     c.fillRect(x0+i*colW, cy-h, barW, h*2);
   }
   c.globalAlpha=1;
   for(let i=0;i<WAVE_COLS;i++){
-    const h=waveRms[(waveHead+i)%WAVE_COLS]*amp*1.7;
+    const h=rms[(head+i)%WAVE_COLS]*amp*1.7;
     if(h<0.6) continue;
     c.fillRect(x0+i*colW, cy-h, barW, h*2);
   }
@@ -459,7 +488,7 @@ function outlineText(text,x,y,px){
   ctx.strokeStyle=`rgba(0,0,0,${(0.55+0.35*o).toFixed(3)})`;
   if(!state.safe){
     ctx.shadowColor=`rgba(0,0,0,${(0.5*o).toFixed(3)})`;
-    ctx.shadowBlur=px*0.35*o;
+    ctx.shadowBlur=blurPx(ctx,px*0.35*o);
   }
   ctx.strokeText(text,x,y);
   ctx.restore();
@@ -997,7 +1026,8 @@ function drawCard(){
   const acc=THEMES[state.theme].accents;
   ctx.fillStyle='rgba(255,255,255,0.14)';
   rr(ctx,px,py,pw,ph,ph/2); ctx.fill();
-  const frac=(audio.duration>0)?(mediaTime()/audio.duration):0;
+  const {at,length}=view?.song??{at:mediaTime(),length:audio.duration};
+  const frac=(length>0)?(at/length):0;
   if(frac>0){
     const g=ctx.createLinearGradient(px,0,px+pw,0);
     g.addColorStop(0,acc[0]); g.addColorStop(1,acc[1]);
@@ -1008,9 +1038,9 @@ function drawCard(){
   }
   ctx.fillStyle='rgba(255,255,255,0.55)';
   ctx.font='500 26px "Space Grotesk", system-ui, sans-serif';
-  ctx.fillText(fmtTime(mediaTime()), px, py+42);
+  ctx.fillText(fmtTime(at), px, py+42);
   ctx.textAlign='right';
-  ctx.fillText(fmtTime(audio.duration), px+pw, py+42);
+  ctx.fillText(fmtTime(length), px+pw, py+42);
   ctx.restore();
 }
 
@@ -1038,46 +1068,52 @@ function drawWatermark(){
    nothing visually — but it quarters the pixels in the three full-frame passes
    this adds (fade, draw, blit), which is the whole of the effect's cost. */
 const TRAIL_SCALE=0.5;
-let trailCv=null, trailCtx=null, trailDust=null, trailDustPat=null;
-let TW=0, TH=0;
+const TW=Math.round(W*TRAIL_SCALE);
+let trail=null;
 
-function trailLayer(){
-  if(!trailCv){
-    TW=Math.round(W*TRAIL_SCALE); TH=Math.round(H*TRAIL_SCALE);
-    trailCv=document.createElement('canvas');
-    trailCv.width=TW; trailCv.height=TH;
-    trailCtx=trailCv.getContext('2d');
-  }
-  return trailCtx;
+function trailLayer(w){
+  const cv=document.createElement('canvas');
+  cv.width=w; cv.height=Math.round(w*H/W);
+  return {cv, c:cv.getContext('2d'), w, h:cv.height};
+}
+function clearTrail({c,w,h}){
+  c.setTransform(1,0,0,1,0,0);
+  c.clearRect(0,0,w,h);
+}
+
+/* The two noise tiles. Views have a set of their own: the stage's come from the
+   seeded generator during an export, so drawing a view must neither create them
+   early nor replace them. */
+let tiles={};
+const viewTiles={};
+function noisePattern(name,build){
+  const set=view?viewTiles:tiles;
+  return set[name]??=build(view?mulberry32(1):rand);
 }
 
 /* A scatter of fully opaque pixels, used to erase rather than to draw. */
-function dustPattern(t){
-  if(!trailDustPat){
-    const S=64;
-    trailDust=document.createElement('canvas');
-    trailDust.width=S; trailDust.height=S;
-    const g=trailDust.getContext('2d');
-    const img=g.createImageData(S,S);
-    for(let i=0;i<img.data.length;i+=4){
-      img.data[i]=img.data[i+1]=img.data[i+2]=255;
-      img.data[i+3]=rand()<0.04?255:0;
-    }
-    g.putImageData(img,0,0);
-    trailDustPat=t.createPattern(trailDust,'repeat');
+function dustTile(random){
+  const S=64;
+  const tile=document.createElement('canvas');
+  tile.width=S; tile.height=S;
+  const g=tile.getContext('2d');
+  const img=g.createImageData(S,S);
+  for(let i=0;i<img.data.length;i+=4){
+    img.data[i]=img.data[i+1]=img.data[i+2]=255;
+    img.data[i+3]=random()<0.04?255:0;
   }
-  return trailDustPat;
+  g.putImageData(img,0,0);
+  return g.createPattern(tile,'repeat');
 }
 
-function fadeTrails(amount){
-  const t=trailLayer();
+function fadeTrails({c:t,w,h},amount){
   t.save();
   t.setTransform(1,0,0,1,0,0);
   // destination-out lowers the alpha of what's already there, so trails decay
   // to transparent and let the background through instead of smearing to black
   t.globalCompositeOperation='destination-out';
   t.fillStyle=`rgba(0,0,0,${amount})`;
-  t.fillRect(0,0,TW,TH);
+  t.fillRect(0,0,w,h);
 
   /* Multiplicative decay in 8-bit alpha has a floor: round(a*(1-x)) stops
      changing once a drops below 0.5/x. At the longest trail setting that
@@ -1087,9 +1123,9 @@ function fadeTrails(amount){
      of pixels outright gives the residue a way to reach zero. The pattern is
      offset every frame, so on a live trail it reads as faint moving noise
      rather than a fixed stipple. */
-  t.fillStyle=dustPattern(t);
+  t.fillStyle=noisePattern('dust',dustTile);
   t.translate(-rand()*64,-rand()*64);
-  t.fillRect(0,0,TW+64,TH+64);
+  t.fillRect(0,0,w+64,h+64);
   t.restore();
 }
 
@@ -1097,13 +1133,15 @@ function fadeTrails(amount){
 // back onto itself — no buffer needed, and the browser snapshots the source
 // region per call so overlapping reads and writes don't smear.
 function glitchSlices(power){
+  // The source rectangle is in canvas pixels, which a view has fewer of.
+  const {k,x,y:top}=view??{k:1,x:0,y:0};
   const bands=2+Math.floor(power*5);
   for(let i=0;i<bands;i++){
     const h=18+rand()*90;
     const y=rand()*(H-h);
     const off=(rand()*2-1)*power*130;
     if(Math.abs(off)<1) continue;
-    ctx.drawImage(cv, 0,y,W,h, off,y,W,h);
+    ctx.drawImage(cv, 0,(y-top)*k,cv.width,h*k, x+off,y,cv.width/k,h);
   }
 }
 
@@ -1129,28 +1167,28 @@ function vignette(strength){
    under 'overlay', is very nearly a no-op on a dark stage: overlay computes
    2 × backdrop × source below mid-grey, and this background sits around 0.06,
    so the grain would be mathematically invisible exactly where it's wanted. */
-let grainTile=null, grainPattern=null;
-function grain(strength){
-  if(!grainTile){
-    const S=128;
-    grainTile=document.createElement('canvas');
-    grainTile.width=S; grainTile.height=S;
-    const g=grainTile.getContext('2d');
-    const img=g.createImageData(S,S);
-    for(let i=0;i<img.data.length;i+=4){
-      const v=rand();
-      const lift=v>0.5;
-      const a=Math.abs(v-0.5)*2;
-      img.data[i]=img.data[i+1]=img.data[i+2]=lift?255:0;
-      img.data[i+3]=(a*255)|0;
-    }
-    g.putImageData(img,0,0);
-    grainPattern=ctx.createPattern(grainTile,'repeat');
+function grainTile(random){
+  const S=128;
+  const tile=document.createElement('canvas');
+  tile.width=S; tile.height=S;
+  const g=tile.getContext('2d');
+  const img=g.createImageData(S,S);
+  for(let i=0;i<img.data.length;i+=4){
+    const v=random();
+    const lift=v>0.5;
+    const a=Math.abs(v-0.5)*2;
+    img.data[i]=img.data[i+1]=img.data[i+2]=lift?255:0;
+    img.data[i+3]=(a*255)|0;
   }
+  g.putImageData(img,0,0);
+  return g.createPattern(tile,'repeat');
+}
+function grain(strength){
+  const pattern=noisePattern('grain',grainTile);
   ctx.save();
   ctx.globalAlpha=0.30*strength;
   ctx.translate(-rand()*128,-rand()*128);
-  ctx.fillStyle=grainPattern;
+  ctx.fillStyle=pattern;
   ctx.fillRect(0,0,W+128,H+128);
   ctx.restore();
 }
@@ -1184,23 +1222,37 @@ export function renderFrame(now){
     return withStyle(introStyle,()=>drawFrame(now,null));
   const cuts=trackCuts(state.audioFile), time=mediaTime(), cut=activeCut(cuts,time);
   const move=state.safe || reduceMotion || !cuts.length ? null : transitionAt(cuts,time,state);
-  // Preserve the base style before applying the first cut on the incoming side.
-  if(move?.from===state) move.from=Object.fromEntries(Object.keys(move.to).map(k=>[k,state[k]]));
+  // Take the base before the scene is applied over it.
+  if(move) completeMove(move);
   if(!cut) return drawFrame(now,move);
-  const patch=presets.get(cut.name);
+  const patch=cutStyle(cut);
   if(state.lyrAnim!=='depth') return withStyle(patch,()=>drawFrame(now,move));
   // Keep the user's typography continuous while scene palettes change.
   const scene=Object.fromEntries(Object.entries(patch).filter(([key])=>!key.startsWith('lyr')));
   withStyle(scene,()=>drawFrame(now,move));
 }
 
+// Both sides carry every style key. A preset has no custom colours of its own,
+// and would otherwise show those of the scene on the other side.
+function completeMove(move){
+  const base=Object.fromEntries(STYLE_KEYS.map(key=>[key,state[key]]));
+  move.from=move.from===state?base:{...base,...move.from};
+  move.to={...base,...move.to};
+}
+
 function withStyle(patch,draw){
-  const original={};
+  const original={}, custom=THEMES.custom, {bg,accents}=custom;
   for(const key in patch) original[key]=state[key];
   try{
     Object.assign(state,patch);
+    // The colours are drawn from this mirror, not from state.
+    custom.bg=patch.customBgColor??bg;
+    custom.accents=patch.customAccents??accents;
     draw();
-  }finally{Object.assign(state,original);}
+  }finally{
+    Object.assign(state,original);
+    Object.assign(custom,{bg,accents});
+  }
 }
 
 function drawVisual(layer,L,theme,geo,camera,disp,cue,fx,push){
@@ -1220,7 +1272,7 @@ function drawVisual(layer,L,theme,geo,camera,disp,cue,fx,push){
       const time=state.hasTrack?mediaTime():wallMs()/1000;
       const bands=getSpectrum(32);
       const still=reduceMotion||!fx;
-      const {burst,travel}=depthMotion(state.audioFile,time);
+      const {burst,travel}=depthMotion(view?.still?null:state.audioFile,time);
       const bass=still ? .3 : Math.min(1,(bands[1]+bands[3])*.5+dyn.pulse*.45);
       const air=still ? .2 : (bands[10]+bands[17]+bands[23])/3;
       depthScene(layer,state.mode,theme.accents,geo.cy,still?1:time,bass,air,
@@ -1244,7 +1296,8 @@ function drawVisual(layer,L,theme,geo,camera,disp,cue,fx,push){
   }
 }
 
-function drawFrame(now,move){
+// Everything here that carries over to the next frame.
+function advance(now){
   /* How much motion this frame is worth, in 60 fps frames — see dyn.step.
      Clamped at both ends: a stall (tab switch, a slow first frame, a blocked
      main thread) would otherwise catch up on half a second in one go, firing a
@@ -1254,13 +1307,22 @@ function drawFrame(now,move){
   dyn.step = clock.offline ? clock.step
            : lastFrame ? clamp((now-lastFrame)/(1000/60), 0, 4) : 1;
   lastFrame = now;
+}
+function spin(){
+  if(!mediaPaused() || !state.hasTrack)
+    dyn.rotA += (reduceMotion?0.0006:(0.0018+dyn.pulse*0.012))*dyn.step;
+}
+
+// Reads the look from state. Inside renderView() it advances nothing.
+function drawFrame(now,move){
+  if(!view){ advance(now); viewShake=0; }
 
   const theme=THEMES[state.theme];
   const fx = !state.safe; // effects allowed
-  const camera=state.director && fx && !reduceMotion ? currentShot(state.audioFile,mediaTime()) : null;
+  const camera=state.director && !view?.still && fx && !reduceMotion ? currentShot(state.audioFile,mediaTime()) : null;
 
   // lyrics display is computed first so layout can react to it
-  const disp = getDisplay();
+  const disp = view?.still ? view.disp : getDisplay();
   const cue=spatialCue(disp,state.lyrAnim);
   const lyricsOn = !!(disp && (disp.active||disp.prev||disp.next));
   const L = layout(lyricsOn);
@@ -1271,15 +1333,16 @@ function drawFrame(now,move){
     ? {cy:L[state.mode].cy, r0:state.mode==='orbit'?L.orbit.r0+20:L.ring.base+10}
     : {cy:L[state.mode].cy};
 
-  const strength = detectBeat(now);
+  const strength = view ? -1 : detectBeat(now);
   if(strength>=0){
     if(state.particles && fx) spawnBurst(strength, geo);
     if(state.shake && fx && !reduceMotion) dyn.shakeAmp=Math.min(1,0.55+strength*0.6);
   }
 
-  if(!mediaPaused() || !state.hasTrack)
-    dyn.rotA += (reduceMotion?0.0006:(0.0018+dyn.pulse*0.012))*dyn.step;
-  if(state.particles && fx) stepParticles(); else clearParticles();
+  if(!view){
+    spin();
+    if(state.particles && fx) stepParticles(); else clearParticles();
+  }
 
   // screen shake offset (drawn area is expanded so edges never show)
   let dx=0, dy=0;
@@ -1303,9 +1366,10 @@ function drawFrame(now,move){
   }
 
   // background (expanded past the edges to cover shake offsets)
-  ctx.fillStyle=move ? mixHex(THEMES[move.from.theme].bg,THEMES[move.to.theme].bg,move.p) : theme.bg;
+  ctx.fillStyle=move ? mixHex(palette(move.from).bg,palette(move.to).bg,move.p) : theme.bg;
   ctx.fillRect(OX,OY,OW,OH);
-  const vidOn = videoReady();
+  // A still shows the same thing whatever the video is doing right now.
+  const vidOn = !view?.still && videoReady();
   const bgActive = vidOn || (state.customBg && state.customBgCanvas) || (state.artBg && state.artBgCanvas);
   if(vidOn){
     // Framed against the overscan rect so screen shake can't expose an edge.
@@ -1344,38 +1408,38 @@ function drawFrame(now,move){
   const typeFont=LYRIC_FONTS[state.lyrFont]||LYRIC_FONTS.grotesk;
   let accent=state.lyrThemeColor?theme.accents[1]:state.lyrColor;
   if(depth && move && state.lyrThemeColor){
-    const a=hexToRgb(THEMES[move.from.theme].accents[1]);
-    const b=hexToRgb(THEMES[move.to.theme].accents[1]);
+    const a=hexToRgb(palette(move.from).accents[1]);
+    const b=hexToRgb(palette(move.to).accents[1]);
     accent='#'+a.map((v,i)=>Math.round(v+(b[i]-v)*move.p).toString(16).padStart(2,'0')).join('');
   }
   const typeOptions=depth && {
     font:typeFont,accent,
     scale:state.lyrSize/100*(typeFont.scale||1),format:lyricCase,
     cy:move ? L[move.from.mode].cy*(1-move.p)+L[move.to.mode].cy*move.p : geo.cy,
-    dy:(state.lyrPos-50)*7,motion:fx&&!reduceMotion,card:state.card,outline:state.lyrOutline,
+    dy:(state.lyrPos-50)*7,motion:fx&&!reduceMotion,card:state.card,outline:state.lyrOutline,shadow:blurPx(ctx,14),
     turn:move ? move.sign*(move.kind==='roll' ? .15 : .045)*Math.sin(Math.PI*move.p) : 0
   };
   if(depth) depthPass(ctx,depth,true,typeOptions);
   if(cue && state.lyrAnim==='editorial')
     coverTitle(cue,geo.cy,state.lyrThemeColor?theme.accents[1]:state.lyrColor);
   const trailing = fx && !move && state.fxTrails>0;
-  const layer = trailing ? trailLayer() : ctx;
+  const echo = !trailing ? null : view ? view.echo : trail??=trailLayer(TW);
+  const layer = trailing ? echo.c : ctx;
   if(trailing){
     // Longer trails = slower decay. Squared so the slider's top half does the
     // dramatic part, which is where it's actually useful.
     const t=state.fxTrails/100;
-    fadeTrails(Math.max(0.03, 0.42*(1-t)*(1-t)+0.03));
+    fadeTrails(echo, Math.max(0.03, 0.42*(1-t)*(1-t)+0.03));
     // The modes draw in full-frame coordinates; the layer is half that.
-    layer.setTransform(TRAIL_SCALE,0,0,TRAIL_SCALE,0,0);
-  }else if(trailCv){
+    layer.setTransform(echo.w/W,0,0,echo.w/W,0,0);
+  }else if(!view && trail){
     // Nothing fades the buffer while trails are off, so whatever was in it
     // would sit there frozen and reappear the moment they're switched back on.
-    trailCtx.setTransform(1,0,0,1,0,0);
-    trailCtx.clearRect(0,0,TW,TH);
+    clearTrail(trail);
   }
   // The waveform's history advances on its own clock whether or not it's the
   // visible mode, so switching to it doesn't start from an empty screen.
-  pushWaveColumn(now);
+  if(!view) pushWaveColumn(now);
   if(camera){
     layer.save();
     layer.translate(W/2,geo.cy);
@@ -1385,19 +1449,21 @@ function drawFrame(now,move){
     layer.globalAlpha=camera.opacity;
   }
   if(move){
-    composite(layer,move,geo.cy,THEMES[move.to.theme].accents[1],(surface,style,push)=>{
+    composite(layer,move,geo.cy,palette(move.to).accents[1],(surface,style,push)=>{
       withStyle(style,()=>{
         drawVisual(surface,L,THEMES[state.theme],L[state.mode],camera,disp,
           depth?null:spatialCue(disp,state.lyrAnim),fx,push);
       });
     });
   }else drawVisual(layer,L,theme,geo,camera,disp,cue,fx,0);
-  if(state.particles && fx) drawParticles(layer);
+  if(state.particles && fx && !view) drawParticles(layer);
   if(camera) layer.restore();
   if(trailing){
     layer.setTransform(1,0,0,1,0,0);
-    ctx.drawImage(trailCv,0,0,W,H);
+    ctx.drawImage(echo.cv,0,0,W,H);
   }
+  // Only here to leave its trail for the frame that follows.
+  if(view?.warm){ ctx.restore(); return; }
 
   if(lyricsOn){
     ctx.save();
@@ -1426,12 +1492,97 @@ function drawFrame(now,move){
     if(state.fxGrain>0) grain(state.fxGrain/100);
   }
 
+  if(view) return;
   // page ambient glow synced to theme + beat (throttled; static faint in safe mode)
   const gl = state.safe ? 0.05 : 0.09+(state.flash?dyn.flash*0.22:0);
   if(Math.abs(gl-lastGlow)>0.02){
     lastGlow=gl;
     document.documentElement.style.setProperty('--glow', withAlpha(theme.accents[0],gl));
   }
+}
+
+/* Draws `patch` into another canvas, leaving the stage and everything carried
+   from one frame to the next as they were, also when the drawing throws.
+
+   Two kinds. A live view shows the current moment of the song: it reads the
+   clock, analyser, lyrics and beat dynamics that the frame loop, or tickLive()
+   in its place, has advanced. A still (preview.js) supplies all of those itself:
+     still     true
+     disp, spectrum(n), wave(n), history, song   stand-ins for the real ones
+     poses     one function per frame to draw, setting clock and dyn. All but the
+               last are drawn for the sake of trails only.
+     move      a transition to draw, as transitionAt() returns it
+   Particles are left out: they are one shared simulation, seeded by the look
+   on the stage. */
+const viewTrails=new WeakMap();
+let stillTrail=null, viewShake=0;
+export function renderView(canvas,patch,{crop={x:0,y:0,w:W,h:H},move=null,poses=[null],...source}={}){
+  const saved={cv,ctx,view,dyn:{...dyn},clock:{...clock},lastIdx:lyr.lastIdx,animStart:lyr.animStart};
+  // Fill the canvas, centred, when the crop has another shape.
+  const k=Math.max(canvas.width/crop.w,canvas.height/crop.h);
+  try{
+    cv=canvas; ctx=canvas.getContext('2d');
+    view={...source,k,x:crop.x+(crop.w-canvas.width/k)/2,y:crop.y+(crop.h-canvas.height/k)/2};
+    ctx.reset?.();
+    if(move) completeMove(move);
+    withStyle(patch,()=>{
+      const fx=!state.safe;
+      if(fx && !move && state.fxTrails>0){
+        if(view.still) clearTrail(view.echo=stillTrail??=trailLayer(TW));
+        else{
+          // No sharper than the canvas it ends up on.
+          const w=Math.max(1,Math.min(TW,Math.round(W*k)));
+          view.echo=viewTrails.get(canvas);
+          if(view.echo?.w!==w) viewTrails.set(canvas,view.echo=trailLayer(w));
+        }
+      }else{
+        if(!view.still) viewTrails.delete(canvas);
+        poses=poses.slice(-1);
+      }
+      poses.forEach((pose,i)=>{
+        view.warm=i<poses.length-1;
+        pose?.();
+        if(!view.still) dyn.shakeAmp=Math.max(dyn.shakeAmp,viewShake);
+        if(!state.shake || !fx || reduceMotion) dyn.shakeAmp=0;
+        ctx.setTransform(1,0,0,1,0,0);
+        ctx.clearRect(0,0,canvas.width,canvas.height);
+        ctx.setTransform(k,0,0,k,-view.x*k,-view.y*k);
+        ctx.save();
+        try{ drawFrame(clock.wall,move); }finally{ ctx.restore(); }
+      });
+    });
+  }catch(error){
+    // Layers interrupted halfway may be left clipped or transformed.
+    stillTrail=typeCv=typeCtx=null;
+    viewTrails.delete(canvas);
+    canvas.width=canvas.width;
+    throw error;
+  }finally{
+    ({cv,ctx,view}=saved);
+    Object.assign(dyn,saved.dyn);
+    Object.assign(clock,saved.clock);
+    lyr.lastIdx=saved.lastIdx; lyr.animStart=saved.animStart;
+  }
+}
+
+/* One step of what live views share, for while the frame loop is stopped. The
+   sizes are those the modes ask for: read them all, so that pausing holds this
+   moment for every mode, not only for those on screen. */
+export function tickLive(now){
+  if(clock.offline) return false;
+  advance(now);
+  viewShake=viewShake>0.01 ? viewShake*Math.pow(0.86,dyn.step) : 0;
+  const strength=detectBeat(now);
+  if(strength>=0) viewShake=Math.min(1,0.55+strength*0.6);
+  dyn.shakeAmp=0;
+  spin();
+  getDisplay();
+  if(playing()){
+    for(const n of [32,48,56,64,110]) getSpectrum(n);
+    getWave(200);
+  }
+  pushWaveColumn(now);
+  return true;
 }
 
 /* Forgets everything carried from one frame to the next — timestamps, history
@@ -1444,12 +1595,8 @@ export function resetRenderState(){
   resetBeat();
   clearParticles();
   resetLyricAnim();
-  if(trailCtx){
-    trailCtx.setTransform(1,0,0,1,0,0);
-    trailCtx.clearRect(0,0,TW,TH);
-  }
-  trailDustPat=null;
-  grainTile=null;
+  if(trail) clearTrail(trail);
+  tiles={};
 }
 
 let rafId=0;

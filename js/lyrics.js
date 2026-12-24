@@ -189,7 +189,7 @@ export function wordsFullyTimed(line){
 
 // Fractional characters revealed for a word-timed line, or null when the line
 // carries no usable word timings (the caller falls back to line progress).
-function sweepChars(line, t, end){
+export function sweepChars(line, t, end){
   const w=line.words;
   if(!wordsFullyTimed(line)) return null;
   let i=-1;

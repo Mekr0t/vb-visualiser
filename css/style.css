@@ -722,16 +722,13 @@ body.clean #phone{
 #console .inactive, #console [hidden], body.clean #player, body.clean #panelResize{display:none}
 #tools,#lookGrid,#modeSeg{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
 #tools{position:sticky;top:-20px;z-index:4;background:var(--panel);padding:10px 0}
-#tools button,#lookGrid button{
+#tools button{
   font:600 12px system-ui;color:var(--text);background:var(--panel-2);
   border:1px solid var(--line);border-radius:8px;cursor:pointer;min-height:40px;
 }
 #tools button[aria-pressed=true]{color:var(--accent-ink);background:var(--accent)}
 #lookGrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
-#lookGrid button{overflow:hidden;padding-bottom:9px;text-align:center}
-#lookGrid button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
-#lookGrid canvas{display:block;width:100%;margin-bottom:8px}
-#tools button:hover,#lookGrid button:hover,#lookGrid button:focus-visible{border-color:var(--accent)}
+#tools button:hover{border-color:var(--accent)}
 #looks{padding:12px 0}
 #modeSeg{grid-template-columns:repeat(3,1fr)}
 #stage{flex-direction:column;gap:14px}
@@ -852,9 +849,7 @@ body:not(.clean) #stage:has(#player.loaded) #phone{height:min(100dvh - 284px,cal
 #activeLook{font-size:12px;font-weight:600;color:var(--accent);margin-top:3px}
 #styleHelp:empty,.sourceRow:not(:has(button:not([hidden]))){display:none}
 #styleHelp:not(:empty),#quickTiming{margin-top:8px}
-#lookGrid{grid-template-columns:repeat(auto-fit,minmax(min(113px,46%),1fr))}
-#lookGrid button[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--accent)}
-#lookGrid button{min-width:0}
+#lookGrid{grid-template-columns:repeat(auto-fill,minmax(min(113px,46%),1fr))}
 #console .sourceRow button{flex:1}
 body.quick #tools{grid-template-columns:repeat(3,1fr)}
 body.quick [data-tool=edit],body.quick #console footer,body.quick #estModeSeg,

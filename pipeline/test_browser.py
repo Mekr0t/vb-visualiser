@@ -1,11 +1,48 @@
 """Existing browser regressions, run with python -m unittest pipeline.test_browser."""
 import unittest
 import os
+from contextlib import contextmanager
 
 from playwright.sync_api import sync_playwright
 
 from . import styles
 from .run import ROOT, load_track, server
+
+
+@contextmanager
+def studio():
+    """The app in an empty browser profile, failing on any page error."""
+    routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
+              '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
+    with server(routes) as origin, sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
+                                     executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+        try:
+            context = browser.new_context(viewport={'width': 1280, 'height': 900})
+            context.route('https://**/*', lambda route: route.abort())
+            errors = []
+            context.on('weberror', lambda error: errors.append(str(error.error)))
+            page = context.new_page()
+            page.goto(origin + '/?demo=0', wait_until='domcontentloaded')
+            yield page
+            assert not errors, errors
+        finally:
+            browser.close()
+
+
+def app_state(page):
+    return page.evaluate("""async()=>{
+      const {state}=await import('./js/state.js');
+      const {sequence}=await import('./js/looks.js');
+      return {mode:state.mode,theme:state.theme,anim:state.lyrAnim,cuts:sequence.cuts};
+    }""")
+
+
+def load_sample(page, time=None):
+    page.click('#startSample')
+    page.wait_for_selector('#player.loaded')
+    page.evaluate("""async t=>{const {audio}=await import('./js/audio.js');
+        audio.pause(); if(t!==null) audio.currentTime=t}""", time)
 
 
 class BrowserTests(unittest.TestCase):
@@ -203,7 +240,7 @@ class BrowserTests(unittest.TestCase):
                 page.wait_for_selector('#lyricLane button', state='attached')
                 self.assertFalse(page.is_visible('#cutTools'))
                 page.select_option('#styleFilter', 'art')
-                self.assertEqual(page.locator('#lookGrid button:visible').count(), 4)
+                self.assertEqual(page.locator('#lookGrid .lookPick:visible').count(), 4)
                 page.get_by_role('button', name='Afterglow', exact=True).click()
                 page.click('#timelineToggle')
                 page.evaluate("async()=>{(await import('./js/audio.js')).audio.currentTime=6}")
@@ -262,6 +299,171 @@ class BrowserTests(unittest.TestCase):
                 self.assertFalse(errors, errors)
             finally:
                 browser.close()
+
+    def test_favorite_styles(self):
+        with studio() as page:
+            cards = page.locator('#lookGrid .lookPick:visible')
+            page.select_option('#styleFilter', 'favorites')
+            self.assertEqual(cards.count(), 0)
+            self.assertEqual(page.inner_text('#styleEmpty'), 'Star a style to keep it here.')
+            page.select_option('#styleFilter', 'all')
+            page.get_by_role('button', name='Add Afterglow to favorites').click()
+            page.reload()
+            page.select_option('#styleFilter', 'favorites')
+            self.assertEqual(cards.count(), 1)
+            self.assertEqual(cards.inner_text(), 'Afterglow')
+            star = page.get_by_role('button', name='Remove Afterglow from favorites')
+            self.assertEqual(star.get_attribute('aria-pressed'), 'true')
+            star.click()
+            self.assertEqual(cards.count(), 0)
+            self.assertTrue(page.is_visible('#styleEmpty'))
+
+    def test_own_presets(self):
+        with studio() as page:
+            load_sample(page, 10)
+            own = page.locator('.lookCard.user')
+            page.get_by_role('button', name='Crystal', exact=True).click()
+            page.click('#saveLook')
+            page.keyboard.press('Escape')
+            self.assertFalse(page.is_visible('#saveForm'))
+            page.click('#saveLook')
+            page.fill('#saveName', 'Glass')
+            page.keyboard.press('Enter')
+            self.assertEqual(own.locator('.lookPick').get_attribute('aria-pressed'), 'true')
+            self.assertEqual(page.inner_text('#activeLook'), 'Base · Glass')
+            own.locator('.lookMore').click()
+            page.click('#lookMenu [data-action=rename]')
+            page.fill('.lookRename', 'Night glass')
+            page.keyboard.press('Enter')
+            self.assertEqual(own.locator('.lookPick').inner_text(), 'Night glass')
+            own.locator('.lookMore').click()
+            page.click('#lookMenu [data-action=delete]')
+            self.assertEqual(own.count(), 0)
+            page.click('#styleNotice button:has-text("Undo")')
+            self.assertEqual(own.count(), 1)
+
+            page.get_by_role('button', name='Pulse', exact=True).click()
+            self.assertEqual(app_state(page)['mode'], 'ring')
+            own.locator('.lookPick').click()
+            self.assertEqual(app_state(page)['mode'], 'crystal')
+            self.assertEqual(page.input_value('#lyrAnim'), 'editorial')
+
+            page.get_by_role('button', name='Pulse', exact=True).click()
+            page.click('#timelineToggle')
+            page.select_option('#nextLook', label='Night glass')
+            page.click('#addCut')
+            cut = app_state(page)['cuts'][0]
+            self.assertEqual((cut['name'], cut['style']['mode']), ('Night glass', 'crystal'))
+            self.assertEqual(page.inner_text('#activeLook'), 'Scene · Night glass')
+            self.assertEqual(own.locator('.lookPick').get_attribute('aria-pressed'), 'true')
+            page.click('#undoCut')
+            self.assertEqual(app_state(page)['cuts'], [])
+            page.click('#redoCut')
+            self.assertEqual(app_state(page)['cuts'], [cut])
+
+            # The scene keeps its copy without the preset, also in a backup.
+            own.locator('.lookMore').click()
+            page.click('#lookMenu [data-action=delete]')
+            page.wait_for_selector('#saveState:has-text("Saved locally")')
+            page.reload()
+            page.click('#resumeProject')
+            page.wait_for_selector('#sceneLane button:nth-child(2)', state='attached')
+            self.assertEqual(app_state(page)['cuts'], [cut])
+            page.click('#projectsBtn')
+            page.wait_for_selector('#projectList button:has-text("Export .vbproject")')
+            with page.expect_download() as download:
+                page.click('button:has-text("Export .vbproject")')
+            page.set_input_files('#projectFile', download.value.path())
+            page.wait_for_function("document.querySelector('#projectName').value.endsWith('imported')")
+            page.wait_for_selector('#sceneLane button:nth-child(2)', state='attached')
+            self.assertEqual(app_state(page)['cuts'], [cut])
+
+    def test_preview_tiles(self):
+        with studio() as page:
+            load_sample(page, 10)
+            page.click('[data-tool=lyrics]')
+            tiles = page.locator('#sec-lyrics [role=radio]')
+            tile = lambda name: page.locator(f'#sec-lyrics [role=radio][data-value={name}]')
+            self.assertEqual(tiles.count(), 16)
+            tile('roll').click()
+            self.assertEqual(app_state(page)['anim'], 'roll')
+            self.assertEqual(page.input_value('#lyrAnim'), 'roll')
+            page.select_option('#lyrAnim', 'stamp')
+            self.assertEqual(tile('stamp').get_attribute('aria-checked'), 'true')
+            self.assertEqual(tile('roll').get_attribute('aria-checked'), 'false')
+            tile('stamp').focus()
+            page.keyboard.press('ArrowRight')
+            self.assertEqual(page.input_value('#lyrAnim'), 'mirror')
+
+            moving = page.locator('[data-animating]')
+            tile('poster').hover()
+            page.wait_for_selector('[data-value=poster][data-animating]')
+            pixels = lambda: tile('poster').locator('canvas').evaluate('c=>c.toDataURL()')
+            first = pixels()
+            page.wait_for_timeout(300)
+            self.assertNotEqual(pixels(), first)
+            tile('phrase').hover()
+            page.wait_for_selector('[data-value=phrase][data-animating]')
+            self.assertEqual(moving.count(), 1)
+            page.mouse.move(900, 100)
+            self.assertEqual(moving.count(), 0)
+            tile('phrase').hover()
+            page.wait_for_selector('[data-value=phrase][data-animating]')
+            page.evaluate("document.querySelector('#projectsDialog').showModal()")
+            page.wait_for_function("!document.querySelector('[data-animating]')")
+            page.keyboard.press('Escape')
+
+            page.click('[data-tool=style]')
+            page.click('#timelineToggle')
+            page.select_option('#nextLook', label='Crystal')
+            page.click('#addCut')
+            move = lambda name: page.locator(f'#cutSettings [role=radio][data-value={name}]')
+            self.assertEqual(move('auto').get_attribute('aria-checked'), 'true')
+            page.wait_for_function("""document.querySelector('#cutSettings [data-value=auto]')
+                .innerText.includes('Auto · ')""")
+            move('split').click()
+            self.assertEqual(app_state(page)['cuts'][0]['transition'], 'split')
+            self.assertEqual(page.input_value('#transition'), 'split')
+            page.click('#undoCut')
+            self.assertEqual(move('auto').get_attribute('aria-checked'), 'true')
+
+    def test_compare_styles(self):
+        with studio() as page:
+            stage = lambda: page.locator('#cv').evaluate('c=>c.toDataURL()')
+
+            def stage_moves():
+                before = stage()
+                page.wait_for_timeout(300)
+                return stage() != before
+
+            self.assertTrue(stage_moves())
+            for leave in (lambda: page.click('#closeCompare'), lambda: page.keyboard.press('Escape')):
+                page.click('#compareBtn')
+                self.assertTrue(page.is_visible('#compareDialog'))
+                self.assertFalse(stage_moves(), 'the stage loop rests while comparing')
+                leave()
+                page.wait_for_selector('#compareDialog', state='hidden')
+                self.assertTrue(stage_moves(), 'the stage loop runs again')
+
+            load_sample(page, 10)
+            page.click('#compareBtn')
+            self.assertEqual(page.input_value('#compareA'), 'current')
+            page.select_option('#compareB', 'builtin:Pulse')
+            page.click('#compareSwap')
+            self.assertEqual(page.input_value('#compareA'), 'builtin:Pulse')
+            page.click('#compareSwap')
+            page.keyboard.press('Escape')
+            page.click('#compareBtn')
+            page.keyboard.press('Space')
+            page.wait_for_function("document.querySelector('#comparePlay').textContent==='Pause'")
+            page.keyboard.press('Escape')
+            page.wait_for_selector('#compareDialog', state='hidden')
+            page.click('#compareBtn')
+            page.select_option('#compareB', 'builtin:Pulse')
+            page.click('#useB')
+            page.wait_for_selector('#compareDialog', state='hidden')
+            self.assertEqual(app_state(page)['mode'], 'ring')
+            self.assertEqual(page.inner_text('#activeLook'), 'Base · Pulse')
 
     def test_existing_suite(self):
         with server({'/test.html': ROOT / 'test.html'}) as origin, sync_playwright() as pw:

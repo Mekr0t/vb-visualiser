@@ -3,6 +3,7 @@ import {audio} from './audio.js';
 import {state} from './state.js';
 import {lyr,onLyricsChange,setLineTime,saveSync,syncKey} from './lyrics.js';
 import {sequence,activeCut,looks,validCuts,transitions} from './looks.js';
+import {library,getStyle,onLibraryChange} from './library.js';
 import {nearestHit} from './director.js';
 
 function timeText(s){
@@ -15,6 +16,18 @@ export function initTimeline(refreshStyle,showTool){
   const select=$('nextLook'), undo=[], redo=[];
   let duration=0, zoom=1, key='', last, moving=false, internal=false;
   for(const [name] of looks) select.add(new Option(name,name));
+  const own=document.createElement('optgroup');
+  own.label='My presets';
+  function listPresets(){
+    const chosen=select.value;
+    own.replaceChildren(...[...library.presets].reverse().map(p=>new Option(p.name,p.id)));
+    if(library.presets.length) select.append(own);
+    else own.remove();
+    select.value=chosen;
+    if(select.selectedIndex<0) select.selectedIndex=0;
+  }
+  onLibraryChange(listPresets);
+  listPresets();
   for(const [id,label] of transitions) $('transition').add(new Option(label,id));
   const current=()=>activeCut(sequence.cuts,audio.currentTime);
   const pct=t=>clamp(t/duration,0,1)*100+'%';
@@ -111,10 +124,13 @@ export function initTimeline(refreshStyle,showTool){
     tell('Smart Create · '+draft+' · Drag blocks to retime');
     return true;
   }
-  function replace(name){
+  // `style` only for the user's own preset. The previous scene's must not stay
+  // behind under a new name, it would win over the built-in one.
+  function replace(name,style){
     const cut=current();
     if(!cut || !duration) return false;
-    if(name!==cut.name) editCuts(sequence.cuts.map(c=>c===cut?{...c,name}:c));
+    const next={time:cut.time,name,transition:cut.transition,...(style && {style})};
+    if(JSON.stringify(next)!==JSON.stringify(cut)) editCuts(sequence.cuts.map(c=>c===cut?next:c));
     return true;
   }
   $('transition').onchange=e=>{
@@ -139,11 +155,13 @@ export function initTimeline(refreshStyle,showTool){
     const time=Math.round(audio.currentTime*100)/100;
     if(time<.1 || time>duration-.1) return tell('Move the playhead inside the song to add a cut.');
     if(sequence.cuts.some(c=>Math.abs(c.time-time)<.099)) return tell('Move at least 0.1 s away from another cut.');
-    const name=select.value;
+    // The user's own preset goes into the cut as a copy, see cutStyle().
+    const preset=library.presets.find(p=>p.id===select.value);
+    const name=preset?.name??select.value, style=preset&&getStyle(preset.id);
     audio.pause();
     audio.currentTime=time;
     tell(name+' starts at '+timeText(time));
-    editCuts([...sequence.cuts,{time,name,transition:'auto'}].sort((a,b)=>a.time-b.time));
+    editCuts([...sequence.cuts,{time,name,transition:'auto',...(style && {style})}].sort((a,b)=>a.time-b.time));
   };
   $('removeCut').onclick=()=>{
     const cut=current();

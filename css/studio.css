@@ -56,6 +56,7 @@
 #console #panelHeading{
   display:flex;align-items:center;justify-content:space-between;flex:none;
   position:sticky;top:0;background:var(--panel);z-index:5;height:54px;margin:0;
+  box-shadow:-3px 0 var(--panel),3px 0 var(--panel); /* rings of the tiles scrolling under it */
 }
 #toolTitle{font-size:19px;letter-spacing:-.03em}
 #backToStyle{background:none;border:0;color:var(--dim);font-size:22px;cursor:pointer;width:30px}
@@ -68,12 +69,6 @@
 #styleHeading{margin-top:14px}
 #styleHeading h2{color:var(--dim);font-size:10px}
 #lookGrid{gap:9px}
-#lookGrid button{border-radius:10px;background:#1f2229;padding:0 0 9px;position:relative}
-#lookGrid canvas{margin-bottom:8px}
-#lookGrid [aria-pressed=true]:after{
-  content:"✓";position:absolute;right:6px;top:6px;background:var(--accent);color:var(--accent-ink);
-  height:18px;width:18px;border-radius:50%;font:800 13px/18px system-ui
-}
 #cutSettings:not([hidden]),#lineInspector{
   background:#101318;border:1px solid var(--line);padding:10px;border-radius:10px
 }
@@ -266,4 +261,162 @@ body.clean #app #stage #phone{height:min(100dvh,177.77778vw)}
 @media(max-width:390px){
   #startPanel #storageHint{display:none}
   #resumeProject:not([hidden]){margin:0}
+}
+
+/* Preset gallery: cards */
+.lookCard{
+  position:relative;min-width:0;overflow:hidden;background:#1f2229;
+  border:1px solid var(--line);border-radius:10px;scroll-margin:8px 0 56px;
+  transition:border-color .15s,box-shadow .15s
+}
+.lookCard:hover,.lookCard.menuOpen{border-color:#ffffff47}
+.lookCard:has(.lookPick[aria-pressed=true]){border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.lookCard:has(.lookPick[aria-pressed=true]):before{
+  content:"✓";position:absolute;left:6px;top:6px;background:var(--accent);color:var(--accent-ink);
+  height:18px;width:18px;border-radius:50%;font:800 12px/18px system-ui;text-align:center;pointer-events:none
+}
+.lookPick{
+  display:block;width:100%;padding:0;border:0;background:none;cursor:pointer;
+  color:var(--text);font:600 12px system-ui;text-align:center
+}
+#app .lookPick:focus-visible{outline-offset:-2px;border-radius:9px}
+.lookPick canvas{display:block;width:100%;height:auto;aspect-ratio:9/10;background:#0f1012}
+.lookName{display:block;padding:8px 8px 9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lookCard.user .lookName{padding:8px 30px}
+.lookPick[aria-pressed=true] .lookName{color:var(--accent)}
+.lookStar,.lookMore{position:absolute;border:0;cursor:pointer;display:grid;place-items:center}
+.lookStar{
+  top:5px;right:5px;width:28px;height:28px;border-radius:50%;background:#0b0d11b8;
+  color:#cfd3da;font:14px/1 system-ui;opacity:0;transition:opacity .15s,color .15s
+}
+.lookStar:hover{color:#fff}
+.lookStar[aria-pressed=true]{color:#f2c76a;opacity:1}
+.lookCard:hover .lookStar,.lookCard:focus-within .lookStar{opacity:1}
+@media(hover:none){.lookStar{opacity:1}}
+.lookMore{
+  right:3px;bottom:4px;width:26px;height:26px;border-radius:6px;background:none;
+  color:var(--dim)
+}
+.lookMore:hover,.lookMore[aria-expanded=true]{background:#ffffff14;color:var(--text)}
+.lookRename{
+  position:absolute;left:4px;right:4px;bottom:4px;height:27px;min-width:0;padding:0 7px;
+  background:var(--panel-2);color:var(--text);border:1px solid var(--accent);border-radius:6px;font:600 12px system-ui
+}
+#lookMenu{
+  position:fixed;z-index:40;display:grid;min-width:184px;padding:4px;background:var(--panel-2);
+  border:1px solid #ffffff24;border-radius:10px;box-shadow:0 14px 36px #000b
+}
+#lookMenu[hidden]{display:none}
+#lookMenu button{
+  text-align:left;background:none;border:0;border-radius:6px;padding:8px 10px;
+  color:var(--text);font:500 12px system-ui;cursor:pointer
+}
+#lookMenu button:hover,#lookMenu button:focus-visible{background:#ffffff12;outline:none}
+#lookMenu button:focus-visible{box-shadow:inset 0 0 0 1px var(--accent)}
+#lookMenu [data-action=delete]{color:#ffb298}
+
+/* Actions, save form and notices */
+#styleActions{display:flex;gap:6px;margin-top:8px}
+#styleActions button,#saveForm button,#styleNotice button,#compareDialog button{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 11px;
+  background:var(--panel-2);color:var(--text);border:1px solid var(--line);border-radius:8px;
+  font:600 12px system-ui;cursor:pointer
+}
+#styleActions button{flex:1}
+#styleActions button:hover,#saveForm button:hover,#styleNotice button:hover,
+#compareDialog button:hover{border-color:var(--accent)}
+#saveForm{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+#saveName{
+  flex:1 1 100%;min-width:0;height:34px;padding:0 10px;background:var(--bg);color:var(--text);
+  border:1px solid #ffffff2b;border-radius:8px;font:13px system-ui
+}
+#saveName:focus{border-color:var(--accent)}
+#saveForm button{flex:1}
+#saveForm button[type=submit]{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+#saveError:empty{display:none}
+#libraryHint{margin-top:8px}
+#styleEmpty{margin:14px 0;text-align:center;padding:18px 12px;border:1px dashed #ffffff24;border-radius:10px}
+#styleNotice{
+  position:sticky;bottom:8px;z-index:4;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  flex:none;padding:8px 8px 8px 12px;margin-top:4px;background:#2a2e37;border:1px solid #ffffff24;
+  border-radius:10px;box-shadow:0 10px 26px #0009;font-size:12px
+}
+#styleNotice[hidden]{display:none}
+#styleNotice span{min-width:0;overflow-wrap:anywhere}
+
+/* Animation and transition tiles */
+.srSelect{
+  position:absolute;width:1px;height:1px;min-width:0;overflow:hidden;clip-path:inset(50%);
+  opacity:0;pointer-events:none;padding:0;border:0
+}
+.field,#cutSettings{position:relative}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;width:100%}
+.tile{
+  position:relative;min-width:0;padding:0;overflow:hidden;cursor:pointer;background:#1f2229;
+  border:1px solid var(--line);border-radius:9px;color:var(--text);font:600 11px system-ui;
+  transition:border-color .15s,box-shadow .15s
+}
+.tile:hover{border-color:#ffffff47}
+.tile[aria-checked=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);color:var(--accent)}
+#app .tile:focus-visible{outline-offset:-2px}
+.tile canvas{display:block;width:100%;height:auto;aspect-ratio:8/5;background:#0f1012}
+.tileName{display:block;padding:6px 4px 7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile.needsWords:after{
+  content:"Needs timings";position:absolute;top:4px;left:4px;padding:1px 5px;border-radius:5px;
+  background:#0b0d11d9;color:#f2c76a;font:600 9px/14px system-ui;content:"Needs timings" / ""
+}
+#cutSettings .tiles{grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:6px}
+#cutSettings .tile canvas{aspect-ratio:9/10}
+#cutSettings .tileName{white-space:normal;min-height:39px;display:grid;place-items:center;line-height:1.2}
+#cutSettings>label{margin-right:auto}
+#transitionNote{width:100%}
+#transitionNote[hidden]{display:none}
+
+/* Floating setting preview */
+#settingPreview{
+  position:fixed;z-index:30;width:150px;padding:5px;pointer-events:none;background:var(--panel);
+  border:1px solid #ffffff2b;border-radius:13px;box-shadow:0 18px 46px #000c
+}
+#settingPreview[hidden]{display:none}
+#settingPreview canvas{display:block;width:100%;height:auto;aspect-ratio:9/16;border-radius:8px}
+#settingPreview span{display:block;text-align:center;padding:6px 2px 2px;font:600 11px system-ui}
+
+/* A/B compare */
+#compareDialog{
+  width:min(720px,96vw);max-height:96dvh;margin:auto;padding:18px;background:var(--panel);color:var(--text);
+  border:1px solid var(--line);border-radius:18px;box-shadow:0 28px 90px #0009;overscroll-behavior:contain
+}
+#compareDialog::backdrop{background:#05070ae0}
+.compareTop{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.compareTop h2{font-size:20px}
+#compareDialog #closeCompare{font-size:20px;line-height:1}
+#compareDialog .hint{margin:4px 0 12px}
+.compareGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.compareGrid section{display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0}
+.compareGrid label,.compareGrid canvas,.compareGrid section>button{width:min(100%,calc((96dvh - 250px)*9/16))}
+.compareGrid label{display:flex;align-items:center;gap:8px}
+.compareGrid b{
+  flex:none;width:24px;height:24px;border-radius:7px;background:var(--accent);color:var(--accent-ink);
+  font:800 12px/24px system-ui;text-align:center
+}
+.compareGrid select{
+  flex:1;min-width:0;height:32px;background:var(--panel-2);color:var(--text);
+  border:1px solid var(--line);border-radius:8px;font:600 12px system-ui;padding:0 6px
+}
+.compareGrid canvas{height:auto;aspect-ratio:9/16;background:#000;border-radius:10px;border:1px solid var(--line)}
+.compareBar{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:12px}
+#compareTransport{display:flex;flex:1;align-items:center;gap:10px;min-width:0}
+#compareTransport[hidden]{display:none}
+#compareSeek{flex:1;min-width:0}
+#compareTime{font:500 11px ui-monospace,monospace;color:var(--dim);white-space:nowrap}
+#compareDialog #comparePlay{min-width:62px}
+#compareDialog :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:520px){
+  #compareDialog{padding:12px;width:96vw;max-width:96vw}
+  .compareGrid{gap:8px}
+  .compareGrid label{gap:4px}
+  .compareGrid b{width:18px;height:18px;font:800 10px/18px system-ui}
+  .compareGrid select{padding:0 2px;font-size:11px}
+  .compareBar{flex-wrap:wrap}
+  #compareTransport{flex:1 1 100%;gap:6px}
 }

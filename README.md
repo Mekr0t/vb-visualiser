@@ -73,7 +73,7 @@ palette extractor handles that, `captureStream()` then throws and the recorder
 
 ## Tests
 
-Open `test.html` on the same server: 185 assertions, no framework, no install,
+Open `test.html` on the same server: 390 assertions, no framework, no install,
 no network. Test audio is synthesised in the page, so it runs offline, and the
 tab title carries the result so you don't have to read the page to know.
 
@@ -307,8 +307,9 @@ the app. Open Audio to replace the song or edit the title and artist.
 The name in the top bar sets the export filename for this session. It does
 not rename the source file or change the song card. Open Export in the
 top bar to choose a range and format.
-Filter the style cards by 3D, Typography, Art or Minimal. Some styles fit
-more than one category. The active style stays visible above the cards.
+Filter the style cards by 3D, Typography, Art, Minimal, Favorites or My
+presets. Some styles fit more than one category. The active style stays
+visible above the cards.
 
 **Studio** adds Adjust, detailed lyric settings and the editing timeline.
 Click a scene to open its style controls or a lyric block to show the line
@@ -317,6 +318,32 @@ Click **Timeline** beside the player to open Studio from Quick, or collapse
 the editing lanes in Studio for a larger preview. Switching workspaces keeps
 your edits and playback position. The app remembers your workspace locally.
 Use the expand icon or C for a clean preview. Click it or press Escape to exit.
+
+## Preset gallery
+
+Each style card is a frame drawn by the same renderer as the video, from a
+made-up beat and a lyric line (your own once lyrics are loaded). Rest the
+mouse on a card, or focus it with the keyboard, to see it move. Only one
+preview animates at a time, and none with reduced motion. Particles are not
+shown in previews.
+
+The star on a card adds it to **Favorites**. **Save look** keeps the style on
+screen, including the active scene's, as your own preset under **My presets**.
+Its ⋯ menu renames it, updates it to the current look or deletes it, with
+Undo. Presets apply to the base style or the current scene and appear in the
+timeline's style list for new cuts. Favorites and presets are kept in this
+browser for all projects. A scene made from a preset carries its own copy, so
+projects, `.vbproject` backups and exports don't depend on the library.
+
+**Lyrics → Animation** shows a tile for every animation, and a selected scene
+shows one for every transition, drawn from the two styles on either side of
+the cut. With a mouse, resting on a visual mode, color theme, effect slider,
+Beat flash or Screen shake shows that change beside the panel before you make
+it.
+
+**Compare** puts two designs side by side at the same moment of the song. Pick
+the current look, a preset, a favorite or any built-in style on each side,
+swap them, and **Use A** or **Use B** to apply one.
 
 ## Smart Create
 
@@ -334,8 +361,8 @@ scenes. Export uses the same timeline. No external generation service is used.
 
 ## Timeline
 
-Hover or focus a style card to preview it. Choose a base style, seek on the
-waveform, choose a preset in the timeline and click **+ Cut**. That preset stays
+Choose a base style, seek on the waveform, choose a style or one of your
+presets in the timeline and click **+ Cut**. That style stays
 active until the next cut, including in MP4 exports. Clicking a style card
 inside a cut replaces its preset. Manual controls adjust the base style.
 
@@ -346,8 +373,8 @@ Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z undo and redo timeline edits for the current
 session. Cuts are stored locally for each track in this browser.
 
 New cuts use **Auto** transitions. Click a scene block and open **Style**
-to change its entrance to **Fly through**, **Fracture**, **Camera roll**
-or **Hard cut**. **Snap to hit** moves that cut to the closest detected
+to change its entrance to **Auto**, **Fly through**, **Fracture**,
+**Camera roll** or **Hard cut**. **Snap to hit** moves that cut to the closest detected
 strong attack within 0.6 seconds without crossing another cut. Transitions
 are centred on the cut and shorten automatically for close edits. Very
 short scenes, Safe mode and reduced motion use hard cuts. Existing cuts
@@ -379,6 +406,7 @@ css/style.css       UI chrome styling
 js/config.js        Canvas size, themes, lyric faces, modes, reduced-motion
 js/state.js         Single shared mutable state object
 js/prefs.js         Settings persistence (localStorage, validated on load)
+js/library.js       Favourites and own presets (localStorage, all projects)
 js/utils.js         Canvas + color + misc helpers
 js/audio.js         <audio> element, Web Audio graph, file/tag loading
 js/assets.js        Prerendered backgrounds, effective-cover-art logic
@@ -394,6 +422,11 @@ js/vendor/          js-yaml 4.1.0 (MIT), loaded only to read LRCLIB word timings
 js/editor.js        Tap-to-time lyrics editor (modal UI)
 js/recorder.js      Canvas + audio capture to MP4/WebM (MediaRecorder)
 js/render.js        Frame loop, visual modes, lyrics stack, overlays
+js/preview.js       Previews and A/B views drawn by the same renderer
+js/hover.js         One preview animator, lazy stills and their fonts
+js/gallery.js       Style cards, favourites and preset management
+js/tiles.js         Animation and transition tiles, setting hover previews
+js/compare.js       A/B compare dialog
 js/clock.js         Time, randomness and analysers the frame loop reads
 js/offline.js       Analyser emulation and frame stepping for offline renders
 js/automation.js    Entry point used by the Python pipeline instead of main.js

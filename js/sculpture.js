@@ -215,7 +215,7 @@ export function sculpture(ctx,mode,colors,cy,t,bass,air,ribbon=null){
         if(mode==='mercury'){
           const d=268+38*Math.cos(2*u-t)+(100+22*bass+34*Math.sin(3*u+t*1.35))*Math.cos(v);
           const z=100*Math.sin(2*u+t*.8)+100*Math.sin(v);
-          c.lineTo(d*Math.cos(u),d*Math.sin(u)*.86+z*.5);
+          ctx.lineTo(d*Math.cos(u),d*Math.sin(u)*.86+z*.5);
           continue;
         }
         const z=knot?124*Math.sin(3*u)+80*Math.sin(v):320*Math.sin(v);

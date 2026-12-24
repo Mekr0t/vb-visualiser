@@ -1,10 +1,11 @@
-import {looks,lookValues} from './looks.js';
+import {looks,presets,lookValues,captureCurrentStyle,cutStyle} from './looks.js';
+import {getStyle,library} from './library.js';
+import {initGallery} from './gallery.js';
+import {initTiles} from './tiles.js';
+import {initCompare} from './compare.js';
 import {arrange} from './arrange.js';
 import {initTimeline} from './timeline.js';
-import { THEMES, MODES, DEPTH_MODES, LYRIC_FONTS, LYRIC_ANIMS, reduceMotion } from './config.js';
-import {ART_MODES} from './config.js';
-import {artScene} from './art.js';
-import {depthScene} from './depth.js';
+import { THEMES, MODES, LYRIC_FONTS, LYRIC_ANIMS, reduceMotion } from './config.js';
 import { state } from './state.js';
 import { $, loadImageFile, fmtTime, isAudioFile, isVideoFile } from './utils.js';
 import { video, videoReady, loadVideo, setVideoRate, initVideoBg, onVideoStatus } from './videobg.js';
@@ -17,8 +18,6 @@ import { getOnsets, clearOnsetCache } from './onsets.js';
 import { initEditor, openEditor, closeEditor, isEditorOpen, stampCursor, paintPlayhead, moveEditorCursor } from './editor.js';
 import { initRecorder, isRecording, stopRecording } from './recorder.js';
 import { buildSpokeColors, startRenderLoop, setIntroStyle } from './render.js';
-import { sculpture } from './sculpture.js';
-import { optics } from './optics.js';
 import {prepareDirector,currentShot} from './director.js';
 import { loadPrefs, savePrefs, queueSavePrefs, clearPrefs } from './prefs.js';
 import { DEMO, demoBlocks, demoRefuse, initDemo, sampleTrack } from './demo.js';
@@ -158,7 +157,7 @@ document.addEventListener('dragleave',e=>{
 document.addEventListener('drop',e=>{
   dragDepth=0;
   dz.classList.remove('drag');
-  if($('exportDialog').open){e.preventDefault();return;}
+  if($('exportDialog').open || $('compareDialog').open){e.preventDefault();return;}
   const dt=e.dataTransfer;
   const f=dt && dt.files[0];
   if(!f){
@@ -886,7 +885,7 @@ $('stage').addEventListener('click',()=>{
 
 /* ---------------- keyboard ---------------- */
 document.addEventListener('keydown',e=>{
-  if($('exportDialog').open || $('projectsDialog').open) return;
+  if($('exportDialog').open || $('projectsDialog').open || $('compareDialog').open) return;
   if(e.key==='Escape' && !$('lyrModal').hidden){ closeLyricsModal(); return; }
   if(e.key==='Escape' && isEditorOpen()){ closeEditor(); return; }
   /* A focused control owns the keys it already answers to. Claiming Space
@@ -1098,7 +1097,7 @@ $('smartCreate').onclick=async()=>{
     queueProject();
     variation++;
     $('styleFilter').value='all';
-    filterLooks();
+    gallery.filter();
     if(audio.ended) audio.currentTime=0;
     if(state.studio) expandTimeline(true);
   }catch(error){
@@ -1109,142 +1108,57 @@ $('smartCreate').onclick=async()=>{
     $('smartLabel').textContent='Smart Create';
   }
 };
-let timeline;
+let timeline, gallery, tiles;
 function paintLook(){
   const cut=timeline?.current();
   const automatic=smartStart && !$('startPanel').hidden;
-  let name='Custom';
-  [...$('lookGrid').children].forEach((button,i)=>{
-    const look=looks[i];
-    const match=state.mode===look[1] && state.theme===look[2] &&
-      Object.entries(lookValues(look)).every(([id,value])=>{
-        const el=$(id);
-        return el.type==='checkbox'?el.checked===value:el.value===String(value);
-      });
-    if(match) name=look[0];
-    button.setAttribute('aria-pressed',String(!automatic && (cut?look[0]===cut.name:match)));
-  });
+  const name=gallery?.paint(cut,automatic) ?? 'Custom';
   $('activeLook').textContent=automatic?'Automatic selection':cut?'Scene · '+cut.name:'Base · '+name;
   $('baseNotice').hidden=!cut;
   $('baseNotice').textContent=cut?cut.name+' is active. Manual style controls affect the base only.':'';
   $('styleHelp').textContent=cut?'Choosing a style replaces this scene.':'';
+  tiles?.refresh();
 }
-for(const look of looks){
-  const [name,mode,theme]=look, b=document.createElement('button');
-  const cv=document.createElement('canvas');
-  cv.width=300; cv.height=148;
-  const c=cv.getContext('2d'), palette=THEMES[theme];
-  function preview(t){
-    c.save();
-    c.fillStyle=palette.bg; c.fillRect(0,0,300,148);
-    const ink=c.createLinearGradient(0,0,300,0);
-    palette.accents.forEach((v,i)=>ink.addColorStop(i/2,v));
-    c.strokeStyle=ink;
-    if(ART_MODES.includes(mode)){
-      c.translate(150,74);
-      c.scale(.16,.16);
-      c.translate(-540,0);
-      artScene(c,mode,palette.accents,0,t,.55,.42,'TYPE HELIX');
-    }else if(DEPTH_MODES.includes(mode)){
-      c.translate(150,74);
-      c.scale(.16,.16);
-      c.translate(-540,0);
-      depthScene(c,mode,palette.accents,0,t,.6,.6,.5+.48*Math.sin(t*3),t*.22);
-    }else if(mode==='eclipse'||mode==='crystal'){
-      c.translate(150,74);
-      c.scale(.16,.16);
-      c.translate(-540,0);
-      optics(c,mode,palette.accents,0,t,.55,.5);
-    }else if(mode==='knot'||mode==='alloy'){
-      c.translate(150,74);
-      c.scale(.16,.16);
-      c.translate(-540,0);
-      if(look[3]==='editorial'){
-        c.font='900 260px serif';
-        c.fillStyle=palette.accents[1];
-        c.fillText('Aa',30,-120);
-      }
-      if(look[3]==='depth'){
-        c.font='400 300px Anton, Impact, sans-serif';
-        c.fillStyle=palette.accents[1];
-        c.fillText('TYPE',220,-140,640);
-      }
-      sculpture(c,mode,palette.accents,0,t,.5,.5,look[3]==='satellite'
-        ? {text:'SATELLITE',phase:t*.12,color:palette.accents[1]} : null);
-      if(look[3]==='depth'){
-        c.fillStyle='#fff';
-        c.fillText('DEPTH',200,310+32*Math.sin(4*t),680);
-      }
-    }else if(mode==='ring'){
-      c.shadowBlur=14; c.shadowColor=palette.accents[0];
-      for(let i=0;i<6;i++){
-        c.beginPath();
-        for(let j=0;j<=180;j++){
-          const u=j*Math.PI/90, r=47+5*Math.sin(9*u+i+t*4)+3*Math.sin(21*u+i/2-t*3);
-          c.lineTo(150+r*Math.cos(u),74+r*Math.sin(u));
-        }
-        c.stroke();
-      }
-    }else if(mode==='silk'){
-      c.globalAlpha=.6;
-      for(let i=0;i<30;i++){
-        c.beginPath();
-        for(let x=0;x<=300;x+=3) c.lineTo(x,74+39*Math.sin(x/47+i/13+t)+17*Math.cos(x/27-i/15-t));
-        c.stroke();
-      }
-    }else{
-      c.lineWidth=4; c.lineCap='round';
-      for(let x=28;x<275;x+=7){
-        const h=7+Math.abs(Math.sin(x/31+t)*Math.cos(x/17-2*t))*48;
-        c.beginPath(); c.moveTo(x,74-h); c.lineTo(x,74+h); c.stroke();
-      }
-    }
-    c.restore();
-  }
-  preview(1);
-  let timer;
-  function animate(){
-    if(timer||reduceMotion) return;
-    const start=performance.now();
-    timer=setInterval(()=>{
-      if(!b.isConnected || !b.getClientRects().length || $('exportDialog').open) return stop();
-      preview(1+(performance.now()-start)/1000);
-    },83);
-  }
-  function stop(){
-    if(!timer) return;
-    clearInterval(timer); timer=null; preview(1);
-  }
-  b.addEventListener('pointerenter',animate);
-  b.addEventListener('pointerleave',stop);
-  b.addEventListener('focus',()=>{if(b.matches(':focus-visible')) animate();});
-  b.addEventListener('blur',stop);
-  b.append(cv,name);
-  b.addEventListener('click',()=>{
-    if(smartStart && !$('startPanel').hidden) document.querySelector('[data-launch=manual]').click();
-    if(!timeline.replace(name)) applyLook(look);
-  });
-  $('lookGrid').append(b);
+// What the viewer sees: the base style, with the active scene's over it.
+function visibleStyle(){
+  const base=captureCurrentStyle(), cut=timeline?.current();
+  if(!cut) return base;
+  // Depth type keeps the base typography across cuts, see renderFrame().
+  const scene=Object.entries(cutStyle(cut))
+    .filter(([key])=>base.lyrAnim!=='depth' || !key.startsWith('lyr'));
+  return {...base,...Object.fromEntries(scene)};
 }
-
-const collections={
-  '3d':['galaxy','tunnel','shatter','eclipse','crystal','knot','alloy','mercury'],
-  type:['depth','satellite','editorial','offset','stamp','mirror','poster','roll'],
-  art:ART_MODES,
-  minimal:['silk','horizon','bars','ring']
-};
-function filterLooks(){
-  const key=$('styleFilter').value;
-  let count=0;
-  [...$('lookGrid').children].forEach((button,i)=>{
-    const look=looks[i];
-    button.hidden=key!=='all' && !collections[key].includes(look[key==='type'?3:1]);
-    if(!button.hidden) count++;
-  });
-  $('styleCount').textContent=count;
+// A saved preset carries every style setting, also those no built-in has.
+function applyPreset(style){
+  state.customAccents=[...style.customAccents];
+  state.customBgColor=style.customBgColor;
+  syncCustomToTheme();
+  const toggles=['visualiser','flash','particles','shake','card','lyrCaps','lyrThemeColor'];
+  const values={};
+  for(const key of Object.keys(presets.values().next().value)){
+    if(key==='mode' || key==='theme') continue;
+    values[toggles.includes(key)?'t'+key[0].toUpperCase()+key.slice(1):key]=style[key];
+  }
+  values.typeSource=style.typeSource;
+  values.shakeInt=style.shakeIntensity;
+  applyStyle(style.mode,style.theme,values);
 }
-$('styleFilter').addEventListener('change',filterLooks);
-filterLooks();
+// Replaces the scene at the playhead, or else the base style.
+function useStyle(id){
+  if(smartStart && !$('startPanel').hidden) document.querySelector('[data-launch=manual]').click();
+  if(id.startsWith('builtin:')){
+    const look=looks.find(l=>'builtin:'+l[0]===id);
+    if(!timeline.replace(look[0])) applyLook(look);
+    return;
+  }
+  const style=getStyle(id);
+  if(!style) return;
+  const {name}=library.presets.find(p=>p.id===id);
+  if(!timeline.replace(name,style)) applyPreset(style);
+  queueSavePrefs();
+  queueProject();
+}
+gallery=initGallery({current:visibleStyle,apply:useStyle,repaint:paintLook});
 
 const groups={style:[], track:['track'], lyrics:['lyrics','lyrstyle'], export:['export'],
   edit:['visuals','beat','effects','overlays','bg','cover','app']};
@@ -1299,7 +1213,11 @@ $('smartEdit').onclick=()=>{
   $('nextLook').focus();
 };
 setWorkspace(state.studio);
+tiles=initTiles({current:visibleStyle,cut:()=>timeline.current()});
+initCompare({current:visibleStyle,scene:()=>timeline.current(),apply:id=>gallery.choose(id)});
 $('console').addEventListener('change',paintLook);
+// Theme and mode buttons change the style without a change event.
+$('console').addEventListener('click',paintLook);
 document.addEventListener('keydown',paintLook);
 
 /* ---------------- go ---------------- */

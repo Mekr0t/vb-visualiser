@@ -1,4 +1,6 @@
 import {ART_MODES,DEPTH_MODES,reduceMotion} from './config.js';
+import {state} from './state.js';
+import {validateSettings} from './prefs.js';
 
 export const looks=[
   ['Particle Galaxy','galaxy','soda','phrase','serif',118,0,0],
@@ -43,6 +45,25 @@ export const presets=new Map(looks.map(look=>{
   }
   return [look[0],patch];
 }));
+// Everything one saved look consists of. A preset leaves out the last four, so
+// it follows whatever the user has set for them.
+export const STYLE_KEYS=[...new Set([...presets.values()].flatMap(Object.keys)),
+  'typeSource','shakeIntensity','customAccents','customBgColor'];
+export function captureCurrentStyle(){
+  return structuredClone(Object.fromEntries(STYLE_KEYS.map(key=>[key,state[key]])));
+}
+// A clean copy, or null. A partial style is refused: whatever it left out
+// would silently follow the project it is dropped into.
+export function validStyle(raw){
+  if(!raw || typeof raw!=='object' || !STYLE_KEYS.every(key=>Object.hasOwn(raw,key))) return null;
+  const style=Object.fromEntries(STYLE_KEYS.map(key=>[key,raw[key]]));
+  try{ return structuredClone(validateSettings(style)); }
+  catch{ return null; }
+}
+// A cut made from the user's own preset carries the style itself, so projects
+// and exports don't depend on the preset library.
+export const cutStyle=cut=>cut.style??presets.get(cut.name);
+
 export const sequence={file:null,cuts:[]};
 export const transitions=new Map([
   ['auto','Auto'],['dive','Fly through'],['split','Fracture'],['roll','Camera roll'],['cut','Hard cut']
@@ -58,8 +79,12 @@ export function validCuts(raw,duration){
   const cuts=[];
   for(const cut of raw){
     if(!Number.isFinite(cut?.time)||cut.time<.1||cut.time>=duration||
-       !presets.has(cut.name)||cut.time<=(cuts.at(-1)?.time??0)) continue;
-    cuts.push({time:cut.time,name:cut.name,transition:transitions.has(cut.transition)?cut.transition:'cut'});
+       cut.time<=(cuts.at(-1)?.time??0)) continue;
+    const {time,name}=cut, own=cut.style!=null;
+    const style=own?validStyle(cut.style):null;
+    if(own ? !style||typeof name!=='string'||!name.trim()||name.length>40 : !presets.has(name)) continue;
+    const transition=transitions.has(cut.transition)?cut.transition:'cut';
+    cuts.push(own?{time,name,transition,style}:{time,name,transition});
   }
   return cuts;
 }

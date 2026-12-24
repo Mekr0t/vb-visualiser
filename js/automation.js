@@ -1,6 +1,8 @@
 // Loaded only by the loopback pipeline server, in place of main.js.
+import {planarFrame} from './video-frame.js';
 import { state } from './state.js';
-import { THEMES } from './config.js';
+import { THEMES, DEPTH_MODES } from './config.js';
+import {prepareDirector} from './director.js';
 import { audio, loadFile } from './audio.js';
 import { applySettings, directorSchema } from './prefs.js';
 import { refreshArt } from './assets.js';
@@ -99,7 +101,7 @@ async function renderOffline({from=0,to=audio.duration,fps=30,seed=1,warmup=0,en
       if(hashFrames) hashes.push(await hashCanvas(canvas));
       if(!video) continue;
       video.check();
-      const frame=new VideoFrame(canvas,{timestamp:Math.round(i*1e6/fps), duration:Math.round(1e6/fps)});
+      const frame=planarFrame(canvas,Math.round(i*1e6/fps),Math.round(1e6/fps));
       try{ video.encoder.encode(frame,{keyFrame:i%Math.round(fps*2)===0}); }
       finally{ frame.close(); }
       while(video.encoder.encodeQueueSize>4) await drained(video.encoder);
@@ -177,6 +179,7 @@ window.pipeline={
   settings,
   async preview(time,warmup=1.5){
     audio.pause();
+    if(DEPTH_MODES.includes(state.mode)) await prepareDirector(state.audioFile);
     await seek(Math.max(0,time-warmup));
     await audio.play();
     await new Promise((resolve,reject)=>{
@@ -189,7 +192,8 @@ window.pipeline={
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     return audio.currentTime;
   },
-  record({from=0,to=audio.duration,fps=30}){
+  async record({from=0,to=audio.duration,fps=30}){
+    if(DEPTH_MODES.includes(state.mode)) await prepareDirector(state.audioFile);
     state.recRange=true; state.recFrom=from; state.recTo=to;
     startRecording(fps);
   },

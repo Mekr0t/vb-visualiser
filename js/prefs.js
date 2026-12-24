@@ -24,7 +24,7 @@ const KEYS=[
   'sensV','bgDarkness','shakeIntensity','wmText','recFps','panelW',
   'fxTrails','fxZoom','fxGlitch','fxVignette','fxGrain','typeSource',
   'lyrFont','lyrSize','lyrPos','lyrOutline','lyrColor','lyrThemeColor','lyrCaps','lyrAnim',
-  'customAccents','customBgColor','openSections','estimateMode'
+  'customAccents','customBgColor','openSections','estimateMode','director','studio'
 ];
 
 const isHex=v=>typeof v==='string' && /^#[0-9a-f]{6}$/i.test(v);
@@ -126,11 +126,12 @@ export function loadPrefs(){
   return applied>0;
 }
 
+export function currentPrefs(){
+  return Object.fromEntries(KEYS.map(k=>[k,state[k]]));
+}
 export function savePrefs(){
   try{
-    const out={};
-    for(const k of KEYS) out[k]=state[k];
-    localStorage.setItem(KEY,JSON.stringify(out));
+    localStorage.setItem(KEY,JSON.stringify(currentPrefs()));
   }catch(_){/* private mode or quota — settings just won't stick */}
 }
 

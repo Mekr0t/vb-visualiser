@@ -9,6 +9,260 @@ from .run import ROOT, load_track, server
 
 
 class BrowserTests(unittest.TestCase):
+    def test_project_backup(self):
+        routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
+                  '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
+        with server(routes) as origin, sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
+                                         executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+            try:
+                page = browser.new_page()
+                page.route('https://**/*', lambda route: route.abort())
+                page.goto(origin + '/?demo=0')
+                page.fill('#projectName', 'Nočné mesto')
+                page.click('[data-launch=smart]')
+                page.click('#startSample')
+                page.wait_for_selector('#smartUndo')
+                page.click('#projectsBtn')
+                page.click('#saveVersion')
+                page.wait_for_selector('#projectList button:has-text("History")')
+                with page.expect_download() as download:
+                    page.click('button:has-text("Export .vbproject")')
+                self.assertEqual(download.value.suggested_filename, 'Nočné mesto.vbproject')
+                data = download.value.path().read_bytes()
+                page.close()
+
+                # browser.new_page creates an isolated storage context.
+                page = browser.new_page()
+                page.route('https://**/*', lambda route: route.abort())
+                page.goto(origin + '/?demo=0')
+                page.click('#projectsBtn')
+                page.wait_for_selector('#projectList p')
+
+                def upload(payload):
+                    page.set_input_files('#projectFile', {'name': 'backup.vbproject',
+                                         'mimeType': 'application/octet-stream', 'buffer': payload})
+
+                upload(data[:-1] + bytes([data[-1] ^ 1]))
+                page.wait_for_selector('#libraryStatus:has-text("damaged")')
+                self.assertEqual(page.locator('#projectList article').count(), 0)
+                upload(data)
+                page.wait_for_selector('#player.loaded')
+                self.assertEqual(page.input_value('#projectName'), 'Nočné mesto')
+                self.assertGreater(page.locator('#sceneLane button').count(), 1)
+                self.assertGreater(page.locator('#lyricLane button').count(), 0)
+                page.click('#projectsBtn')
+                page.wait_for_selector('#projectList button:has-text("History")')
+                upload(data)
+                page.wait_for_function("document.querySelector('#projectName').value.endsWith('imported')")
+                page.wait_for_selector('#player.loaded')
+                page.click('#projectsBtn')
+                page.wait_for_selector('#projectList article:nth-child(2)')
+                self.assertEqual(page.locator('#projectList article').count(), 2)
+            finally:
+                browser.close()
+
+    def test_projects(self):
+        routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
+                  '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
+        with server(routes) as origin, sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
+                                         executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+            try:
+                context = browser.new_context()
+                context.route('https://**/*', lambda route: route.abort())
+                page = context.new_page()
+                page.goto(origin + '/?demo=0')
+                page.fill('#projectName', 'Original')
+                page.click('[data-launch=smart]')
+                page.click('#startSample')
+                page.wait_for_selector('#smartUndo')
+                page.evaluate("""async()=>{
+                    const {audio}=await import('./js/audio.js');
+                    audio.pause(); audio.currentTime=12.96;
+                }""")
+                page.click('#projectsBtn')
+                page.click('#saveVersion')
+                page.wait_for_selector('#projectList button:has-text("History")')
+                page.click('#closeProjects')
+                page.fill('#projectName', 'Revised')
+                page.wait_for_selector('#saveState:has-text("Saved locally")')
+                page.close()
+
+                page = context.new_page()
+                page.goto(origin + '/?demo=0')
+                page.click('#resumeProject:has-text("Revised")')
+                page.wait_for_selector('#player.loaded')
+                self.assertEqual(page.input_value('#projectName'), 'Revised')
+                self.assertGreater(page.locator('#sceneLane button').count(), 1)
+                self.assertGreater(page.locator('#lyricLane button').count(), 0)
+                position = page.evaluate("async()=> (await import('./js/audio.js')).audio.currentTime")
+                self.assertAlmostEqual(position, 12.96, delta=0.02)
+                page.click('#projectsBtn')
+                page.click('#projectList button:has-text("History")')
+                page.click('button:has-text("Restore as copy")')
+                page.wait_for_function("document.querySelector('#projectName').value.startsWith('Original')")
+                page.wait_for_selector('#player.loaded')
+                page.click('#projectsBtn')
+                page.wait_for_selector('#projectList h3:has-text("Revised")')
+                self.assertEqual(page.locator('#projectList article').count(), 2)
+            finally:
+                browser.close()
+
+    def test_studio_layout(self):
+        routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
+                  '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
+        with server(routes) as origin, sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
+                                         executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+            try:
+                page = browser.new_page(viewport={'width': 1280, 'height': 820})
+                errors = []
+                page.on('pageerror', lambda error: errors.append(str(error)))
+                page.route('https://**/*', lambda route: route.abort())
+                page.goto(origin + '/?demo=0', wait_until='domcontentloaded')
+                page.fill('#projectName', 'My edit')
+                page.click('[data-launch=smart]')
+                page.click('#startSample')
+                page.wait_for_selector('#smartUndo')
+                page.evaluate("async()=>{(await import('./js/audio.js')).audio.pause()}")
+                page.click('#timelineToggle')
+                self.assertEqual(page.locator('#player').bounding_box()['width'], 1280)
+                self.assertEqual(page.input_value('#projectName'), 'My edit')
+                self.assertNotEqual(page.input_value('#titleInput'), 'My edit')
+                page.locator('#lyricLane button').first.click()
+                before = page.inner_text('#lineTime')
+                page.click('#lineLater')
+                self.assertNotEqual(before, page.inner_text('#lineTime'))
+                page.click('#undoCut')
+                self.assertEqual(before, page.inner_text('#lineTime'))
+                page.locator('#sceneLane button').nth(1).click()
+                self.assertTrue(page.is_visible('#cutSettings'))
+                page.click('[data-tool=track]')
+                self.assertTrue(page.is_visible('#dropzone'))
+                page.click('#openExport')
+                self.assertTrue(page.is_visible('#mp4Btn'))
+                self.assertFalse(errors, errors)
+            finally:
+                browser.close()
+
+    def test_first_run(self):
+        routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
+                  '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
+        with server(routes) as origin, sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
+                                         executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+            try:
+                page = browser.new_page(viewport={'width': 375, 'height': 800})
+                errors = []
+                page.on('pageerror', lambda error: errors.append(str(error)))
+                page.route('https://**/*', lambda route: route.abort())
+                page.goto(origin + '/?demo=0', wait_until='domcontentloaded')
+                page.click('[data-tool=export]')
+                self.assertTrue(page.is_visible('#exportPick'))
+                self.assertTrue(page.is_disabled('#mp4Btn'))
+                page.click('#startSample')
+                page.wait_for_selector('#player.loaded')
+                self.assertFalse(page.is_visible('#welcome'))
+                self.assertEqual(page.inner_text('#lyricJump'), 'Play first line')
+                page.click('#lyricJump')
+                start = page.evaluate("async()=> (await import('./js/audio.js')).audio.currentTime")
+                self.assertGreaterEqual(start, 5)
+                self.assertLess(start, 7)
+                page.click('#shortClip')
+                self.assertIn('0:10', page.inner_text('#exportSummary'))
+                page.click('#fullSong')
+                self.assertFalse(page.is_visible('#recRangeRow'))
+                page.click('#shortClip')
+                with page.expect_file_chooser() as picker:
+                    page.click('#replaceSample')
+                picker.value.set_files(ROOT / 'demo/track.wav')
+                page.wait_for_selector('#replaceSample', state='hidden')
+                self.assertEqual(page.inner_text('#lyricJump'), 'Add lyrics')
+                self.assertIn('Full song', page.inner_text('#exportSummary'))
+                page.click('#lyricJump')
+                self.assertTrue(page.is_visible('#lrcPasteBtn'))
+                self.assertFalse(errors, errors)
+            finally:
+                browser.close()
+
+    def test_workspace_controls(self):
+        with server({'/': ROOT / 'index.html'}) as origin, sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
+                                         executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+            try:
+                page = browser.new_page()
+                errors = []
+                page.on('pageerror', lambda error: errors.append(str(error)))
+                page.route('https://**/*', lambda route: route.abort())
+                page.goto(origin + '/?demo=0', wait_until='domcontentloaded')
+                page.set_input_files('#fileInput', ROOT / 'demo/track.wav')
+                page.wait_for_selector('#player.loaded')
+                page.evaluate("async()=>{(await import('./js/audio.js')).audio.pause()}")
+                page.set_input_files('#lrcInput', ROOT / 'demo/track.lrc')
+                page.wait_for_selector('#lyricLane button', state='attached')
+                self.assertFalse(page.is_visible('#cutTools'))
+                page.select_option('#styleFilter', 'art')
+                self.assertEqual(page.locator('#lookGrid button:visible').count(), 4)
+                page.get_by_role('button', name='Afterglow', exact=True).click()
+                page.click('#timelineToggle')
+                page.evaluate("async()=>{(await import('./js/audio.js')).audio.currentTime=6}")
+                page.select_option('#nextLook', label='Crystal')
+                page.click('#addCut')
+                page.click('#zoomIn')
+                page.click('[data-tool=edit]')
+                page.click('[data-space=quick]')
+                self.assertFalse(page.is_visible('#sceneLane'))
+                self.assertEqual(page.locator('#trackContent').evaluate('el=>el.style.width'), '100%')
+                self.assertIn('Crystal', page.inner_text('#activeLook'))
+                page.click('#cleanBtn')
+                page.wait_for_selector('body.clean')
+                page.keyboard.press('Escape')
+                page.click('[data-space=studio]')
+                self.assertEqual(page.locator('#sceneLane button').count(), 2)
+                self.assertTrue(page.is_visible('#lyricLane button'))
+                page.click('#undoCut')
+                self.assertIn('Afterglow', page.inner_text('#activeLook'))
+                page.click('#redoCut')
+                # One undo restores both the previous manual cut and base,
+                # including a custom setting that isn't part of a preset.
+                page.evaluate("""() => {
+                    const input=document.getElementById('lyrSize');
+                    input.value=91;
+                    input.dispatchEvent(new Event('input',{bubbles:true}));
+                }""")
+                def snapshot():
+                    return page.evaluate("""async()=>{
+                      const {state}=await import('./js/state.js');
+                      const {sequence}=await import('./js/looks.js');
+                      const {lyr}=await import('./js/lyrics.js');
+                      return {cuts:sequence.cuts,mode:state.mode,theme:state.theme,
+                              size:state.lyrSize,animation:state.lyrAnim,director:state.director,
+                              lines:lyr.lines};
+                    }""")
+                manual = snapshot()
+                page.click('#smartCreate')
+                page.wait_for_selector('#smartUndo')
+                draft = snapshot()
+                self.assertGreater(len(draft['cuts']), 1)
+                self.assertEqual(draft['lines'], manual['lines'])
+                page.click('#smartUndo')
+                self.assertEqual(snapshot(), manual)
+                page.click('#redoCut')
+                self.assertEqual(snapshot(), draft)
+                page.click('#smartUndo')
+                page.reload()
+                page.wait_for_selector('[data-space=studio][aria-pressed=true]')
+                page.set_input_files('#fileInput', ROOT / 'demo/track.wav')
+                page.wait_for_selector('#sceneLane button:nth-child(2)')
+                for width in [375, 320, 1024]:
+                    page.set_viewport_size({'width': width, 'height': 750})
+                    self.assertLessEqual(page.evaluate('document.body.scrollWidth'), width)
+                    self.assertTrue(page.is_visible('#cutTools'))
+                self.assertFalse(errors, errors)
+            finally:
+                browser.close()
+
     def test_existing_suite(self):
         with server({'/test.html': ROOT / 'test.html'}) as origin, sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'))

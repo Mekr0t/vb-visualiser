@@ -63,6 +63,11 @@ reasons. To reuse a look, pass its `settings.json` to `--settings`.
 | `poster` | the title as huge spectrum-filled type | 0.35-0.7 | title of at most 12 characters |
 | `minimal` | blurred cover background, serif words only | 0.0-0.4 | cover art and word-timed lyrics |
 | `glitch` | neon waveform with glitch slices and shake | 0.65-1.0 | |
+| `blackhole` | tilted accretion disk and kinetic poster lyrics | 0.45-0.8 | |
+| `crystal` | refracting gemstone with layered serif lyrics | 0.2-0.6 | |
+| `galaxy` | spiral star field with serif phrases | 0.18-0.52 | |
+| `tunnel` | neon tunnel with rolling words | 0.53-0.8 | |
+| `shatter` | fracturing sphere with poster lyrics | 0.6-0.85 | |
 
 With cover art `vinyl`, `wave` and `minimal` take their colours from it, and
 `kinetic` gets the blurred cover as its background; the others keep their own

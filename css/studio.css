@@ -1,0 +1,269 @@
+/* Studio shell. Keep the 1080 x 1920 render surface independent of the panes. */
+:root{
+  --bg:#0e1014; --panel:#17191f; --panel-2:#22252d; --line:#ffffff16;
+  --text:#f0f3f5; --dim:#a1a7b3; --accent:#9eead4; --accent-ink:#09241f; --soft:#a7d6ef;
+  --rail:76px; --bar:60px;
+}
+#app{
+  grid-template-areas:"head head head" "rail panel preview" "player player player";
+  grid-template-rows:var(--bar) minmax(0,1fr) auto;
+  grid-template-columns:var(--rail) min(var(--panel-w),calc(100vw - 545px)) minmax(0,1fr);
+  height:100dvh;min-height:0;
+}
+#app button:focus-visible,#projectName:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#studioBar{
+  grid-area:head;display:flex;align-items:center;gap:22px;padding:0 20px;
+  background:#14161b;border-bottom:1px solid var(--line);min-width:0;
+}
+#studioBar .wordmark{white-space:nowrap;letter-spacing:-.04em;font-size:18px}
+.wordmark:before{display:none}
+.wordmark svg{color:var(--accent)}
+#projectTitle{
+  display:flex;align-items:center;gap:4px;min-width:0;border-left:1px solid var(--line);
+  padding-left:16px;color:var(--dim)
+}
+#projectTitle svg{flex:none}
+#projectName{
+  width:clamp(125px,18vw,320px);min-width:0;background:transparent;
+  border:1px solid transparent;color:var(--text);border-radius:6px;cursor:text;
+  font:500 14px system-ui;padding:7px;text-overflow:ellipsis
+}
+#projectName:hover,#projectName:focus{background:var(--panel-2);border-color:var(--line)}
+#projectName::placeholder{color:#c3c6ce;opacity:1}
+#workspace{margin-left:auto;flex:none}
+#workspace button{padding:0 15px}
+#workspace button[aria-pressed=true]{color:var(--accent);background:#243a37}
+#openExport,#startAudio,#startSample{
+  cursor:pointer;font:650 13px system-ui;min-height:36px;border-radius:8px;
+  border:0;background:var(--accent);color:var(--accent-ink);padding:0 18px
+}
+#openExport{display:flex;align-items:center;gap:7px}
+#openExport:hover,#startAudio:hover{filter:brightness(1.09)}
+#openExport svg,#tools svg{stroke:currentColor;stroke-width:1.75;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#tools{
+  grid-area:rail;display:flex;flex-direction:column;align-items:stretch;
+  background:#14161b;border-right:1px solid var(--line);padding:14px 7px;gap:9px
+}
+#tools button:not([hidden]){
+  display:flex;flex-direction:column;gap:6px;align-items:center;justify-content:center;
+  height:62px;background:transparent;border:0;color:var(--dim);font-size:11px
+}
+#tools button[hidden],body.quick #tools button[data-tool=edit]{display:none}
+#tools svg{width:21px;height:21px}
+#tools button:not([hidden]):hover{background:#ffffff08;color:white}
+#tools button[aria-pressed=true]:not([hidden]){background:#94e7cf17;color:var(--accent)}
+#console{grid-area:panel;scroll-padding-top:55px;gap:4px;overflow-y:auto;min-width:0;padding:0 16px 16px}
+#console #panelHeading{
+  display:flex;align-items:center;justify-content:space-between;flex:none;
+  position:sticky;top:0;background:var(--panel);z-index:5;height:54px;margin:0;
+}
+#toolTitle{font-size:19px;letter-spacing:-.03em}
+#backToStyle{background:none;border:0;color:var(--dim);font-size:22px;cursor:pointer;width:30px}
+#console :is(#sec-track,#sec-lyrics,#sec-export)>summary{display:none}
+#console #sec-track:not(.inactive):not([hidden]){display:block}
+#panelResize{grid-area:panel;top:0;left:100%;height:100%}
+#console:not([data-tool-panel=lyrics],[data-tool-panel=edit]) #baseNotice{display:none}
+#baseNotice{color:var(--soft);margin-bottom:6px}
+#looks{padding:0}
+#styleHeading{margin-top:14px}
+#styleHeading h2{color:var(--dim);font-size:10px}
+#lookGrid{gap:9px}
+#lookGrid button{border-radius:10px;background:#1f2229;padding:0 0 9px;position:relative}
+#lookGrid canvas{margin-bottom:8px}
+#lookGrid [aria-pressed=true]:after{
+  content:"✓";position:absolute;right:6px;top:6px;background:var(--accent);color:var(--accent-ink);
+  height:18px;width:18px;border-radius:50%;font:800 13px/18px system-ui
+}
+#cutSettings:not([hidden]),#lineInspector{
+  background:#101318;border:1px solid var(--line);padding:10px;border-radius:10px
+}
+#lineInspector>div:last-child{display:flex;align-items:center;gap:6px}
+#lineInspector time{margin-right:auto;font-size:13px;font-variant-numeric:tabular-nums;color:var(--accent)}
+#lineText{font-size:15px;overflow-wrap:anywhere;margin-bottom:9px}
+#lineInspector button{background:var(--panel-2);border:1px solid var(--line);padding:6px;color:var(--text);border-radius:6px;cursor:pointer}
+#lineInspector button:disabled{opacity:.42}
+#stage{
+  grid-area:preview;container-type:size;min-height:0;height:auto;min-width:0;gap:22px;
+  padding:0;overflow:hidden;position:relative;
+  background:radial-gradient(ellipse at center,#1c2028,transparent 75%),radial-gradient(#ffffff09 1px,transparent 1px) 0 0/19px 19px,var(--bg)
+}
+body:not(.clean) #app #stage #phone{
+  height:min(calc(100cqh - 32px),calc((100cqw - 32px)*16/9));
+  flex:none;border-radius:14px;box-shadow:0 12px 38px #0007,0 0 95px var(--glow)
+}
+#player,#player.loaded,#player.loaded:not(.expanded){
+  grid-area:player;min-width:0;width:100%;margin:0;border:0;border-radius:0;
+  border-top:1px solid var(--line);padding:9px 18px 7px;background:var(--panel)
+}
+#player:not(.loaded):not(:has(#status:not(:empty))){display:none}
+#player:not(.loaded) .transport,#player:not(.loaded) #laneLabels{display:none}
+#player.loaded #playBtn{background:var(--accent);color:var(--accent-ink);border:0}
+#player.loaded #timeLabel{font:500 12px ui-monospace,monospace;color:#c5cbd6}
+#player.loaded #viewTools{order:3;margin:0}
+#player.loaded #cutTools{margin-left:auto}
+#timelineBody{display:flex;gap:10px}
+#trackScroll{flex:1;min-width:0}
+#laneLabels{display:none}
+#player.expanded #laneLabels{display:grid;grid-template-rows:32px 30px 30px;gap:3px;padding-top:21px;width:86px}
+#laneLabels button{
+  font:600 12px system-ui;text-align:left;background:transparent;color:var(--dim);
+  border:none;cursor:pointer;display:flex;align-items:center;gap:8px
+}
+#laneLabels button:before{content:"";width:6px;height:6px;border-radius:50%;background:#dfad61}
+#laneLabels button:nth-child(2):before{background:#ad9cec}
+#laneLabels button:nth-child(3):before{background:var(--accent)}
+#laneLabels button:enabled:hover{color:white}
+#laneLabels button:disabled{cursor:default}
+#sceneLane button{background:#302c46;border-color:#514771;border-left-color:#ac95ed;color:#dfd7ff}
+#sceneLane button.active{background:#4b406f;border-color:#b9a2ff;color:white}
+#lyricLane button.selected{border-color:var(--accent);background:#29564f}
+#editHint,#player.loaded #status{font-size:11px}
+#player:not(.expanded) #timelineBody{margin-top:3px}
+#player #nextSteps{min-height:25px}
+#nextSteps button{min-height:26px}
+#player.loaded:not(.expanded) .transport{max-width:none}
+#player.loaded:not(.expanded) #viewTools{margin-left:auto}
+#player.expanded #viewTools{margin-left:auto}
+body.starting #stage{flex-direction:row;gap:5cqw}
+body.starting:not(.clean) #app #stage #phone{height:min(78cqh,55cqw,635px)}
+#phone #welcome:not([hidden]){
+  font:600 11px system-ui;color:#b9c3cf;letter-spacing:.04em;position:absolute;
+  padding:8px 0;background:none;inset:auto 0 0;text-align:center
+}
+#startPanel{width:min(42cqw,330px);min-width:0}
+#startPanel h1{font-size:clamp(25px,4cqw,42px);line-height:1.08;letter-spacing:-.045em;margin:10px 0}
+#startPanel p{color:var(--dim);font-size:14px}
+#startPanel .startFormat{font-size:11px}
+#launchChoice{display:grid;gap:10px;margin:26px 0 20px}
+#launchChoice button{
+  display:grid;grid-template-columns:16px 1fr;align-items:center;gap:5px 12px;text-align:left;
+  color:var(--text);background:#1b1f26;border:1px solid #ffffff20;border-radius:12px;
+  cursor:pointer;padding:15px 16px;font:14px system-ui
+}
+#launchChoice button:before{
+  content:"";width:13px;height:13px;border:1px solid #ffffff63;border-radius:50%;grid-row:1/3
+}
+#launchChoice button[aria-pressed=true]{border-color:var(--accent);background:#1d302d}
+#launchChoice button[aria-pressed=true]:before{background:var(--accent);box-shadow:inset 0 0 0 3px #1d302d;border-color:var(--accent)}
+#launchChoice span{font-size:12px;color:#aab2be}
+#startAudio,#startSample{width:100%;min-height:44px}
+#startSample{background:none;color:var(--text);margin-top:4px}
+#startSample:hover{color:var(--accent)}
+body:has(#dropzone.drag) #startPanel{outline:2px dashed var(--accent);outline-offset:12px}
+body.clean #app{display:flex;height:100dvh}
+body.clean #app :is(#studioBar,#tools,#startPanel,#welcome,#console,#player,#panelResize){display:none}
+body.clean #stage{width:100%;height:100%;background:#000}
+body.clean #app #stage #phone{height:min(100dvh,177.77778vw)}
+@container (max-width:640px) or (max-height:500px){
+  #startPanel{width:50cqw}
+  #launchChoice{gap:7px;margin:12px 0}
+  #launchChoice button{font-size:13px;padding:10px;gap:3px 6px}
+  #startPanel p{font-size:12px}
+  body.starting:not(.clean) #app #stage #phone{height:min(75cqh,58cqw)}
+}
+@container (max-width:470px) or (max-height:365px){
+  #launchChoice span,#startPanel .startFormat,#startPanel p,#phone #welcome{display:none}
+  #launchChoice button:before{grid-row:auto}
+  #launchChoice button{font-size:12px;padding:9px}
+  #startPanel h1{font-size:20px}
+  #startSample,#startAudio{min-height:34px;font-size:12px;padding:0 6px}
+}
+@media(min-width:881px){
+  #app #player.loaded #transportBody{container-type:normal;flex-wrap:nowrap}
+  #player.loaded #cutTools{flex:0 1 auto}
+  #player.loaded #nextLook{flex:auto}
+}
+@media(max-width:880px){
+  :root{--bar:48px}
+  body:not(.clean) #app{
+    grid-template-columns:minmax(0,1fr);
+    grid-template-areas:"head" "preview" "player" "rail" "panel";
+    grid-template-rows:var(--bar) min(39dvh,580px) auto 46px minmax(170px,1fr);
+    height:100dvh;min-height:0;overflow-y:auto
+  }
+  body:not(.clean) #app:has(#player.loaded.expanded){grid-template-rows:var(--bar) min(30dvh,480px) auto 46px minmax(170px,1fr)}
+  body.starting:not(.clean) #app{grid-template-rows:var(--bar) clamp(230px,40dvh,440px) auto 46px minmax(190px,1fr)}
+  #studioBar{gap:8px;padding:0 10px}
+  #studioBar .wordmark{font-size:0;gap:0}
+  #projectTitle{padding:0;border:none}
+  #projectTitle svg{display:none}
+  #projectName{font-size:12px;padding:5px;width:100%}
+  #workspace button{padding:0 7px;font-size:11px}
+  #openExport{padding:0 10px;min-height:34px;font-size:12px}
+  #openExport svg{display:none}
+  #tools{display:flex;flex-direction:row;gap:4px;padding:4px 10px;position:static;border:0;border-top:1px solid var(--line)}
+  #tools button:not([hidden]){flex:1;flex-direction:row;height:36px;min-height:36px}
+  #tools svg{width:16px;height:16px}
+  #console{scroll-padding-top:42px}
+  #console #panelHeading{height:40px;margin:0}
+  #toolTitle{font-size:16px}
+  #player,#player.loaded,#player.loaded:not(.expanded){padding:6px 12px}
+  #player.loaded #viewTools{order:0;margin-left:auto}
+  #player.loaded #timeLabel{font-size:11px}
+  #player.loaded #cutTools{margin:0;justify-content:space-between}
+  #player.expanded #laneLabels{display:none}
+  #player #editHint{display:none}
+  #player #status:not(.warn):empty{display:none}
+  #player.loaded #transportBody{gap:5px}
+  #player.loaded #nextLook{min-width:52px}
+  body:not(.clean) #app #stage #phone{height:min(calc(100cqh - 12px),155vw);border-radius:9px}
+  body.starting:not(.clean) #app #stage #phone{height:min(84cqh,58cqw)}
+}
+@media(max-width:360px){
+  #studioBar{gap:4px;padding:0 6px}
+  #tools svg{display:none}
+  #player.loaded #timeLabel{margin-left:34px;font-size:10px}
+  #viewTools button{padding:0 4px;font-size:11px}
+  #player.loaded #cutTools button{padding:0 3px;min-width:23px}
+}
+
+/* Local project library */
+#projectsBtn,#saveState,#resumeProject,#projectsDialog button{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  min-height:34px;padding:0 12px;border:1px solid var(--line);border-radius:8px;
+  background:var(--panel-2);color:var(--text);font:600 12px system-ui;cursor:pointer
+}
+#projectsBtn[hidden],#resumeProject[hidden],#saveState[hidden]{display:none}
+#projectsBtn:hover,#resumeProject:hover,#projectsDialog button:enabled:hover{border-color:var(--accent)}
+#saveState{background:none;border:none;padding:0;color:var(--soft);white-space:nowrap}
+#saveState:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+#saveState.failed,#libraryStatus{color:#ffb298}
+#resumeProject:not([hidden]){display:block;width:100%;margin:12px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#startPanel #storageHint{font-size:11px;text-align:center;margin-top:8px}
+#projectsDialog{
+  width:min(580px,94vw);max-height:85dvh;margin:auto;background:var(--panel);
+  border:1px solid var(--line);border-radius:18px;color:var(--text);
+  box-shadow:0 28px 90px #0009;padding:22px;overscroll-behavior:contain
+}
+#projectsDialog::backdrop{background:#05070ad9}
+.libraryTop,.libraryActions,#projectsDialog article div{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap
+}
+.libraryTop,#projectsDialog article section div{justify-content:space-between}
+#projectsDialog h2{font-size:22px}
+#projectsDialog #closeProjects{font-size:20px;line-height:1;padding:0 10px}
+#projectsDialog p{color:var(--dim);font-size:12px;margin:6px 0 12px}
+#projectsDialog #newProject{background:var(--accent);color:var(--accent-ink)}
+#projectsDialog button:disabled{opacity:.42;cursor:default}
+#projectsDialog button[hidden]{display:none}
+#libraryStatus{font-size:13px;margin:12px 0 0}
+#projectList article{border-top:1px solid var(--line);padding:16px 0 10px}
+#projectList h3{font-size:16px;overflow-wrap:anywhere}
+#projectList small{margin-left:10px;font-size:11px;color:var(--accent)}
+#projectList section div{margin-top:7px;font-size:12px;padding:8px;background:var(--bg);border-radius:8px}
+@media(max-width:980px){
+  #projectsBtn span{display:none}
+  #projectsBtn{padding:0 7px}
+  #saveState{font-size:0;gap:0;min-width:12px}
+  #saveState:before{width:9px;height:9px}
+}
+@media(max-width:520px){
+  #studioBar .wordmark{display:none}
+  #studioBar{gap:5px}
+  #projectsDialog{padding:15px}
+  #projectsDialog button{padding:0 8px}
+}
+@media(max-width:390px){
+  #startPanel #storageHint{display:none}
+  #resumeProject:not([hidden]){margin:0}
+}

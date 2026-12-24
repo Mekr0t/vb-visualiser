@@ -236,6 +236,8 @@ export function getDisplay(){
   return {
     prev: prv?prv.text:'',
     active: cur?cur.text:'',
+    lineStart: cur?.time ?? t,
+    lineEnd: nxt?.time ?? (cur?.time??t)+LAST_LINE_HOLD,
     next: nxt?nxt.text:'',
     progress,
     chars,               // non-null only for word-timed lines
@@ -654,6 +656,8 @@ const STORE_PREFIX='vb.sync.';
 const STORE_KEEP=20;
 
 export function syncKey(){
+  const projectId=new URL(location.href).searchParams.get('project');
+  if(projectId) return STORE_PREFIX+'project.'+projectId;
   const id=state.fileName || `${state.title}|${state.artist}`;
   if(!id) return null;
   const dur=isFinite(audio.duration)?Math.round(audio.duration):0;

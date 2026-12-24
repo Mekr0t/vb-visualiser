@@ -10,7 +10,6 @@ import math
 import mimetypes
 import os
 from pathlib import Path
-import re
 import shutil
 import sys
 import threading
@@ -36,12 +35,10 @@ def load_track(page, payload):
 
 
 def automation_page():
-    """index.html driven by automation.js, with the bundled fonts: a slow or
-    missing Google Fonts response would silently change the rendered text."""
+    """Use automation.js and the local server's dedicated font route."""
     page = (ROOT / 'index.html').read_text(encoding='utf-8').replace(
         'src="js/main.js"', 'src="js/automation.js"')
-    page = re.sub(r'[ \t]*<link\b[^>]*fonts\.(?:googleapis|gstatic)\.com[^>]*>\r?\n?', '', page)
-    return page.replace('</head>', '<link rel="stylesheet" href="fonts/fonts.css">\n</head>', 1)
+    return page.replace('href="pipeline/fonts/fonts.css"', 'href="fonts/fonts.css"')
 
 
 @contextmanager

@@ -453,6 +453,36 @@ group('effects — post pass');
   // timers to a couple of frames a second, which is far too coarse to observe
   // anything that accumulates.
   const R=await import('./js/render.js');
+  {
+    const {splitWords}=await import('./js/lyrics.js');
+    const words=splitWords('this track is a placeholder').map(({text},time)=>({text,time}));
+    ok('poster puts the emphasis on track',R.posterGroup(words,1).end===2);
+    ok('poster keeps the rest together',R.posterGroup(words,2).first===2);
+    ok('four words split into two pairs',R.posterGroup(words.slice(0,4),3).first===2);
+    ok('poster supports whole-line fallback',R.posterGroup([],-1).end===0);
+    const disp={active:'this track is a placeholder',words,lineStart:0,t:1.5};
+    ok('satellite shows the current word',R.spatialCue(disp,'satellite').hero==='track');
+    const cover=R.spatialCue({...disp,t:3.1},'editorial');
+    ok('cover keeps context before the accent',cover.caption==='is a' && cover.hero==='placeholder' && !cover.accent);
+    ok('cover highlights on the word timestamp',R.spatialCue({...disp,t:4},'editorial').accent);
+    ok('silence hides both layers',R.spatialCue({...disp,active:''},'satellite')===null);
+    ok('no early words',R.spatialCue({...disp,t:-1},'editorial')===null);
+    ok('line-only sync keeps all words',R.spatialCue({...disp,words:null},'satellite').caption==='this track is a');
+    const {depthCue}=await import('./js/depth-type.js');
+    const timed={active:'pomaly zmyje',lineStart:1,lineEnd:4,words:[
+      {time:1,text:'po'},{time:1.2,text:'ma'},{time:1.7,text:'ly '},{time:2,text:'zmyje'}]};
+    const sample=t=>depthCue({...timed,t});
+    ok('depth waits for the first onset',sample(.9)===null);
+    ok('syllable tags preserve the whole word',sample(1.3).text==='pomaly' && sample(1.3).next==='zmyje');
+    ok('syllable accents follow exact timestamps',sample(1.19).limit===2 &&
+      sample(1.2).onset===2 && sample(1.2).pulse===1 && sample(1.7).onset===4);
+    ok('rear word crosses to front on cue',sample(1.999).approach>.98 &&
+      sample(2).text==='zmyje' && sample(2).enter===1 && !sample(2).next);
+    ok('estimated syllables stay inside the word',sample(2.81).onset===3);
+    ok('seeking restores syllable position',sample(1.35).onset===2);
+    ok('no invented word timings on plain lines',!depthCue({...disp,plain:true}) &&
+      !depthCue({...disp,words:null}));
+  }
   let pending=null;
   const realRAF=window.requestAnimationFrame;
   window.requestAnimationFrame=cb=>{ pending=cb; return 1; };
@@ -498,6 +528,14 @@ group('effects — post pass');
   // Sample a modest window — readbacks are the expensive part of this suite.
   const VIS=[300,560,420,320];
   const visInk=(thr=60)=>ink(VIS[0],VIS[1],VIS[2],VIS[3],thr);
+  for(const mode of ['eclipse','crystal','galaxy','tunnel','shatter','horizon','press','mercury','helix']){
+    ok(mode+' is a selectable mode',MODES.includes(mode));
+    state.mode=mode;
+    step(1);
+    ok(mode+' draws a visible subject',ink(80,450,920,880,70)>3000);
+    if(mode==='eclipse') ok('black hole has a dark core',px(540,890)<18);
+  }
+  state.mode='bars';
   const avgInk=(frames=6)=>{ let s=0;
     for(let i=0;i<frames;i++){ step(1); s+=visInk(); }
     return s/frames; };
@@ -953,6 +991,91 @@ group('lyrics — word timings from LRCLIB');
   Object.assign(state,keep);
 }
 
+group('Dynamic Director');
+{
+  const {analyse,shot,motionAt}=await import('./js/director.js');
+  const samples=new Float32Array(12000);
+  const track={sampleRate:1000,duration:12,numberOfChannels:1,getChannelData:()=>samples};
+  ok('silence creates no false drop',analyse(track).cuts.length===0);
+  samples.fill(.1);
+  ok('steady level creates no false drop',analyse(track).cuts.length===0);
+  samples.fill(.8,6000);
+  const plan=analyse(track);
+  ok('a sustained jump creates one cue',plan.cuts.length===1 && Math.abs(plan.cuts[0]-6)<.6);
+  const cut=plan.cuts[0];
+  ok('strong section change has a burst',plan.hits.includes(cut));
+  ok('shards leave and return',motionAt(plan.hits,cut).burst===0 &&
+    motionAt(plan.hits,cut+.48).burst>.99 && motionAt(plan.hits,cut+2.3).burst===0);
+  const phase=motionAt(plan.hits,cut+.75);
+  motionAt(plan.hits,cut+4);
+  ok('seeking restores the burst phase',motionAt(plan.hits,cut+.75).burst===phase.burst);
+  ok('tunnel never reverses after a boost',motionAt(plan.hits,cut+2).travel>phase.travel);
+  ok('build precedes impact',shot(plan,cut-1).build>0 && shot(plan,cut).impact===1);
+  ok('intro and outro pull back',shot(plan,0).scale<shot(plan,3).scale &&
+    shot(plan,12).scale<shot(plan,9).scale);
+}
+{
+  const {presets,validCuts,activeCut}=await import('./js/looks.js');
+  const {artAnimations,artLyrics}=await import('./js/art.js');
+  for(const anim of artAnimations){
+    const preset=[...presets.values()].find(p=>p.lyrAnim===anim);
+    ok(anim+' is selectable and has a preset',!!LYRIC_ANIMS[anim] && !!preset);
+    const canvas=document.createElement('canvas');
+    canvas.width=1080;canvas.height=1920;
+    const c=canvas.getContext('2d');
+    const disp={active:'Kým spí dážď',lineStart:1,t:2.2,words:[
+      {time:1,text:'Kým '},{time:1.5,text:'spí '},{time:2,text:'dážď'}]};
+    artLyrics(c,anim,disp,LYRIC_FONTS[preset.lyrFont],1.2,'#ff9944',1370,t=>t.toUpperCase(),true);
+    ok(anim+' draws timed lyrics',c.getImageData(80,1000,920,650).data.some(v=>v>100));
+  }
+  const cuts=validCuts([null,{time:0,name:'Crystal'},{time:2,name:'Shatter'},
+    {time:2,name:'Crystal'},{time:3,name:'unknown'},{time:4,name:'Crystal'},
+    {time:5,name:'Shatter'}],5);
+  ok('invalid and duplicate cuts are ignored',cuts.length===2);
+  const {transitionAt}=await import('./js/transitions.js');
+  ok('legacy cuts stay hard',transitionAt(cuts,2,state)===null);
+  const moves=validCuts([{time:1,name:'Infinity Tunnel',transition:'auto'},
+    {time:2,name:'Shatter',transition:'auto'},{time:2.6,name:'Crystal',transition:'roll'},
+    {time:4,name:'Studio',transition:'bad'}],5);
+  const base=presets.get('Particle Galaxy');
+  ok('auto dives into a tunnel',transitionAt(moves,1,base)?.kind==='dive');
+  ok('fracture centred on the hit',transitionAt(moves,2,base)?.kind==='split' &&
+    transitionAt(moves,2,base).p===.5);
+  ok('explicit choice overrides auto',transitionAt(moves,2.6,base)?.kind==='roll');
+  ok('unknown transitions fall back to hard cuts',transitionAt(moves,4,base)===null);
+  ok('short adjacent transitions share time',transitionAt(moves,2.29,base).p>.99 &&
+    transitionAt(moves,2.31,base).p<.01);
+  ok('seeking restores both sides',transitionAt(moves,1.9,base).from.mode==='tunnel' &&
+    transitionAt(moves,2.1,base).to.mode==='shatter');
+  ok('base style before first cut',!activeCut(cuts,1.99));
+  ok('cuts include their start',activeCut(cuts,2)?.name==='Shatter');
+  ok('seeking backward restores previous scene',activeCut(cuts,4)?.name==='Crystal' &&
+    activeCut(cuts,3.99)?.name==='Shatter');
+  ok('preset fields exist in render state',[...presets.values()].every(patch=>
+    Object.keys(patch).every(key=>key in state)));
+}
+{
+  const {arrange}=await import('./js/arrange.js');
+  const {presets,validCuts}=await import('./js/looks.js');
+  const silent={duration:32,energy:new Float32Array(256),cuts:[],hits:[]};
+  ok('Smart Create keeps silence in one scene',arrange(silent).cuts.length===0);
+  ok('short excerpts avoid rapid edits',!arrange({...silent,duration:5,hits:[2,3]}).cuts.length);
+  const energy=silent.energy.slice();
+  energy.fill(.88,64,192);
+  const plan={...silent,energy,cuts:[8],hits:[8,9,16,24]};
+  const lines=[{time:16,end:22,words:true}];
+  const draft=arrange(plan,lines);
+  ok('drop takes priority over nearby hits',draft.cuts[0]?.time===8 &&
+    draft.cuts[0].name==='Shatter' && !draft.cuts.some(c=>c.time===9));
+  ok('word timings inform the style',draft.cuts[1]?.name==='Depth type' &&
+    arrange(plan).cuts[1]?.name!=='Depth type');
+  ok('every generated scene survives storage',presets.has(draft.base) &&
+    JSON.stringify(validCuts(draft.cuts,32))===JSON.stringify(draft.cuts));
+  ok('cuts leave room to read and vary their transitions',draft.cuts.every((c,i,a)=>
+    !i || (c.time-a[i-1].time>=5 && c.name!==a[i-1].name && c.transition!==a[i-1].transition)));
+  ok('same input gives a repeatable first draft',JSON.stringify(draft)===JSON.stringify(arrange(plan,lines)));
+  ok('another arrangement changes the look',arrange(plan,lines,1).base!==draft.base);
+}
 /* --------------------------------------------------------------- report */
 const sum=document.getElementById('summary');
 sum.innerHTML = fail

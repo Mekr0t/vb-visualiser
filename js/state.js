@@ -3,6 +3,7 @@ import { reduceMotion } from './config.js';
 // Single shared app state, mutated by UI bindings and audio/asset loaders.
 export const state = {
   mode:'bars', theme:'studio',
+  director:false,
   visualiser:true,     // false = no spectrum at all, just background + lyrics + overlays
   // Post effects, 0–100, all off by default. Trails and glitch are the two
   // that need a frame buffer; the rest are single draws.
@@ -32,6 +33,7 @@ export const state = {
   fileName:'',         // audio file name — keys the hand-sync autosave
   audioFile:null,      // the File itself, for offline onset analysis
   panelW:300,          // console width in px (240–640), dragged by the handle
+  studio:false,
   // Which console sections are expanded. Track/Playback/Lyrics are the ones
   // you touch every session; the rest stay folded until wanted.
   openSections:['sec-track','sec-playback','sec-lyrics'],

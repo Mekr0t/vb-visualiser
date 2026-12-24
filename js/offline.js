@@ -5,7 +5,9 @@
   emulated over those samples, and the caller asks for frame i. See clock.js
   for what the renderer reads while this is active.
 */
-import { LYRIC_FONTS } from './config.js';
+import { LYRIC_FONTS, DEPTH_MODES } from './config.js';
+import {prepareDirector} from './director.js';
+import {trackCuts,presets} from './looks.js';
 import { state } from './state.js';
 import { audio, graph, ensureAudioGraph } from './audio.js';
 import { clock, mulberry32 } from './clock.js';
@@ -73,7 +75,7 @@ async function decodeMono(file){
     const data=buffer.getChannelData(c);
     for(let i=0;i<mono.length;i++) mono[i]+=data[i]/buffer.numberOfChannels;
   }
-  return {samples:mono, rate:buffer.sampleRate};
+  return {samples:mono, rate:buffer.sampleRate, buffer};
 }
 
 /* ---------------- session ---------------- */
@@ -95,6 +97,13 @@ async function loadFonts(){
   const styled=[`${lyric.active} 54px ${lyric.stack}`, `${lyric.ghost} 34px ${lyric.stack}`];
   const ui=['500 32px "Space Grotesk"', '700 46px "Space Grotesk"'];
   const wanted=[...ui, ...styled];
+  for(const name of new Set(trackCuts(state.audioFile).map(c=>c.name))){
+    const preset=presets.get(name);
+    const face=LYRIC_FONTS[preset.lyrFont];
+    wanted.push(`${face.active} 54px ${face.stack}`);
+    if(preset.lyrAnim==='editorial') wanted.push('400 120px "Anton"');
+  }
+  if(state.lyrAnim==='editorial') wanted.push('400 120px "Anton"');
   let timer;
   await Promise.race([
     Promise.allSettled(wanted.map(f=>document.fonts.load(f,text))).then(()=>document.fonts.ready),
@@ -144,11 +153,15 @@ export async function beginOffline({from=0, fps=30, seed=1, warmup=0}={}){
   let audioData, font;
   try{
     ensureAudioGraph();
+    if(state.director || DEPTH_MODES.includes(state.mode) ||
+       trackCuts(state.audioFile).some(c=>DEPTH_MODES.includes(presets.get(c.name).mode)))
+      await prepareDirector(state.audioFile);
     audioData=await decodeMono(state.audioFile);
     font=await loadFonts();
   }catch(error){ busy=false; throw error; }
 
   const wasRunning=stopRenderLoop();
+  const backgroundTime=videoReady()?video.currentTime:null;
   audio.pause();
   if(state.videoBg) video.pause();
 
@@ -167,7 +180,7 @@ export async function beginOffline({from=0, fps=30, seed=1, warmup=0}={}){
   resetRenderState();
 
   return {
-    warmFrames, font,
+    warmFrames, font, audioBuffer:audioData.buffer,
     async frame(i){
       clock.media=from+i/fps;
       clock.wall=(i+warmFrames)*1000/fps;
@@ -180,6 +193,7 @@ export async function beginOffline({from=0, fps=30, seed=1, warmup=0}={}){
       renderFrame(clock.wall);
     },
     end(){
+      if(backgroundTime!==null && videoReady()) video.currentTime=backgroundTime;
       clock.offline=false;
       clock.analyser=clock.beatAnalyser=clock.random=null;
       resetRenderState();      // no virtual timestamps left behind for live

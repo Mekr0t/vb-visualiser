@@ -1,11 +1,12 @@
 import { state } from './state.js';
 import { $, fmtTime, parseTime } from './utils.js';
 import { audio, graph, ensureAudioGraph } from './audio.js';
+import {planarFrame} from './video-frame.js';
 
 /*
   In-browser export.
 
-  `cv.captureStream()` pulls frames straight off the 1080x1920 canvas and the
+  Live recording pulls frames straight off the 1080x1920 canvas and the
   Web Audio graph feeds a MediaStreamDestination, so what lands in the file is
   the render itself — not a picture of this browser window. That means the
   console, the cursor, the OS notification that arrives mid-take and the size
@@ -13,8 +14,8 @@ import { audio, graph, ensureAudioGraph } from './audio.js';
   exists: screen recording could never promise any of that.
 
   It records in real time (a 3-minute song takes 3 minutes) because the canvas
-  is driven by the audio clock. The pipeline's WebCodecs path (offline.js) steps
-  frames without playback; the app's Record button does not use it.
+  is driven by the audio clock. The separate MP4 button uses mp4.js to
+  step through the same renderer without playback.
 */
 
 // Most-preferred first. MP4 is worth trying: it's the one container every
@@ -42,13 +43,40 @@ export function isSupported(){
 }
 
 let rec=null, chunks=[], ticker=null, startedAt=0, warned=false, stopAt=null;
+let capture=null;
+
+function liveVideo(canvas,fps){
+  if(!globalThis.MediaStreamTrackGenerator || !globalThis.VideoFrame){
+    const [track]=canvas.captureStream(fps).getVideoTracks();
+    return {track,stop:()=>track.stop()};
+  }
+  const track=new MediaStreamTrackGenerator({kind:'video'});
+  const writer=track.writable.getWriter();
+  let raf, next=0, closed=false;
+  const interval=1000/fps;
+  function push(now){
+    if(closed) return;
+    raf=requestAnimationFrame(push);
+    if(!isRecording() || now<next || writer.desiredSize<=0) return;
+    next=Math.max(next+interval,now+interval*.5);
+    const frame=planarFrame(canvas,Math.round(now*1000),Math.round(interval*1000));
+    writer.write(frame).catch(()=>{if(!closed) stopRecording();}).finally(()=>frame.close());
+  }
+  raf=requestAnimationFrame(push);
+  return {track,stop(){
+    closed=true;
+    cancelAnimationFrame(raf);
+    writer.close().catch(()=>{});
+    track.stop();
+  }};
+}
 
 // The window this take covers. Falls back to the whole track.
 export function recWindow(){
   const dur=isFinite(audio.duration)?audio.duration:0;
   if(!state.recRange) return {from:0, to:dur};
   const from=Math.max(0,Math.min(state.recFrom, dur||state.recFrom));
-  const to=state.recTo>from ? state.recTo : dur;
+  const to=state.recTo ? Math.min(state.recTo,dur) : dur;
   return {from, to};
 }
 
@@ -76,7 +104,7 @@ function audioTracks(){
 function extFor(mime){ return mime.includes('mp4')?'mp4':'webm'; }
 
 function save(blob,mime){
-  const base=`${(state.artist&&state.artist!=='Unknown artist')?state.artist+' - ':''}${state.title||'visualizer'}`
+  const base=($('projectName').value.trim() || `${(state.artist&&state.artist!=='Unknown artist')?state.artist+' - ':''}${state.title||'visualizer'}`)
     .replace(/[\\/:*?"<>|]/g,'_');
   const url=URL.createObjectURL(blob);
   const a=document.createElement('a');
@@ -97,9 +125,10 @@ function tick(){
 }
 
 function cleanup(){
+  capture?.stop(); capture=null;
   clearInterval(ticker); ticker=null;
   $('recBtn').classList.remove('recording');
-  $('recBtn').textContent='Record video';
+  $('recBtn').textContent='Record in real time';
 }
 
 export function stopRecording(){
@@ -110,7 +139,9 @@ export function stopRecording(){
 
 export function startRecording(fps){
   if(isRecording()) { stopRecording(); return; }
+  if(rec || $('exportDialog')?.open) return;
   if(!state.hasTrack){ recStatus('Load a track first',true); return; }
+  if(!(recWindow().to>recWindow().from)){ recStatus('Invalid recording range',true); return; }
   if(!isSupported()){ recStatus('This browser can’t record — use Clean screen instead',true); return; }
 
   ensureAudioGraph();
@@ -118,17 +149,15 @@ export function startRecording(fps){
 
   const mime=bestMime();
   const canvas=$('cv');
-  const stream=new MediaStream([
-    ...canvas.captureStream(fps).getVideoTracks(),
-    ...audioTracks()
-  ]);
-
   try{
+    capture=liveVideo(canvas,fps);
+    const stream=new MediaStream([capture.track,...audioTracks()]);
     rec=new MediaRecorder(stream,{
       mimeType:mime,
       videoBitsPerSecond: fps>=60 ? 12e6 : 8e6   // 1080x1920 needs the headroom
     });
   }catch(err){
+    cleanup();
     rec=null;
     recStatus('Could not start the recorder — '+err.message,true);
     return;
@@ -158,9 +187,10 @@ export function startRecording(fps){
   const begin=()=>{
     // The editor's slow-motion aid must never leak into an export.
     audio.playbackRate=1;
-    rec.start(1000);                 // 1 s chunks keep memory predictable
+    try{rec.start(1000);}
+    catch(error){cleanup();rec=null;recStatus(error.message,true);return;}
     startedAt=performance.now();
-    audio.play().catch(()=>{});
+    audio.play().catch(()=>{if(isRecording()) stopRecording();});
     $('recBtn').classList.add('recording');
     $('recBtn').textContent='Stop & save';
     clearInterval(ticker);
@@ -178,12 +208,46 @@ export function startRecording(fps){
 
 export function initRecorder(){
   const btn=$('recBtn');
-  if(!isSupported()){
-    btn.disabled=true;
-    recStatus('This browser can’t record video — use Clean screen and a screen recorder',true);
-  }else{
-    recStatus(`Exports ${extFor(bestMime()).toUpperCase()} at 1080×1920`);
+  const canRecord=isSupported();
+  const canEncode=!!(globalThis.VideoEncoder && globalThis.AudioEncoder);
+  function summary(){
+    const ready=state.hasTrack && Number.isFinite(audio.duration) && audio.duration>0 && !audio.error;
+    const {from,to}=recWindow();
+    const valid=ready && to>from;
+    $('mp4Btn').disabled=!valid || !canEncode;
+    btn.disabled=!isRecording() && (!valid || !canRecord);
+    $('fullSong').disabled=!ready;
+    $('shortClip').disabled=!ready || audio.duration<=10;
+    $('fullSong').setAttribute('aria-pressed',String(!state.recRange));
+    $('shortClip').setAttribute('aria-pressed',String(state.recRange && Math.abs(to-from-10)<.001));
+    $('exportPick').hidden=ready || !document.body.classList.contains('starting');
+    $('exportSummary').textContent=!ready?'Add a playable song to export your video.'
+      :!valid?'Choose an end time after the start.'
+      :!canEncode?'MP4 encoding is unavailable here. '+(canRecord?'Use real-time recording below.':'Try a browser with WebCodecs.')
+      :[state.recRange?'Clip':'Full song',fmtTime(Math.ceil(to-from)),state.recFps+' fps','1080 × 1920'].join(' · ');
   }
+  for(const event of ['emptied','loadedmetadata','error','durationchange']) audio.addEventListener(event,summary);
+  const dialog=$('exportDialog');
+  $('mp4Btn').addEventListener('click',async()=>{
+    if(rec || dialog.open) return;
+    const range=recWindow();
+    if(!state.hasTrack || !Number.isFinite(audio.duration)) return recStatus('Load a track first',true);
+    if(!(range.to>range.from)) return recStatus('End must come after the start',true);
+    const controller=new AbortController();
+    const bar=dialog.querySelector('progress');
+    bar.removeAttribute('value');
+    dialog.querySelector('button').onclick=()=>controller.abort();
+    dialog.oncancel=e=>{e.preventDefault(); controller.abort();};
+    dialog.showModal();
+    try{
+      const {makeMP4}=await import('./mp4.js');
+      const blob=await makeMP4(range,state.recFps,controller.signal,v=>{bar.value=v;});
+      save(blob,'video/mp4');
+      recStatus(`Saved MP4 · ${(blob.size/1048576).toFixed(1)} MB`);
+    }catch(error){
+      recStatus(controller.signal.aborted?'Export cancelled':`MP4 failed: ${error.message} Try real-time recording.`,true);
+    }finally{dialog.close();}
+  });
 
   const paintFps=()=>document.querySelectorAll('#fpsSeg button')
     .forEach(x=>x.classList.toggle('on',+x.dataset.fps===state.recFps));
@@ -192,6 +256,7 @@ export function initRecorder(){
       if(isRecording()) return;      // switching mid-take would desync the stream
       state.recFps=+b.dataset.fps;
       paintFps();
+      summary();
     });
   });
   paintFps();                        // reflect a restored preference
@@ -201,15 +266,29 @@ export function initRecorder(){
   /* --- in / out points --- */
   const rangeRow=$('recRangeRow'), fromIn=$('recFrom'), toIn=$('recTo');
   const paintRange=()=>{
+    summary();
     rangeRow.hidden=!state.recRange;
     fromIn.value=fmtTime(state.recFrom);
     toIn.value=state.recTo?fmtTime(state.recTo):'';
-    if(state.recRange){
+    if(isRecording()) return;
+    if(state.recRange && Number.isFinite(audio.duration)){
       const w=recWindow();
       recStatus(w.to>w.from
         ? `Will export ${fmtTime(w.from)}–${fmtTime(w.to)} (${fmtTime(w.to-w.from)})`
         : 'End must come after the start',w.to<=w.from);
-    }
+    }else recStatus('');
+  };
+  $('fullSong').onclick=()=>{
+    if(isRecording()) return;
+    state.recRange=$('tRecRange').checked=false;
+    paintRange();
+  };
+  $('shortClip').onclick=()=>{
+    if(isRecording()) return;
+    state.recFrom=Math.max(0,Math.floor(Math.min(audio.currentTime,audio.duration-10)));
+    state.recTo=state.recFrom+10;
+    state.recRange=$('tRecRange').checked=true;
+    paintRange();
   };
   $('tRecRange').checked=state.recRange;
   $('tRecRange').addEventListener('change',e=>{ state.recRange=e.target.checked; paintRange(); });

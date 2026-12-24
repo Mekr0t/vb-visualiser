@@ -142,7 +142,7 @@ export function loadImageFile(file, cb){
   if(!file || !file.type.startsWith('image')) return;
   const url = URL.createObjectURL(file);
   const img = new Image();
-  img.onload = ()=>{ cb(img); URL.revokeObjectURL(url); };
+  img.onload = ()=>{ img.sourceFile=file; cb(img); URL.revokeObjectURL(url); };
   img.onerror = ()=>URL.revokeObjectURL(url);
   img.src = url;
 }

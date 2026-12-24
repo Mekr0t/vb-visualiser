@@ -1,6 +1,15 @@
-import { W, H, THEMES, LYRIC_FONTS, LYRIC_ANIMS, reduceMotion } from './config.js';
+import {transitionAt,composite} from './transitions.js';
+import {depthCue,depthPass} from './depth-type.js';
+import {ART_MODES} from './config.js';
+import {artScene,artLyrics,artAnimations} from './art.js';
+import { W, H, THEMES, LYRIC_FONTS, LYRIC_ANIMS, DEPTH_MODES, reduceMotion } from './config.js';
 import { state } from './state.js';
-import { $, mixHex, withAlpha, rr, ellip, wrapFit, fmtTime, easeOut, clamp, drawImageFramed } from './utils.js';
+import {activeCut,trackCuts,presets} from './looks.js';
+import { sculpture } from './sculpture.js';
+import { optics } from './optics.js';
+import {depthScene} from './depth.js';
+import { currentShot, depthMotion } from './director.js';
+import { $, hexToRgb, mixHex, withAlpha, rr, ellip, wrapFit, fmtTime, easeOut, clamp, drawImageFramed } from './utils.js';
 import { coverFrame, vidFrame, OVERSCAN } from './assets.js';
 import { video, videoReady } from './videobg.js';
 import { audio, graph } from './audio.js';
@@ -38,12 +47,22 @@ buildSpokeColors();
    so the zone between visual and song card stays clear. */
 function layout(lyricsOn){
   return lyricsOn ? {
+    horizon:{cy:705},press:{cy:690},mercury:{cy:672},helix:{cy:645},
+    knot:{cy:650}, alloy:{cy:650},
+    eclipse:{cy:700}, crystal:{cy:688},
+    galaxy:{cy:660}, tunnel:{cy:655}, shatter:{cy:650},
+    silk :{cy:720},
     bars :{cy:640, amp:420},
     orbit:{cy:680, r0:225, disc:172, len:235},
     ring :{cy:680, base:265, amp:118},
     wave :{cy:660, amp:300},
     type :{cy:600, size:150, band:280},
   } : {
+    horizon:{cy:932},press:{cy:885},mercury:{cy:865},helix:{cy:860},
+    knot:{cy:855}, alloy:{cy:855},
+    eclipse:{cy:890}, crystal:{cy:850},
+    galaxy:{cy:860}, tunnel:{cy:840}, shatter:{cy:850},
+    silk :{cy:900},
     bars :{cy:810, amp:620},
     orbit:{cy:830, r0:280, disc:218, len:300},
     ring :{cy:830, base:330, amp:150},
@@ -528,7 +547,236 @@ const WORD_FX={
   },
 };
 
-function drawLyrics(disp){
+// A twisted sheet of light. Low frequencies open the folds, upper bands
+// ripple along their edges. Use the track clock so pausing freezes the weave.
+function drawSilk({cy},c){
+  const spectrum=getSpectrum(48);
+  const t=(state.hasTrack?mediaTime():wallMs()/1000)*(reduceMotion?0.12:0.65);
+  const a=THEMES[state.theme].accents;
+  const amp=180+155*spectrum[2]+(reduceMotion?0:80*dyn.pulse);
+  c.save();
+  c.globalCompositeOperation='screen';
+  const glow=c.createRadialGradient(W*.5,cy,0,W*.5,cy,740);
+  glow.addColorStop(0,withAlpha(a[2],.32));
+  glow.addColorStop(1,withAlpha(a[2],0));
+  c.fillStyle=glow;
+  c.fillRect(OX,OY,OW,OH);
+  const ink=c.createLinearGradient(0,cy-190,W,cy+190);
+  a.forEach((v,i)=>ink.addColorStop(i/2,v));
+  c.strokeStyle=ink;
+  for(let i=0;i<=44;i++){
+    const v=i/44;
+    c.globalAlpha=.13+.63*Math.pow(Math.abs(2*v-1),6);
+    c.lineWidth=i%11===0?3:1.5;
+    c.beginPath();
+    for(let j=0;j<=96;j++){
+      const u=j/96, x=OX+OW*u;
+      const ripple=spectrum[Math.min(47,j>>1)]*32*Math.sin(22*u+3*t+v*5);
+      const y=cy+amp*Math.sin(6*u+t+v*2.7)+120*Math.cos(10*u-1.6*t-v*2)+ripple;
+      c.lineTo(x,y);
+    }
+    c.stroke();
+  }
+  c.restore();
+}
+
+// Prefer a strong phrase ending (punctuation, breath, longer word). Avoid
+// leaving a single word stranded at the end of the line.
+export function posterGroup(words,active){
+  let first=0, group=0;
+  const score=i=>{
+    const text=words[i].text.trim();
+    const gap=words[i+1].time-words[i].time;
+    return Math.min(7,text.length)+(/[.,!?;:…]$/.test(text)?6:0)+Math.min(3,gap*3);
+  };
+  while(words.length-first>3){
+    const pair=words.length-first===4 || score(first+1)>score(first+2);
+    const end=first+(pair?2:3);
+    if(active<end) return {first,end,group};
+    first=end;
+    group++;
+  }
+  return {first,end:words.length,group};
+}
+
+// Keep the lyric clock independent of frame rate. A seek or an offline
+// excerpt can start halfway through a phrase, with no preceding animation.
+function kineticLyrics(disp,font,s,hi,y,maxW){
+  if(!disp.active) return;
+  const words=disp.plain?[]:(disp.words||[]).filter(w=>w.text.trim());
+  const active=words.findLastIndex(w=>w.time<=disp.t);
+  if(words.length && active<0) return;
+  const motion=reduceMotion||state.safe?0:1;
+  const punch=motion ? 1-clamp((disp.t-(words[active]?.time??disp.t))/.19,0,1) : 0;
+  const place=(text,size)=>{
+    ctx.font=`${font.active} ${size}px ${font.stack}`;
+    const px=Math.min(size,size*maxW/Math.max(1,ctx.measureText(text).width));
+    ctx.font=`${font.active} ${px}px ${font.stack}`;
+    return px;
+  };
+  const mid=Math.min(y,state.card?1310:1580);
+  ctx.save();
+  ctx.translate(W/2,mid);
+  ctx.textBaseline='middle';
+  if(state.lyrAnim==='roll' && words.length){
+    // The incoming word travels up from the next slot, the old one shrinks
+    // into the upper slot. Limit travel on tightly spaced syllables.
+    const gap=active?words[active].time-words[active-1].time:1;
+    const travel=punch*punch*Math.min(1,gap/.24);
+    const height=Math.min(170,116*s);
+    for(let i=active-2;i<=active+1;i++){
+      if(!words[i]) continue;
+      const d=i-active+travel;
+      const focus=Math.max(0,1-Math.abs(d));
+      const alpha=clamp(2-Math.abs(d),0,1)*(.52+.48*focus);
+      if(!alpha) continue;
+      const text=lyricCase(words[i].text.trim());
+      const px=place(text,height*(.43+.82*focus));
+      ctx.save();
+      ctx.globalAlpha=alpha;
+      paintWord(text,0,d*height,px,1,0,1,focus>.5?hi:'#FFFFFF');
+      ctx.restore();
+    }
+  }else{
+    // Keep a group in place while the singer moves through it. Emphasise
+    // its last word and set the lead-in as a smaller, offset line.
+    const {first,end,group}=posterGroup(words,active);
+    const chunk=words.slice(first,end);
+    const parts=chunk.length?chunk.map(w=>w.text):disp.active.match(/\S+\s*/g)||[];
+    const hero=lyricCase((parts.pop()||'').trim());
+    const head=lyricCase(parts.join('').trim());
+    const start=chunk.length?clamp((disp.t-chunk[0].time)/.24,0,1):disp.animP;
+    const enter=motion*(1-easeOut(start));
+    const hit=chunk.length?active===end-1:start>.35||!motion;
+    const kick=chunk.length?punch:1-start;
+    const direction=group%2?-1:1;
+    ctx.rotate(-.045*direction*motion);
+    ctx.transform(1,0,-.08,1,0,0);
+    const heroPx=place(hero,Math.min(220,195*s));
+    const rise=Math.max(0,ctx.measureText(hero).actualBoundingBoxAscent-95);
+    if(head){
+      const fit=wrapFit(ctx,head,maxW-128,font.active,font.stack,Math.min(100,87*s),24,2);
+      const width=Math.max(...fit.rows.map(row=>ctx.measureText(row).width));
+      if(width>maxW-128) fit.px*= (maxW-128)/width;
+      ctx.font=`${font.active} ${fit.px}px ${font.stack}`;
+      fit.rows.forEach((row,i)=>{
+        const x=-direction*(40+enter*24);
+        const rowY=-116-rise*.65-(fit.rows.length-1-i)*fit.px*1.14;
+        paintWord(row,x,rowY,fit.px,1,enter*22,1,'#FFFFFF');
+        if(chunk.length && !hit && fit.rows.length===1){
+          const before=lyricCase(parts.slice(0,active-first).join('')).trimStart();
+          const word=lyricCase(words[active].text.trim());
+          const left=x-ctx.measureText(row).width/2+ctx.measureText(before).width;
+          ctx.fillStyle=hi;
+          ctx.fillRect(left,rowY+fit.px*.56+enter*22,ctx.measureText(word).width,6);
+        }
+      });
+    }
+    if(hero){
+      const px=heroPx;
+      ctx.font=`${font.active} ${px}px ${font.stack}`;
+      const scale=1-motion*(hit ? .14*kick*kick : .09)-.12*enter;
+      const rowY=head?54+rise*.35:0;
+      const x=direction*enter*48;
+      ctx.save();
+      ctx.translate(x,rowY+enter*44);
+      ctx.scale(scale,scale);
+      // Short extrusion keeps the lettering distinct over light video.
+      ctx.fillStyle='rgba(0,0,0,.62)';
+      ctx.fillText(hero,4,10);
+      paintWord(hero,0,0,px,1,0,1,hit?hi:'#FFFFFF');
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
+// Build one cue for the rear, depth-tested and front layers. All motion
+// samples the song clock, including the first frame after a seek.
+export function spatialCue(disp,animation){
+  if(!disp?.active || !['satellite','editorial'].includes(animation)) return null;
+  const words=disp.plain?[]:(disp.words||[]).filter(w=>w.text.trim());
+  const i=words.findLastIndex(w=>w.time<=disp.t);
+  if(words.length && i<0) return null;
+  const {first,end,group}=posterGroup(words,i);
+  const parts=words.length ? words.slice(first,end).map(w=>w.text) : disp.active.match(/\S+\s*/g)||[];
+  const solo=animation==='satellite' && i>=0;
+  const hero=solo?words[i].text.trim():(parts.pop()||'').trim();
+  const line=disp.active.trim();
+  const caption=solo?'':parts.join('').trim();
+  const start=words[solo?i:first]?.time??disp.lineStart;
+  const elapsed=Math.max(0,disp.t-start);
+  const ribbon=line.length>45 && words.length
+    ? words.slice(first,end).map(w=>w.text).join('').trim() : line;
+  return {hero,caption,ribbon,elapsed,accent:!words.length || solo || i===end-1,
+    direction:(solo?i:group)%2?-1:1};
+}
+
+function coverTitle(cue,cy,accent){
+  ctx.save();
+  const move=reduceMotion||state.safe?0:1-easeOut(clamp(cue.elapsed/.36,0,1));
+  ctx.translate(W/2+cue.direction*move*34,Math.max(state.wm?354:298,cy-342));
+  ctx.textAlign='center';
+  ctx.textBaseline='middle';
+  ctx.font='400 360px "Anton",Impact,sans-serif';
+  const title=cue.hero.toUpperCase();
+  const ink=ctx.createLinearGradient(0,-160,0,170);
+  ink.addColorStop(0,withAlpha(accent,.96));
+  ink.addColorStop(1,withAlpha(accent,.2));
+  ctx.fillStyle=ink;
+  ctx.fillText(title,0,0,W-132);
+  ctx.restore();
+}
+
+function spatialFront(cue,font,s,hi,y,maxW){
+  const orbit=state.lyrAnim==='satellite';
+  const motion=!(reduceMotion||state.safe);
+  const enter=motion?1-easeOut(clamp(cue.elapsed/.21,0,1)):0;
+  const text=lyricCase(cue.hero);
+  const size=Math.min(250,(orbit?204:156)*s);
+  ctx.font=`${orbit?'':'italic '}${font.active} ${size}px ${font.stack}`;
+  const px=size*Math.min(1,maxW/Math.max(1,ctx.measureText(text).width));
+  ctx.textBaseline='middle';
+  let baseline=Math.min(y,state.card?1390:1630);
+  if(cue.caption){
+    const body=LYRIC_FONTS.grotesk;
+    ctx.font=`${orbit?'':'italic '}${font.active} ${px}px ${font.stack}`;
+    const ascent=Math.max(px*.54,ctx.measureText(text).actualBoundingBoxAscent);
+    const fit=wrapFit(ctx,cue.caption,maxW-32,body.active,body.stack,Math.min(78,66*s),24,2);
+    const widest=Math.max(...fit.rows.map(row=>ctx.measureText(row).width));
+    if(widest>maxW) fit.px*=maxW/widest;
+    ctx.font=`${body.active} ${fit.px}px ${body.stack}`;
+    // Reserve room for accents on the large word and descenders on the
+    // lead-in. Lower a two-line caption as a unit to clear the sculpture.
+    const gap=ascent+fit.px*.72;
+    const extra=Math.max(0,gap+(fit.rows.length-1)*fit.px*1.18-180);
+    baseline=Math.min(baseline+extra,state.card?1390:1630);
+    fit.rows.forEach((row,i)=>{
+      const top=baseline-gap-fit.px*1.18*(fit.rows.length-1-i);
+      paintWord(row,540,top,fit.px,1,-enter*22,1,'#FFFFFF');
+    });
+  }
+  ctx.save();
+  ctx.translate(540+cue.direction*enter*48,baseline+enter*35);
+  if(orbit){
+    ctx.transform(1,0,-.08,1,0,0);
+    ctx.scale(1-.12*enter,1-.28*enter);
+    ctx.font=`${font.active} ${px}px ${font.stack}`;
+    ctx.fillStyle=state.lyrThemeColor?hi:THEMES[state.theme].accents[1];
+    ctx.fillText(text,0,10);
+    paintWord(text,0,0,px,1,0,1,state.lyrThemeColor?'#FFFFFF':hi);
+  }else{
+    ctx.font=`italic ${font.active} ${px}px ${font.stack}`;
+    const width=Math.min(maxW,ctx.measureText(text).width);
+    ctx.scale(1-.09*enter,1-.09*enter);
+    paintWord(text,0,0,px,1,0,1,cue.accent?hi:'#FFFFFF');
+    ctx.fillStyle=hi;
+    ctx.fillRect(-width*.45,px*.71,width*.9*(1-enter),4);
+  }
+  ctx.restore();
+}
+
+function drawLyrics(disp,cue){
   const acc=THEMES[state.theme].accents;
   const font=LYRIC_FONTS[state.lyrFont]||LYRIC_FONTS.grotesk;
   const hi=state.lyrThemeColor?acc[1]:state.lyrColor;
@@ -551,8 +799,49 @@ function drawLyrics(disp){
   const wordFxOk = LYRIC_ANIMS[animKey].word && !!disp.words && !disp.plain;
 
   ctx.save();
+  if(artAnimations.includes(animKey)){
+    artLyrics(ctx,animKey,disp,font,s,hi,yActive,lyricCase,!reduceMotion&&!state.safe);
+    ctx.restore();
+    return;
+  }
   ctx.textAlign='center';
   ctx.textBaseline='alphabetic';
+  if(animKey==='satellite'||animKey==='editorial'){
+    if(cue) spatialFront(cue,font,s,hi,yActive,maxW);
+    ctx.restore();
+    return;
+  }
+  if(animKey==='poster'||animKey==='roll'){
+    kineticLyrics(disp,font,s,hi,yActive,maxW);
+    ctx.restore();
+    return;
+  }
+  if(animKey==='phrase'||animKey==='depth'){
+    const words=!disp.plain && disp.words?.length ? disp.words : null;
+    let active=-1;
+    if(words) while(active+1<words.length && words[active+1].time<=disp.t) active++;
+    // Balance the groups so a four-word line becomes two pairs.
+    let text=disp.active, p=disp.animP;
+    if(words){
+      const groups=Math.ceil(words.length/3);
+      const group=Math.floor(Math.max(0,active)*groups/words.length);
+      const first=Math.ceil(group*words.length/groups);
+      text=active<0?'':words.slice(first,Math.ceil((group+1)*words.length/groups))
+        .map(w=>w.text).join('').trim();
+      p=clamp((disp.t-words[first].time)/.19,0,1);
+    }
+    if(text){
+      const fit=wrapFit(ctx,lyricCase(text),maxW,font.active,FAMILY,Math.min(154,108*s),28,3);
+      const lift=reduceMotion?0:(1-easeOut(p))*36;
+      const mid=Math.min(yActive,(state.card?1570:1840)-fit.rows.length*fit.px*.56);
+      fit.rows.forEach((row,i)=>{
+        const y=mid+(i-(fit.rows.length-1)/2)*fit.px*1.1+fit.px*.34;
+        paintWord(row,W/2,y,fit.px,1,lift,1,i===fit.rows.length-1?hi:'#FFFFFF');
+      });
+    }
+    ctx.restore();
+    return;
+  }
   ctx.translate(0,slide);
 
   // "One word only" replaces the whole stack rather than decorating it, so it
@@ -884,9 +1173,78 @@ function footerFade(){
 }
 
 let lastFrame=0;
+let introStyle=null;
+export function setIntroStyle(name){
+  introStyle=presets.get(name);
+}
 
 // Draws one frame for timestamp `now` (ms). Schedules nothing.
 export function renderFrame(now){
+  if(introStyle && !state.hasTrack && !clock.offline)
+    return withStyle(introStyle,()=>drawFrame(now,null));
+  const cuts=trackCuts(state.audioFile), time=mediaTime(), cut=activeCut(cuts,time);
+  const move=state.safe || reduceMotion || !cuts.length ? null : transitionAt(cuts,time,state);
+  // Preserve the base style before applying the first cut on the incoming side.
+  if(move?.from===state) move.from=Object.fromEntries(Object.keys(move.to).map(k=>[k,state[k]]));
+  if(!cut) return drawFrame(now,move);
+  const patch=presets.get(cut.name);
+  if(state.lyrAnim!=='depth') return withStyle(patch,()=>drawFrame(now,move));
+  // Keep the user's typography continuous while scene palettes change.
+  const scene=Object.fromEntries(Object.entries(patch).filter(([key])=>!key.startsWith('lyr')));
+  withStyle(scene,()=>drawFrame(now,move));
+}
+
+function withStyle(patch,draw){
+  const original={};
+  for(const key in patch) original[key]=state[key];
+  try{
+    Object.assign(state,patch);
+    draw();
+  }finally{Object.assign(state,original);}
+}
+
+function drawVisual(layer,L,theme,geo,camera,disp,cue,fx,push){
+  if(state.visualiser){
+    if(state.mode==='bars') drawBars(L.bars, layer);
+    else if(state.mode==='orbit') drawOrbit(L.orbit, layer);
+    else if(state.mode==='ring') drawRing(L.ring, layer);
+    else if(state.mode==='wave') drawWave(L.wave, layer);
+    else if(state.mode==='silk') drawSilk(L.silk, layer);
+    else if(ART_MODES.includes(state.mode)){
+      const bands=getSpectrum(32), still=reduceMotion||!fx;
+      const time=state.hasTrack?mediaTime():wallMs()/1000;
+      artScene(layer,state.mode,theme.accents,geo.cy,still?1:time,
+        still ? .3 : Math.min(1,bands[1]+dyn.pulse*.44),still ? .2 : bands[12],disp?.active||'');
+    }
+    else if(DEPTH_MODES.includes(state.mode)){
+      const time=state.hasTrack?mediaTime():wallMs()/1000;
+      const bands=getSpectrum(32);
+      const still=reduceMotion||!fx;
+      const {burst,travel}=depthMotion(state.audioFile,time);
+      const bass=still ? .3 : Math.min(1,(bands[1]+bands[3])*.5+dyn.pulse*.45);
+      const air=still ? .2 : (bands[10]+bands[17]+bands[23])/3;
+      depthScene(layer,state.mode,theme.accents,geo.cy,still?1:time,bass,air,
+        still?0:burst,still?0:travel+push);
+    }
+    else if(['knot','alloy','eclipse','crystal'].includes(state.mode)){
+      const bands=getSpectrum(32);
+      const time=state.hasTrack?mediaTime():wallMs()/1000;
+      const spin=camera ? .46*camera.build+.78*camera.impact : 0;
+      const ribbon=cue && state.lyrAnim==='satellite' ? {
+        text:cue.ribbon.toUpperCase(),
+        phase:reduceMotion||!fx?0:(disp.t*.052)%1,
+        color:state.lyrThemeColor?theme.accents[1]:state.lyrColor
+      } : null;
+      const draw=state.mode==='eclipse'||state.mode==='crystal'?optics:sculpture;
+      draw(layer,state.mode,theme.accents,geo.cy,reduceMotion?1:time*.84+spin,
+        reduceMotion ? .3 : Math.min(1,(bands[1]+bands[3])*.5+dyn.pulse*.45),
+        reduceMotion?0:(bands[10]+bands[17]+bands[23])/3,ribbon);
+    }
+    else drawType(L.type, layer);
+  }
+}
+
+function drawFrame(now,move){
   /* How much motion this frame is worth, in 60 fps frames — see dyn.step.
      Clamped at both ends: a stall (tab switch, a slow first frame, a blocked
      main thread) would otherwise catch up on half a second in one go, firing a
@@ -899,11 +1257,14 @@ export function renderFrame(now){
 
   const theme=THEMES[state.theme];
   const fx = !state.safe; // effects allowed
+  const camera=state.director && fx && !reduceMotion ? currentShot(state.audioFile,mediaTime()) : null;
 
   // lyrics display is computed first so layout can react to it
   const disp = getDisplay();
+  const cue=spatialCue(disp,state.lyrAnim);
   const lyricsOn = !!(disp && (disp.active||disp.prev||disp.next));
   const L = layout(lyricsOn);
+  const depth=state.lyrAnim==='depth' ? depthCue(disp) : null;
   // Bars and wave spawn particles along a baseline; orbit and ring burst from
   // a radius, so those two need one.
   const geo = (state.mode==='orbit' || state.mode==='ring')
@@ -942,7 +1303,7 @@ export function renderFrame(now){
   }
 
   // background (expanded past the edges to cover shake offsets)
-  ctx.fillStyle=theme.bg;
+  ctx.fillStyle=move ? mixHex(THEMES[move.from.theme].bg,THEMES[move.to.theme].bg,move.p) : theme.bg;
   ctx.fillRect(OX,OY,OW,OH);
   const vidOn = videoReady();
   const bgActive = vidOn || (state.customBg && state.customBgCanvas) || (state.artBg && state.artBgCanvas);
@@ -980,7 +1341,24 @@ export function renderFrame(now){
   // Switched off leaves background + lyrics + overlays — the plain lyric-video
   // look. Particles and flash keep their own toggles and still fire from where
   // the visual would have been.
-  const trailing = fx && state.fxTrails>0;
+  const typeFont=LYRIC_FONTS[state.lyrFont]||LYRIC_FONTS.grotesk;
+  let accent=state.lyrThemeColor?theme.accents[1]:state.lyrColor;
+  if(depth && move && state.lyrThemeColor){
+    const a=hexToRgb(THEMES[move.from.theme].accents[1]);
+    const b=hexToRgb(THEMES[move.to.theme].accents[1]);
+    accent='#'+a.map((v,i)=>Math.round(v+(b[i]-v)*move.p).toString(16).padStart(2,'0')).join('');
+  }
+  const typeOptions=depth && {
+    font:typeFont,accent,
+    scale:state.lyrSize/100*(typeFont.scale||1),format:lyricCase,
+    cy:move ? L[move.from.mode].cy*(1-move.p)+L[move.to.mode].cy*move.p : geo.cy,
+    dy:(state.lyrPos-50)*7,motion:fx&&!reduceMotion,card:state.card,outline:state.lyrOutline,
+    turn:move ? move.sign*(move.kind==='roll' ? .15 : .045)*Math.sin(Math.PI*move.p) : 0
+  };
+  if(depth) depthPass(ctx,depth,true,typeOptions);
+  if(cue && state.lyrAnim==='editorial')
+    coverTitle(cue,geo.cy,state.lyrThemeColor?theme.accents[1]:state.lyrColor);
+  const trailing = fx && !move && state.fxTrails>0;
   const layer = trailing ? trailLayer() : ctx;
   if(trailing){
     // Longer trails = slower decay. Squared so the slider's top half does the
@@ -998,14 +1376,24 @@ export function renderFrame(now){
   // The waveform's history advances on its own clock whether or not it's the
   // visible mode, so switching to it doesn't start from an empty screen.
   pushWaveColumn(now);
-  if(state.visualiser){
-    if(state.mode==='bars') drawBars(L.bars, layer);
-    else if(state.mode==='orbit') drawOrbit(L.orbit, layer);
-    else if(state.mode==='ring') drawRing(L.ring, layer);
-    else if(state.mode==='wave') drawWave(L.wave, layer);
-    else drawType(L.type, layer);
+  if(camera){
+    layer.save();
+    layer.translate(W/2,geo.cy);
+    layer.rotate(camera.turn);
+    layer.scale(camera.scale,camera.scale);
+    layer.translate(-W/2,-geo.cy);
+    layer.globalAlpha=camera.opacity;
   }
+  if(move){
+    composite(layer,move,geo.cy,THEMES[move.to.theme].accents[1],(surface,style,push)=>{
+      withStyle(style,()=>{
+        drawVisual(surface,L,THEMES[state.theme],L[state.mode],camera,disp,
+          depth?null:spatialCue(disp,state.lyrAnim),fx,push);
+      });
+    });
+  }else drawVisual(layer,L,theme,geo,camera,disp,cue,fx,0);
   if(state.particles && fx) drawParticles(layer);
+  if(camera) layer.restore();
   if(trailing){
     layer.setTransform(1,0,0,1,0,0);
     ctx.drawImage(trailCv,0,0,W,H);
@@ -1014,7 +1402,15 @@ export function renderFrame(now){
   if(lyricsOn){
     ctx.save();
     ctx.translate(-dx,-dy); // cancel the screen-shake offset — lyrics stay put
-    drawLyrics(disp);
+    if(camera){
+      const pivot=1370+(state.lyrPos-50)*7;
+      const zoom=1+.06*(1-camera.power)+.04*camera.impact;
+      ctx.translate(W/2,pivot-camera.lift);
+      ctx.scale(zoom,zoom);
+      ctx.translate(-W/2,-pivot);
+    }
+    if(depth) depthPass(ctx,depth,false,typeOptions);
+    else drawLyrics(disp,cue);
     ctx.restore();
   }
   if(state.card) drawCard();

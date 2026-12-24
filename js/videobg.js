@@ -40,6 +40,7 @@ export function loadVideo(file, done){
 
   video.onloadeddata = () => {
     cleanup();
+    video.sourceFile=file;
     state.videoBg = true;
     video.playbackRate = state.vidRate;
     syncToAudio();
@@ -61,6 +62,7 @@ function fmt(s){
 }
 
 export function clearVideo(){
+  video.sourceFile=null;
   video.pause();
   video.removeAttribute('src');
   video.load();

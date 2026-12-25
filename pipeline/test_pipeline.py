@@ -476,7 +476,7 @@ class PipelineTests(unittest.TestCase):
         client = Mock()
         client.responses.create.return_value = Mock(status='completed', output_text=json.dumps({
             'legibility': 3, 'mood': 5, 'composition': 5, 'notes': ['Text too small']}))
-        result = critique(client, 'test-model', {}, {}, [], [], 'preview')
+        result = critique(client, 'test-model', {}, {}, [Path(__file__).parents[1] / 'og.png'], [0], 'preview')
         self.assertFalse(result['passed'])
 
     def test_lrc_parsing(self):

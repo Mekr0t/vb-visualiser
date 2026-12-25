@@ -23,7 +23,7 @@ video.loop = true;
 video.playsInline = true;
 video.preload = 'auto';
 
-let url = null;
+let url = null, loading = null;
 let statusFn = () => {};
 export function onVideoStatus(fn){ statusFn = fn; }
 
@@ -33,23 +33,27 @@ export function videoReady(){
   return !!(state.videoBg && video.readyState >= 2 && video.videoWidth > 0);
 }
 
-export function loadVideo(file, done){
+// `take` runs once there is a frame to show; `quiet` leaves the status alone.
+export function loadVideo(file, take, quiet){
   if(!file) return;
-  const next = URL.createObjectURL(file);
-  const cleanup = () => { if(url) URL.revokeObjectURL(url); url = next; };
+  if(loading) URL.revokeObjectURL(loading);      // superseded before it loaded
+  const next = loading = URL.createObjectURL(file);
 
   video.onloadeddata = () => {
-    cleanup();
-    video.sourceFile=file;
-    state.videoBg = true;
+    if(url) URL.revokeObjectURL(url);
+    url = next;
+    loading = null;
+    if(take) take();
     video.playbackRate = state.vidRate;
     syncToAudio();
-    statusFn(`${video.videoWidth}×${video.videoHeight} · ${fmt(video.duration)}`);
-    if(done) done();
+    if(!quiet) statusFn(`${video.videoWidth}×${video.videoHeight} · ${fmt(video.duration)}`);
   };
   video.onerror = () => {
     URL.revokeObjectURL(next);
+    if(loading === next) loading = null;
     statusFn(`Couldn't decode "${file.name}" — try MP4 (H.264) or WebM`, true);
+    // The element has lost the video it showed before.
+    if(video.sourceFile && video.sourceFile !== file) loadVideo(video.sourceFile, null, true);
   };
   video.src = next;
   video.load();
@@ -61,13 +65,22 @@ function fmt(s){
   return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
 }
 
-export function clearVideo(){
+// Puts a video the project already had in place, or none. Whether it shows is
+// up to state.videoBg, which stays as it is.
+export function restoreVideo(file){
+  if(!file) return clearVideo();
+  video.sourceFile = file;                       // saved with the project from now on
+  loadVideo(file);
+}
+
+function clearVideo(){
   video.sourceFile=null;
+  video.onloadeddata = video.onerror = null;
+  if(loading){ URL.revokeObjectURL(loading); loading = null; }
   video.pause();
   video.removeAttribute('src');
   video.load();
   if(url){ URL.revokeObjectURL(url); url = null; }
-  state.videoBg = false;
   statusFn('');
 }
 
@@ -82,7 +95,7 @@ function syncToAudio(){
   if(!video.src || !isFinite(video.duration) || video.duration <= 0) return;
   const t = (audio.currentTime || 0) % video.duration;
   if(Math.abs(video.currentTime - t) > 0.35) video.currentTime = t;
-  if(!audio.paused) video.play().catch(()=>{});
+  if(state.videoBg && !audio.paused) video.play().catch(()=>{});
 }
 
 export function initVideoBg(){

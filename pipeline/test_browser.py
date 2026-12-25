@@ -52,6 +52,62 @@ def use_idea(page, index=0):
     page.wait_for_selector('#ideasDialog', state='hidden')
 
 
+def project_action(page, action, card=None):
+    """An item of a project card's ⋯ menu, on the first card unless given one."""
+    card = card or page.locator('#projectList article').first
+    card.locator('.projectMore').click()
+    card.get_by_role('menuitem', name=action).click()
+
+
+def wait_for_versions(page):
+    page.wait_for_selector('#projectList [role=menuitem]:has-text("History")', state='attached')
+
+
+# Every stored project record, its thumbnail as a size.
+RECORDS = """async()=>{
+  const db=await new Promise(r=>{const q=indexedDB.open('vb.studio.projects');q.onsuccess=()=>r(q.result)});
+  const all=await new Promise(r=>{const q=db.transaction('projects').objectStore('projects').getAll();q.onsuccess=()=>r(q.result)});
+  db.close();
+  return all.map(({thumb,...doc})=>({...doc,thumb:thumb?thumb.blob.size:null}));
+}"""
+
+
+# Copies of the only project under other names, older and without a thumbnail,
+# as an earlier version of the app left them.
+SEED = """async names=>{
+  const db=await new Promise(r=>{const q=indexedDB.open('vb.studio.projects');q.onsuccess=()=>r(q.result)});
+  const base=(await new Promise(r=>{const q=db.transaction('projects').objectStore('projects').getAll();q.onsuccess=()=>r(q.result)}))[0];
+  const tx=db.transaction('projects','readwrite');
+  names.forEach((name,i)=>{
+    const doc=structuredClone(base);
+    delete doc.thumb;
+    Object.assign(doc,{id:'seed-'+i,created:base.created+(i+1)*1000,updated:base.updated-(i+1)*3600000});
+    doc.current.name=name;
+    doc.current.prefs.mode=['orbit','ring','wave','galaxy'][i%4];
+    doc.current.prefs.theme='neon';
+    doc.history=[{...doc.current,savedAt:doc.updated,manual:true}];
+    tx.objectStore('projects').put(doc);
+  });
+  await new Promise(r=>tx.oncomplete=r);
+  db.close();
+}"""
+
+
+# How many clearly different colours a picture has, and a small copy of it.
+PICTURE = """async img=>{
+  await img.decode();
+  const c=document.createElement('canvas'); c.width=27; c.height=48;
+  const x=c.getContext('2d'); x.drawImage(img,0,0,27,48);
+  const data=x.getImageData(0,0,27,48).data, colours=new Set();
+  for(let i=0;i<data.length;i+=4) colours.add((data[i]>>4)+','+(data[i+1]>>4)+','+(data[i+2]>>4));
+  return {colours:colours.size,pixels:c.toDataURL(),width:img.naturalWidth};
+}"""
+
+
+def watching(page):
+    return tuple(page.evaluate("[document.body.classList.contains('watch'),!!document.fullscreenElement]"))
+
+
 # The whole style, custom colours included, with the director and the cuts.
 def edit_state(page):
     return page.evaluate("""async()=>{
@@ -73,7 +129,525 @@ COUNT_LOOP = """const raf=window.requestAnimationFrame.bind(window); window.__lo
     window.requestAnimationFrame=cb=>{ if(String(cb).includes('renderFrame(')) window.__loop++; return raf(cb); };"""
 
 
+# What an undo has to bring back: the state behind the video and everything the
+# panel says about it, prerendered backgrounds included.
+SNAPSHOT = """async()=>{
+  const {state}=await import('./js/state.js'), {THEMES}=await import('./js/config.js');
+  const {currentPrefs}=await import('./js/prefs.js'), {lyr}=await import('./js/lyrics.js');
+  const {sequence}=await import('./js/looks.js'), {video}=await import('./js/videobg.js');
+  const prefs=currentPrefs(), ui={};
+  delete prefs.openSections;
+  const framing={};
+  for(const p of ['bg','cover','vid']) for(const k of ['Fit','Zoom','X','Y']) framing[p+k]=state[p+k];
+  for(const el of document.querySelectorAll('#console *, #timeLabel, #lyricJump, #sceneLane button, #lyricLane button')){
+    if(el.closest('svg,#lookMenu,#smartResult,#sec-export,#direction') || el.tagName==='CANVAS') continue;
+    const name=el.id||el.closest('[id]').id+' '+(el.dataset.mode||el.dataset.theme||el.dataset.fit||el.dataset.rate||
+      el.dataset.value||el.dataset.id||'')+' '+el.tagName+[...el.parentNode.children].indexOf(el);
+    ui[name]=[el.value,el.checked,el.disabled,el.hidden,el.classList.contains('on'),el.classList.contains('warn'),
+      el.classList.contains('inert'),el.getAttribute('aria-pressed'),el.getAttribute('aria-checked'),
+      el.matches('#lookGrid *')?'':el.style.left+el.style.background,
+      el.children.length||el.matches('option')?'':el.textContent].join('|');
+  }
+  const picture=c=>c&&c.toDataURL('image/jpeg',.3);
+  const size=f=>f&&f.name+f.size;
+  return {prefs,framing,ui,title:state.title,artist:state.artist,offset:lyr.offsetMs,
+    lyrics:[lyr.plain,lyr.source,lyr.lines],cuts:sequence.cuts,custom:THEMES.custom,
+    auto:THEMES.auto.ready&&THEMES.auto,
+    on:[state.customBg,state.useCustomArt,state.videoBg,state.vidRate,video.playbackRate],
+    media:[size(state.customBgImage?.sourceFile),size(state.customArt?.sourceFile),size(video.sourceFile),!!video.src,!!state.art],
+    background:picture(state.customBgCanvas),art:picture(state.artBgCanvas)};
+}"""
+
+
+def names(page):
+    """What the two buttons would undo and redo, None for nothing."""
+    return tuple(page.evaluate("""()=>['undoBtn','redoBtn'].map(id=>{const b=document.getElementById(id);
+        return b.disabled?null:b.getAttribute('aria-label').replace(/^(Undo|Redo) /,'')})"""))
+
+
+def difference(a, b, at=''):
+    if isinstance(a, dict) and isinstance(b, dict):
+        return [d for k in a.keys() | b.keys() for d in difference(a.get(k), b.get(k), f'{at}.{k}')]
+    return [] if a == b else [(at, str(a)[:90], str(b)[:90])]
+
+
+# A second of video for the background, encoded by the browser itself.
+CLIP = """async color=>{
+  const {Muxer,ArrayBufferTarget}=await import('./js/vendor/mp4-muxer.js');
+  const target=new ArrayBufferTarget();
+  const muxer=new Muxer({target,video:{codec:'vp9',width:160,height:288},fastStart:'in-memory'});
+  const encoder=new VideoEncoder({output:(c,m)=>muxer.addVideoChunk(c,m),error:e=>{throw e}});
+  encoder.configure({codec:'vp09.00.10.08',width:160,height:288,bitrate:1e5});
+  const c=new OffscreenCanvas(160,288), x=c.getContext('2d');
+  x.fillStyle=color; x.fillRect(0,0,160,288);
+  for(let i=0;i<10;i++){
+    const frame=new VideoFrame(c,{timestamp:i*1e5,duration:1e5});
+    encoder.encode(frame); frame.close();
+  }
+  await encoder.flush();
+  muxer.finalize();
+  return [...new Uint8Array(target.buffer)];
+}"""
+
+
+def image(page, color):
+    return bytes(page.evaluate("""async color=>{
+      const c=document.createElement('canvas'); c.width=60; c.height=90; const x=c.getContext('2d');
+      x.fillStyle=color; x.fillRect(0,0,60,90); x.fillStyle='#fff'; x.fillRect(5,5,20,30);
+      const blob=await new Promise(r=>c.toBlob(r)); return [...new Uint8Array(await blob.arrayBuffer())];
+    }""", color))
+
+
 class BrowserTests(unittest.TestCase):
+    def assert_shows(self, page, expected, message=''):
+        """The snapshot, once the panel's own short timers have run."""
+        for _ in range(25):
+            found = page.evaluate(SNAPSHOT)
+            if found == expected:
+                return
+            page.wait_for_timeout(100)
+        self.fail(f'{message}: {difference(expected, found)[:6]}')
+
+    def settled(self, page):
+        page.wait_for_timeout(200)
+        return page.evaluate(SNAPSHOT)
+
+    def test_undo_every_control(self):
+        with studio() as page:
+            load_sample(page, 10)
+            page.click('#timelineToggle')
+            page.click('[data-tool=edit]')
+            page.evaluate("document.querySelectorAll('#console details').forEach(d=>{d.open=true})")
+            self.assertEqual(names(page), (None, None), 'loading a song leaves nothing to undo')
+
+            driven = {'lyrAnim'}          # through its tiles
+
+            def slider(id, value):
+                driven.add(id)
+                return lambda: page.fill('#' + id, str(value))
+
+            def toggle(id):
+                driven.add(id)
+                return lambda: page.locator(f'label:has(#{id})').click()
+
+            def select(id, value):
+                driven.add(id)
+                return lambda: page.select_option('#' + id, value)
+
+            def click(selector):
+                return lambda: page.click(selector)
+
+            def upload(id, name, mime, data):
+                def change():
+                    was = page.get_attribute('#undoBtn', 'title')
+                    page.set_input_files('#' + id, {'name': name, 'mimeType': mime, 'buffer': data})
+                    page.wait_for_function("was=>document.querySelector('#undoBtn').title!==was", arg=was)
+                return change
+
+            # A mode that also shows the field for it, uploads before what frames them.
+            red, blue = image(page, '#c03020'), image(page, '#2030c0')
+            clip = bytes(page.evaluate(CLIP, '#205030'))
+            tools = {'edit': [
+                ('Visual mode', click('[data-mode=type]')), ('Type shows', select('typeSource', 'artist')),
+                ('Show visualiser', toggle('tVisualiser')), ('Theme', click('[data-theme=custom]')),
+                ('Custom colours', slider('cc1', '#123456')), ('Custom colours', slider('ccBg', '#102030')),
+                ('Beat flash', toggle('tFlash')), ('Particles', toggle('tParticles')),
+                ('Screen shake', toggle('tShake')), ('Shake intensity', slider('shakeInt', 12)),
+                ('Beat sensitivity', slider('sens', 81)),
+                ('Trails', slider('fxTrails', 31)), ('Beat zoom', slider('fxZoom', 32)),
+                ('Glitch on beat', slider('fxGlitch', 33)), ('Vignette', slider('fxVignette', 34)),
+                ('Film grain', slider('fxGrain', 35)),
+                ('Song card', toggle('tCard')), ('Watermark', toggle('tWm')),
+                ('Watermark text', slider('wmInput', '@me')),
+                ('Album-art background', toggle('tArtBg')), ('Background darkness', slider('bgDark', 77)),
+                ('Background image', upload('bgInput', 'red.png', 'image/png', red)),
+                ('Background zoom', slider('bgZoom', 180)), ('Background position', slider('bgX', 40)),
+                ('Background position', slider('bgY', -30)), ('Background fit', click('#bgFitSeg [data-fit=contain]')),
+                ('Reset framing', click('#bgFrameReset')), ('Background zoom', slider('bgZoom', 150)),
+                ('Background image', upload('bgInput', 'blue.png', 'image/png', blue)),
+                ('Custom background', toggle('tCustomBg')),
+                ('Cover art', upload('coverInput', 'red.png', 'image/png', red)),
+                ('Cover zoom', slider('coverZoom', 170)), ('Cover position', slider('coverX', 20)),
+                ('Cover position', slider('coverY', 25)), ('Cover fit', click('#coverFitSeg [data-fit=contain]')),
+                ('Theme', click('[data-theme=auto]')),
+                ('Cover art', upload('coverInput', 'blue.png', 'image/png', blue)),
+                ('Theme', click('[data-theme=custom]')), ('Custom colours', click('#ccFromArt')),
+                ('Custom cover', toggle('tCoverArt')),
+                ('Background video', upload('vidInput', 'clip.mp4', 'video/mp4', clip)),
+                ('Video zoom', slider('vidZoom', 140)), ('Video position', slider('vidX', 10)),
+                ('Video position', slider('vidY', 15)), ('Video fit', click('#vidFitSeg [data-fit=contain]')),
+                ('Video speed', click('#vidRateSeg [data-rate="0.5"]')), ('Video background', toggle('tVideoBg')),
+            ], 'lyrics': [
+                ('Show lyrics', toggle('tLyrics')), ('Sync offset', slider('lyrOff', 450)),
+                ('Lyric animation', click('#sec-lyrics [data-value=roll]')),
+                ('Word timing method', click('#estModeSeg [data-mode=syllables]')),
+                ('Font', select('lyrFont', 'serif')), ('Lyrics size', slider('lyrSize', 90)),
+                ('Lyrics height', slider('lyrPos', 20)), ('Lyrics outline', slider('lyrOutline', 10)),
+                ('Lyrics colour', slider('lyrColor', '#ff8800')), ('Match theme accent', toggle('tLyrThemeColor')),
+                ('All caps', toggle('tLyrCaps')),
+            ], 'track': [('Title', slider('titleInput', 'Renamed')), ('Artist', slider('artistInput', 'Someone'))],
+                'style': [('Director', toggle('director')),
+                          ('Style Crystal', click('[data-id="builtin:Crystal"] .lookPick'))]}
+            history = []
+            for tool, controls in tools.items():
+                page.click(f'button[data-tool={tool}]')
+                before = self.settled(page)
+                for name, change in controls:
+                    change()
+                    self.assertEqual(names(page), (name, None))
+                    after = self.settled(page)
+                    self.assertNotEqual(before, after, name)
+                    page.click('#undoBtn')
+                    self.assertEqual(names(page)[1], name)
+                    self.assertEqual(page.inner_text('#undoNotice'), 'Undone: ' + name)
+                    self.assert_shows(page, before, 'undo ' + name)
+                    page.click('#redoBtn')
+                    self.assert_shows(page, after, 'redo ' + name)
+                    history.append((name, after))
+                    before = after
+            controls = page.evaluate("""()=>[...document.querySelectorAll('#console input,#console select')]
+                .filter(e=>!e.closest('#sec-export') && e.type!=='file').map(e=>e.id)""")
+            self.assertEqual(set(controls) - driven, {
+                'saveName', 'styleFilter', 'tSafe',     # not part of the video
+                'transition',                           # test_undo_mixed_order
+                'cc0', 'cc2',                           # wired like cc1
+            }, 'a new control needs a line in this test')
+
+            # All the way back in one go, and forward again.
+            for _ in history:
+                page.keyboard.press('Control+z')
+            self.assertEqual(names(page)[0], None)
+            page.evaluate("async()=>{const {redo}=await import('./js/history.js'); for(let i=0;i<99;i++) redo()}")
+            page.click('button[data-tool=style]')
+            self.assert_shows(page, history[-1][1], 'everything redone')
+
+    def test_undo_bursts_and_shortcuts(self):
+        with studio() as page:
+            # Before a song as well.
+            page.get_by_role('button', name='Pulse', exact=True).click()
+            self.assertEqual(names(page), ('Style Pulse', None))
+            page.keyboard.press('Control+z')
+            self.assertEqual(app_state(page)['mode'], 'bars')
+            load_sample(page, 10)
+            self.assertEqual(names(page), (None, None), 'a song starts its own history')
+            state = lambda key: page.evaluate("async k=>(await import('./js/state.js')).state[k]", key)
+            page.click('#timelineToggle')
+            page.click('[data-tool=edit]')
+            page.evaluate("document.querySelectorAll('#console details').forEach(d=>{d.open=true})")
+
+            # One drag, rest included, is one step. The next drag is the next.
+            grain = page.locator('#fxGrain')
+            grain.scroll_into_view_if_needed()
+
+            def drag(*stops):
+                box = grain.bounding_box()
+                at = lambda f: (box['x'] + box['width'] * f, box['y'] + box['height'] / 2)
+                page.mouse.move(*at(stops[0]))
+                page.mouse.down()
+                for f in stops[1:]:
+                    page.mouse.move(*at(f), steps=4)
+                    page.wait_for_timeout(120)
+                page.wait_for_timeout(1100)
+                page.mouse.move(*at(stops[-1] + .02))
+                page.mouse.up()
+            drag(.1, .3, .5)
+            first = state('fxGrain')
+            drag(.5, .8)
+            self.assertNotEqual(state('fxGrain'), first)
+            # The focused slider doesn't keep the shortcut to itself.
+            self.assertEqual(page.evaluate('document.activeElement.id'), 'fxGrain')
+            page.keyboard.press('Control+z')
+            self.assertEqual(state('fxGrain'), first)
+            page.keyboard.press('Control+z')
+            self.assertEqual((state('fxGrain'), names(page)), (0, (None, 'Film grain')))
+            page.keyboard.press('Control+Shift+z')
+            page.keyboard.press('Control+y')
+            self.assertGreater(state('fxGrain'), first)
+            page.keyboard.press('Control+z')
+
+            # Away and back again is nothing, and keeps what could be redone.
+            page.evaluate("""v=>{const e=document.querySelector('#fxGrain'), set=x=>{e.value=x;
+                e.dispatchEvent(new Event('input',{bubbles:true}))}; set(90); set(v);
+                e.dispatchEvent(new Event('change',{bubbles:true}))}""", first)
+            self.assertEqual(names(page), ('Film grain', 'Film grain'))
+            # A new edit does not.
+            page.locator('label:has(#tFlash)').click()
+            self.assertEqual(names(page), ('Beat flash', None))
+            page.locator('#tFlash').focus()
+            page.keyboard.press('Control+z')
+            self.assertEqual(state('flash'), True)
+
+            # Quick repeats of a key are one step, another key is another.
+            page.evaluate('document.activeElement.blur()')
+            modes = [state('mode')]
+            for _ in range(3):
+                page.keyboard.press('m')
+            page.keyboard.press('t')
+            page.keyboard.press('l')
+            page.keyboard.press(']')
+            page.keyboard.press(']')
+            self.assertEqual(names(page)[0], 'Sync offset')
+            self.assertEqual(page.input_value('#lyrOff'), '200')
+            for name in ('Sync offset', 'Show lyrics', 'Theme', 'Visual mode'):
+                page.keyboard.press('Control+z')
+                self.assertEqual(names(page)[1], name)
+            self.assertEqual([state('mode')], modes)
+            self.assertEqual(page.input_value('#lyrOff'), '0')
+            page.keyboard.press('m')
+            page.wait_for_timeout(900)
+            page.keyboard.press('m')
+            page.keyboard.press('Control+z')
+            self.assertEqual(names(page), ('Visual mode', 'Visual mode'))
+
+            # Typing: a burst is a step, and the field keeps its own undo.
+            page.click('[data-tool=track]')
+            page.click('#trackInfo summary') if not page.is_visible('#titleInput') else None
+            title = page.input_value('#titleInput')
+            page.fill('#titleInput', '')
+            page.locator('#titleInput').press_sequentially('Night')
+            page.keyboard.press('Control+z')
+            self.assertEqual(state('theme'), 'studio')
+            self.assertEqual(page.input_value('#titleInput'), state('title'))
+            self.assertEqual(page.inner_text('#undoNotice'), 'Undone: Visual mode', 'not ours')
+            page.fill('#titleInput', 'Night')
+            page.click('#undoBtn')
+            self.assertEqual((page.input_value('#titleInput'), state('title')), (title, title))
+
+            # It stands down under dialogs, the editor and while recording.
+            page.click('#redoBtn')
+            top = names(page)
+            for opened, close in (('#compareBtn', '#closeCompare'), ('#lyrEditBtn', '#lyrEdClose')):
+                page.click('[data-tool=lyrics]' if 'lyr' in opened else '[data-tool=style]')
+                page.click(opened)
+                page.wait_for_function("document.querySelector('#undoBtn').disabled")
+                page.keyboard.press('Control+z')
+                page.click(close)
+                page.wait_for_function("!document.querySelector('#undoBtn').disabled")
+                self.assertEqual(names(page), top)
+            page.click('#openExport')
+            page.click('#recBtn')
+            page.wait_for_function("document.querySelector('#undoBtn').disabled")
+            page.keyboard.press('Control+z')
+            self.assertEqual(state('title'), 'Night')
+            with page.expect_download():
+                page.click('#recBtn')
+            page.wait_for_function("!document.querySelector('#undoBtn').disabled")
+
+            # Not part of the edit.
+            page.click('[data-fps="60"]')
+            page.click('[data-space=quick]')
+            page.fill('#projectName', 'Named')
+            page.keyboard.press('Enter')
+            self.assertEqual(names(page), top)
+            for width in (375, 320):
+                page.set_viewport_size({'width': width, 'height': 750})
+                self.assertLessEqual(page.evaluate("document.querySelector('#studioBar').scrollWidth"), width)
+            page.click('#undoBtn')
+            self.assertEqual(state('title'), title)
+
+    def test_undo_mixed_order(self):
+        with studio() as page:
+            load_sample(page, 10)
+            page.click('#timelineToggle')
+            shots = [self.settled(page)]
+            page.click('[data-tool=lyrics]')
+
+            def step(change):
+                change()
+                shots.append(self.settled(page))
+
+            step(lambda: page.fill('#lyrOff', '300'))
+            page.click('[data-tool=style]')
+            step(lambda: page.click('#addCut'))
+            step(lambda: page.click('#cutSettings [data-value=roll]'))
+            step(lambda: page.get_by_role('button', name='Silk', exact=True).click())
+            page.locator('#lyricLane button').first.click()
+            step(lambda: page.click('#lineLater'))
+            step(lambda: page.locator('#sceneLane button').nth(1).press('ArrowLeft'))
+            page.click('[data-tool=style]')
+            step(lambda: (page.click('#smartCreate'), use_idea(page, 1)))
+            self.assertTrue(page.is_visible('#smartUndo'))
+            page.keyboard.press('v')
+            self.assertFalse(page.is_visible('#smartUndo'), 'only while Smart Create is the latest step')
+            page.keyboard.press('Control+z')
+            self.assertTrue(page.is_visible('#smartUndo'))
+            order = ['Smart Create', 'Move cut', 'Move line', 'Change scene', 'Transition', 'Add cut', 'Sync offset']
+
+            # The panel also describes the scene at the playhead, so that stays put.
+            def strip(shot):
+                return {key: shot[key] for key in ('prefs', 'offset', 'lyrics', 'cuts', 'title')}
+            for i, name in enumerate(order):
+                self.assertEqual(names(page)[0], name)
+                page.click(['#undoBtn', '#undoCut'][i % 2] if i else '#smartUndo')
+                self.assertEqual(difference(strip(page.evaluate(SNAPSHOT)), strip(shots[-2 - i])), [], name)
+            stored = "Object.entries(localStorage).filter(([k])=>k.startsWith('vb.cuts')).map(([,v])=>v)"
+            self.assertEqual(page.evaluate(stored), ['[]'])
+            self.assertEqual(page.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('vb.sync'))"), [],
+                             'an undone edit is not kept for the next load')
+            for i in range(len(order)):
+                page.click(['#redoBtn', '#redoCut'][i % 2])
+                self.assertEqual(difference(strip(page.evaluate(SNAPSHOT)), strip(shots[i + 1])), [])
+
+            # Compare's Use is a step like any other.
+            page.locator('#sceneLane button').first.click()
+            page.click('#compareBtn')
+            page.select_option('#compareB', 'builtin:Pulse')
+            page.click('#useB')
+            self.assertEqual(names(page), ('Style Pulse', None))
+            page.click('#undoBtn')
+            self.assertEqual(app_state(page)['mode'], shots[-1]['prefs']['mode'])
+
+            # No more than a hundred steps, the oldest go first.
+            page.evaluate("""()=>{const e=document.querySelector('#fxGrain');
+              for(let i=0;i<130;i++){ e.value=1+i%90; for(const t of ['input','change'])
+                e.dispatchEvent(new Event(t,{bubbles:true})); }}""")
+            count = 0
+            while names(page)[0] and count < 200:
+                page.evaluate("async()=>(await import('./js/history.js')).undo()")
+                count += 1
+            self.assertEqual(count, 100)
+
+    def test_undo_lyrics(self):
+        lines = lambda page: page.evaluate("async()=>(await import('./js/lyrics.js')).lyr.lines")
+        with studio() as page:
+            page.set_input_files('#fileInput', ROOT / 'demo/track.wav')
+            page.wait_for_selector('#player.loaded')
+            page.evaluate("async()=>{(await import('./js/audio.js')).audio.pause()}")
+            page.wait_for_timeout(300)
+            self.assertEqual(names(page), (None, None))
+            page.click('#timelineToggle')
+            page.click('[data-tool=lyrics]')
+            page.wait_for_selector('#lyrStatus.warn')      # the network is blocked
+            blank, offline = self.settled(page), page.inner_text('#lyrStatus')
+            page.click('#lrcPasteBtn')
+            page.fill('#lrcPasteArea', '[00:02.00] First words here\n[00:06.00] Second words here')
+            page.click('#lrcApplyBtn')
+            self.assertEqual(names(page), ('Load lyrics', None))
+            pasted = lines(page)
+
+            # The audio pass lands later, in the step it belongs to.
+            page.evaluate("document.querySelector('#lyrEstimateBtn').click()")
+            page.wait_for_function("document.querySelector('#lyrEstimateBtn').textContent.startsWith('Re-est')")
+            timed = lines(page)
+            self.assertTrue(timed[0]['wordsEst'])
+            self.assertEqual(names(page), ('Word timings', None))
+            page.keyboard.press('Control+z')
+            self.assertEqual(lines(page), pasted)
+            page.keyboard.press('Control+y')
+            self.assertEqual(lines(page), timed)
+            # Undone while still listening: it has nothing left to refine.
+            page.evaluate("""async()=>{
+              const {clearOnsetCache}=await import('./js/onsets.js'); clearOnsetCache();
+              const {undo}=await import('./js/history.js');
+              undo(); document.querySelector('#lyrEstimateBtn').click(); undo();}""")
+            page.wait_for_function("!document.querySelector('#lyrEstimateBtn').textContent.startsWith('Analysing')")
+            page.wait_for_timeout(200)
+            self.assertEqual((lines(page), names(page)), (pasted, ('Load lyrics', 'Word timings')))
+
+            # A session in the editor is one step, however many taps; none is none.
+            page.click('#lyrEditBtn')
+            page.click('#lyrEdGrain [data-grain=word]')
+            page.click('#lyrEdClose')
+            self.assertEqual(names(page), ('Load lyrics', 'Word timings'))
+            page.click('#lyrEditBtn')
+            page.click('#lyrEdGrain [data-grain=line]')
+            page.locator('.led-text').first.fill('Changed words')
+            page.locator('.led-row').nth(1).locator('.led-nudge button').last.click()
+            page.click('#lyrEdAdd')
+            page.click('#lyrEdClose')
+            edited = lines(page)
+            self.assertEqual(names(page), ('Edit lyrics', None))
+            self.assertEqual(len(edited), 3)
+            page.keyboard.press('Control+z')
+            self.assertEqual([[l['text'], l['time']] for l in lines(page)],
+                             [[l['text'], l['time']] for l in pasted])
+            page.keyboard.press('Control+z')
+            self.assert_shows(page, {**blank, 'ui': page.evaluate(SNAPSHOT)['ui']}, 'no lyrics again')
+            self.assertEqual(page.inner_text('#lyrStatus'), offline)
+            page.keyboard.press('Control+y')
+            page.keyboard.press('Control+y')
+            self.assertEqual([l['text'] for l in lines(page)], [l['text'] for l in edited])
+
+            # Lyrics that arrive by themselves are not a step. Older ones let go
+            # of the lyrics they knew and keep everything else.
+            page.keyboard.press('Control+z')
+            page.keyboard.press('v')
+            page.evaluate("""async()=>{
+              const {applyRecord}=await import('./js/lyrics.js');
+              await applyRecord({syncedLyrics:'[00:01.00] Found line\\n[00:03.00] Another'},true)}""")
+            self.assertEqual(names(page), ('Show visualiser', None))
+            page.keyboard.press('Control+z')
+            self.assertEqual(names(page), (None, 'Show visualiser'))
+            self.assertEqual(lines(page)[0]['text'], 'Found line')
+            # One picked by hand is.
+            page.evaluate("""async()=>{
+              const {applyRecord}=await import('./js/lyrics.js');
+              await applyRecord({syncedLyrics:'[00:01.00] Picked line'})}""")
+            self.assertEqual(names(page), ('Load lyrics', None))
+            page.keyboard.press('Control+z')
+            self.assertEqual(lines(page)[0]['text'], 'Found line')
+
+            page.set_input_files('#fileInput', ROOT / 'demo/track.wav')
+            page.wait_for_function("document.querySelector('#redoBtn').disabled")
+            page.wait_for_timeout(300)
+            self.assertEqual(names(page), (None, None), 'another song starts over')
+
+    def test_undo_media_in_project(self):
+        with studio() as page:
+            load_sample(page, 10)
+            page.click('#timelineToggle')
+            page.click('[data-tool=edit]')
+            for name, color in (('red.png', '#c03020'), ('blue.png', '#2030c0')):
+                page.set_input_files('#bgInput', {'name': name, 'mimeType': 'image/png', 'buffer': image(page, color)})
+                page.wait_for_function("""async n=>(await import('./js/state.js')).state.customBgImage?.sourceFile.name===n""", arg=name)
+            clip = bytes(page.evaluate(CLIP, '#205030'))
+            page.set_input_files('#vidInput', {'name': 'clip.mp4', 'mimeType': 'video/mp4', 'buffer': clip})
+            page.wait_for_function("document.querySelector('#tVideoBg').checked")
+
+            # A file that won't decode leaves the video that was there.
+            page.set_input_files('#vidInput', {'name': 'bad.webm', 'mimeType': 'video/webm', 'buffer': b'nothing'})
+            page.wait_for_selector('#vidStatus.warn', state='attached')
+            page.wait_for_function("async()=>(await import('./js/videobg.js')).videoReady()")
+            self.assertEqual(names(page)[0], 'Background video')
+            self.assertIn('bad.webm', page.text_content('#vidStatus'))
+
+            media = """async()=>{
+              const {state}=await import('./js/state.js'), {video}=await import('./js/videobg.js');
+              return [state.customBgImage?.sourceFile.name??null,video.sourceFile?.name??null,state.videoBg]}"""
+
+            def reopened():
+                # The save is debounced, and drops media the project no longer uses.
+                page.wait_for_timeout(700)
+                page.wait_for_selector('#saveState:has-text("Saved locally")', state='attached')
+                page.reload()
+                if 'project=' not in page.url:
+                    page.click('#resumeProject')
+                page.wait_for_selector('#player.loaded')
+                page.wait_for_timeout(300)
+                self.assertEqual(names(page), (None, None))
+                return page.evaluate(media)
+            page.wait_for_timeout(700)
+            page.click('#undoBtn')
+            page.click('#undoBtn')
+            self.assertEqual(page.evaluate(media), ['red.png', None, False])
+            page.wait_for_timeout(700)
+            page.click('#redoBtn')
+            page.click('#redoBtn')
+            self.assertEqual(page.evaluate(media), ['blue.png', 'clip.mp4', True])
+            page.wait_for_function("async()=>(await import('./js/videobg.js')).videoReady()")
+            page.wait_for_timeout(700)
+            page.click('#undoBtn')
+            page.click('#undoBtn')
+            self.assertEqual(reopened(), ['red.png', None, False])
+
+            # The stored picture is gone from the project, then wanted again.
+            page.set_input_files('#bgInput', {'name': 'new.png', 'mimeType': 'image/png',
+                                              'buffer': image(page, '#20c030')})
+            page.wait_for_function("!document.querySelector('#undoBtn').disabled")
+            page.wait_for_timeout(700)
+            page.click('#undoBtn')
+            self.assertEqual(reopened(), ['red.png', None, False])
+
     def assert_one_loop(self, page):
         page.wait_for_timeout(100)
         requests = page.evaluate("""()=>new Promise(done=>{
@@ -241,9 +815,9 @@ class BrowserTests(unittest.TestCase):
                 page.wait_for_selector('#smartUndo')
                 page.click('#projectsBtn')
                 page.click('#saveVersion')
-                page.wait_for_selector('#projectList button:has-text("History")')
+                wait_for_versions(page)
                 with page.expect_download() as download:
-                    page.click('button:has-text("Export .vbproject")')
+                    project_action(page, 'Export .vbproject')
                 self.assertEqual(download.value.suggested_filename, 'Nočné mesto.vbproject')
                 data = download.value.path().read_bytes()
                 page.close()
@@ -253,7 +827,7 @@ class BrowserTests(unittest.TestCase):
                 page.route('https://**/*', lambda route: route.abort())
                 page.goto(origin + '/?demo=0')
                 page.click('#projectsBtn')
-                page.wait_for_selector('#projectList p')
+                page.wait_for_selector('#projectList .projectEmpty')
 
                 def upload(payload):
                     page.set_input_files('#projectFile', {'name': 'backup.vbproject',
@@ -268,7 +842,7 @@ class BrowserTests(unittest.TestCase):
                 self.assertGreater(page.locator('#sceneLane button').count(), 1)
                 self.assertGreater(page.locator('#lyricLane button').count(), 0)
                 page.click('#projectsBtn')
-                page.wait_for_selector('#projectList button:has-text("History")')
+                wait_for_versions(page)
                 upload(data)
                 page.wait_for_function("document.querySelector('#projectName').value.endsWith('imported')")
                 page.wait_for_selector('#player.loaded')
@@ -300,7 +874,7 @@ class BrowserTests(unittest.TestCase):
                 }""")
                 page.click('#projectsBtn')
                 page.click('#saveVersion')
-                page.wait_for_selector('#projectList button:has-text("History")')
+                wait_for_versions(page)
                 page.click('#closeProjects')
                 page.fill('#projectName', 'Revised')
                 page.wait_for_selector('#saveState:has-text("Saved locally")')
@@ -316,7 +890,7 @@ class BrowserTests(unittest.TestCase):
                 position = page.evaluate("async()=> (await import('./js/audio.js')).audio.currentTime")
                 self.assertAlmostEqual(position, 12.96, delta=0.02)
                 page.click('#projectsBtn')
-                page.click('#projectList button:has-text("History")')
+                project_action(page, 'History')
                 page.click('button:has-text("Restore as copy")')
                 page.wait_for_function("document.querySelector('#projectName').value.startsWith('Original')")
                 page.wait_for_selector('#player.loaded')
@@ -433,9 +1007,12 @@ class BrowserTests(unittest.TestCase):
                 self.assertFalse(page.is_visible('#sceneLane'))
                 self.assertEqual(page.locator('#trackContent').evaluate('el=>el.style.width'), '100%')
                 self.assertIn('Crystal', page.inner_text('#activeLook'))
+                page.click('[data-tool=export]')
                 page.click('#cleanBtn')
                 page.wait_for_selector('body.clean')
+                self.assertFalse(page.is_visible('#watchBar'), 'clean screen has no controls')
                 page.keyboard.press('Escape')
+                page.click('[data-tool=style]')
                 page.click('[data-space=studio]')
                 self.assertEqual(page.locator('#sceneLane button').count(), 2)
                 self.assertTrue(page.is_visible('#lyricLane button'))
@@ -553,13 +1130,311 @@ class BrowserTests(unittest.TestCase):
             page.wait_for_selector('#sceneLane button:nth-child(2)', state='attached')
             self.assertEqual(app_state(page)['cuts'], [cut])
             page.click('#projectsBtn')
-            page.wait_for_selector('#projectList button:has-text("Export .vbproject")')
+            page.wait_for_selector('#projectList article')
             with page.expect_download() as download:
-                page.click('button:has-text("Export .vbproject")')
+                project_action(page, 'Export .vbproject')
             page.set_input_files('#projectFile', download.value.path())
             page.wait_for_function("document.querySelector('#projectName').value.endsWith('imported')")
             page.wait_for_selector('#sceneLane button:nth-child(2)', state='attached')
             self.assertEqual(app_state(page)['cuts'], [cut])
+
+    def test_project_thumbnails(self):
+        with studio() as page:
+            load_sample(page, 10)
+            thumb = page.locator('#projectList article.current .thumb img')
+
+            def shown():
+                page.click('#projectsBtn')
+                thumb.wait_for()
+                return thumb.evaluate(PICTURE)
+
+            def closed():
+                page.click('#closeProjects')
+                page.wait_for_selector('#projectsDialog', state='hidden')
+
+            # Made by saving, beside the record and not in the edit.
+            for _ in range(60):
+                record = page.evaluate(RECORDS)[0]
+                if record['thumb']:
+                    break
+                page.wait_for_timeout(100)
+            self.assertGreater(record['thumb'], 500)
+            self.assertNotIn('thumb', record['current'])
+            first = shown()
+            self.assertEqual(first['width'], 270)
+            self.assertGreater(first['colours'], 8, 'not blank')
+            closed()
+
+            page.get_by_role('button', name='Particle Galaxy', exact=True).click()
+            page.click('#projectsBtn')
+            was = first['pixels']
+            for _ in range(60):
+                thumb.wait_for()
+                second = thumb.evaluate(PICTURE)
+                if second['pixels'] != was:
+                    break
+                page.wait_for_timeout(100)
+            self.assertNotEqual(second['pixels'], was, 'another look, another picture')
+            self.assertGreater(second['colours'], 8)
+            closed()
+            revision = page.evaluate(RECORDS)[0]['rev']
+
+            # A backup carries no thumbnail.
+            page.click('#projectsBtn')
+            with page.expect_download() as download:
+                project_action(page, 'Export .vbproject')
+            data = download.value.path().read_bytes()
+            manifest = data[12:12 + int.from_bytes(data[4:8], 'little')]
+            self.assertNotIn(b'"thumb"', manifest)
+            closed()
+
+            # Old records have none: drawn from the stored style, and the open
+            # project stays as it was.
+            page.evaluate(SEED, ['Old one'])
+            before = self.settled(page)
+            page.click('#projectsBtn')
+            old = page.locator('#projectList article[data-id=seed-0] .thumb img')
+            old.wait_for()
+            drawn = old.evaluate(PICTURE)
+            self.assertGreater(drawn['colours'], 8)
+            self.assertNotEqual(drawn['pixels'], second['pixels'])
+            page.wait_for_timeout(200)
+            records = {r['id']: r for r in page.evaluate(RECORDS)}
+            self.assertGreater(records['seed-0']['thumb'], 500)
+            self.assertEqual(records['seed-0']['rev'], revision)
+            closed()
+            self.assert_shows(page, before, 'drawing another project changed the open one')
+
+            page.wait_for_selector('#saveState:has-text("Saved locally")', state='attached')
+            page.goto(page.url.split('&project')[0].split('?')[0] + '?demo=0')
+            page.wait_for_selector('#resumeProject img')
+            self.assertIn('Resume · ', page.inner_text('#resumeProject'))
+
+    def test_project_gallery(self):
+        with studio() as page:
+            page.click('#projectsBtn')
+            page.wait_for_selector('.projectEmpty')
+            page.click('#closeProjects')
+            load_sample(page, 10)
+            page.wait_for_selector('#saveState:has-text("Saved locally")', state='attached')
+            page.fill('#projectName', 'Mine')
+            page.keyboard.press('Enter')
+            cards = page.locator('#projectList article:visible')
+            names = lambda: page.locator('#projectList article:visible h3').all_inner_texts()
+            card = lambda name: page.locator('#projectList article', has=page.locator(f'h3:text-is("{name}")'))
+            stored = lambda: sorted(r['current']['name'] for r in page.evaluate(RECORDS))
+
+            page.click('#projectsBtn')
+            self.assertFalse(page.is_visible('#projectFilters'), 'a few need no search')
+            page.click('#closeProjects')
+            page.evaluate(SEED, ['Zulu', 'Alpha', 'Nočné mesto', 'Delta', 'Echo', 'Bravo'])
+            page.click('#projectsBtn')
+            page.wait_for_selector('#projectFilters')
+            self.assertEqual(names()[:3], ['Mine', 'Zulu', 'Alpha'])
+            page.select_option('#projectSort', 'name')
+            self.assertEqual(names(), ['Alpha', 'Bravo', 'Delta', 'Echo', 'Mine', 'Nočné mesto', 'Zulu'])
+            page.select_option('#projectSort', 'created')
+            self.assertEqual(names()[:2], ['Bravo', 'Echo'])
+            page.fill('#projectSearch', 'nocne')
+            self.assertEqual(names(), ['Nočné mesto'])
+            page.fill('#projectSearch', 'nothing like it')
+            self.assertEqual(cards.count(), 0)
+            self.assertTrue(page.is_visible('#projectNone'))
+            page.fill('#projectSearch', '')
+            self.assertEqual(cards.count(), 7)
+
+            # The menu from the keyboard, Escape closes it and not the dialog.
+            more = card('Alpha').locator('.projectMore')
+            more.focus()
+            page.keyboard.press('Enter')
+            self.assertEqual(page.evaluate('document.activeElement.textContent'), 'Rename')
+            page.keyboard.press('ArrowDown')
+            self.assertEqual(page.evaluate('document.activeElement.textContent'), 'Duplicate')
+            page.keyboard.press('Escape')
+            self.assertEqual(more.get_attribute('aria-expanded'), 'false')
+            self.assertTrue(page.is_visible('#projectsDialog'))
+
+            project_action(page, 'Rename', card('Alpha'))
+            page.fill('.projectRename', 'Gamma')
+            page.keyboard.press('Escape')
+            self.assertEqual(card('Alpha').count(), 1)
+            project_action(page, 'Rename', card('Alpha'))
+            page.fill('.projectRename', 'Gamma')
+            page.keyboard.press('Enter')
+            card('Gamma').wait_for()
+            self.assertIn('Gamma', stored())
+            self.assertNotIn('Alpha', stored())
+            project_action(page, 'Rename', card('Mine'))
+            page.fill('.projectRename', 'Mine too')
+            page.keyboard.press('Enter')
+            card('Mine too').wait_for()
+            self.assertEqual(page.input_value('#projectName'), 'Mine too')
+            self.assertIn('Mine too', stored())
+            card('Mine too').locator('.projectMore').click()
+            self.assertTrue(card('Mine too').get_by_role('menuitem', name='Delete').is_disabled())
+            page.keyboard.press('Escape')
+
+            # A change made elsewhere wins over a stale card.
+            page.evaluate("""async()=>{
+              const db=await new Promise(r=>{const q=indexedDB.open('vb.studio.projects');q.onsuccess=()=>r(q.result)});
+              const tx=db.transaction('projects','readwrite'), store=tx.objectStore('projects');
+              store.get('seed-0').onsuccess=e=>store.put({...e.target.result,rev:e.target.result.rev+1});
+              await new Promise(r=>tx.oncomplete=r); db.close();
+            }""")
+            project_action(page, 'Rename', card('Zulu'))
+            page.fill('.projectRename', 'Stale')
+            page.keyboard.press('Enter')
+            page.wait_for_selector('#libraryStatus:has-text("Project changed")')
+            self.assertNotIn('Stale', stored())
+            page.click('#closeProjects')
+            page.click('#projectsBtn')
+
+            project_action(page, 'Delete', card('Delta'))
+            self.assertEqual(page.evaluate('document.activeElement.textContent'), 'Cancel')
+            page.click('.projectConfirm button:has-text("Cancel")')
+            self.assertEqual(page.locator('.projectConfirm').count(), 0)
+            project_action(page, 'Delete', card('Delta'))
+            page.keyboard.press('Escape')
+            self.assertEqual(page.locator('.projectConfirm').count(), 0)
+            self.assertTrue(page.is_visible('#projectsDialog'))
+            self.assertIn('Delta', stored())
+            project_action(page, 'Delete', card('Delta'))
+            page.click('.projectConfirm button:has-text("Delete")')
+            page.wait_for_function("document.querySelectorAll('#projectList article').length===6")
+            self.assertNotIn('Delta', stored())
+            self.assertFalse(page.is_visible('#projectFilters'))
+
+            project_action(page, 'History', card('Echo'))
+            self.assertEqual(page.locator('.versions li').count(), 1)
+            page.keyboard.press('Escape')
+            self.assertEqual(cards.count(), 6)
+            project_action(page, 'History', card('Echo'))
+            page.click('#historyBack')
+            self.assertEqual(cards.count(), 6)
+            for width in (1024, 375, 320):
+                page.set_viewport_size({'width': width, 'height': 700})
+                self.assertLessEqual(page.evaluate('document.body.scrollWidth'), width)
+                self.assertTrue(page.evaluate(
+                    "(d=>d.scrollWidth<=d.clientWidth)(document.querySelector('#projectsDialog'))"), width)
+
+    def test_full_screen(self):
+        with studio() as page:
+            state = lambda: page.evaluate("async()=>{const {audio}=await import('./js/audio.js'); return [audio.currentTime,audio.paused]}")
+            left = lambda: page.wait_for_function(
+                "!document.body.classList.contains('watch') && !document.fullscreenElement")
+            entered = lambda: page.wait_for_function(
+                "document.body.classList.contains('watch') && !!document.fullscreenElement")
+
+            # Without a song: the picture and the way out.
+            page.keyboard.press('f')
+            entered()
+            self.assertTrue(page.is_visible('#watchExit'))
+            self.assertFalse(page.is_visible('#watchControls'))
+            page.keyboard.press('Space')
+            page.keyboard.press('f')
+            left()
+
+            load_sample(page, 10)
+            page.click('#fullscreenBtn')
+            entered()
+            self.assertTrue(page.is_visible('#watchControls'))
+            self.assertTrue(page.evaluate("document.querySelector('#console').inert"))
+            box = page.locator('#phone').bounding_box()
+            height = page.evaluate('innerHeight')
+            self.assertAlmostEqual(box['height'], height, delta=1)
+            self.assertAlmostEqual(box['width'], height * 9 / 16, delta=1)
+            self.assertEqual(page.locator('#watchBar canvas').count(), 0)
+            page.wait_for_selector('#watchMarks i', state='attached')
+            page.keyboard.press('ArrowRight')
+            self.assertAlmostEqual(state()[0], 15, delta=.3)
+            page.keyboard.press('ArrowLeft')
+            page.keyboard.press('ArrowLeft')
+            self.assertAlmostEqual(state()[0], 5, delta=.3)
+            page.keyboard.press('Space')
+            page.wait_for_function("document.querySelector('#watchPlay').getAttribute('aria-label')==='Pause'")
+            page.keyboard.press('Space')
+            self.assertTrue(state()[1])
+            page.fill('#watchSeek', '50000')
+            self.assertAlmostEqual(state()[0], page.evaluate(
+                "async()=>(await import('./js/audio.js')).audio.duration/2"), delta=.3)
+            page.click('#watchPlay')
+            self.assertFalse(state()[1])
+            page.click('#watchPlay')
+
+            # Controls fade when left alone and come back.
+            page.mouse.move(100, 100)
+            page.wait_for_selector('#stage.idle', timeout=8000)
+            page.wait_for_function("getComputedStyle(document.querySelector('#watchControls')).opacity==='0'")
+            page.mouse.move(120, 120)
+            page.wait_for_selector('#stage:not(.idle)')
+
+            page.click('#watchExit')
+            left()
+            self.assertEqual(page.evaluate('document.activeElement.id'), 'fullscreenBtn')
+            self.assertFalse(page.evaluate("document.querySelector('#console').inert"))
+            self.assertFalse(page.is_visible('#watchBar'))
+
+            # F, Escape, the browser's own exit and a dialog all lead out.
+            for leave in (lambda: page.keyboard.press('f'), lambda: page.keyboard.press('Escape'),
+                          lambda: page.evaluate('document.exitFullscreen()'),
+                          lambda: page.evaluate("document.querySelector('#compareDialog').showModal()")):
+                page.keyboard.press('f')
+                entered()
+                leave()
+                left()
+            page.evaluate("document.querySelector('#compareDialog').close()")
+
+            # Refused, then not there at all: the page does it, scroll kept.
+            page.set_viewport_size({'width': 375, 'height': 560})
+            page.click('[data-tool=export]')
+            for api in ("()=>Promise.reject(new TypeError('no'))", 'undefined'):
+                page.evaluate(f"""()=>{{ document.querySelector('#stage').requestFullscreen={api};
+                    document.querySelector('#stage').webkitRequestFullscreen=undefined; }}""")
+                scrolled = page.evaluate("""()=>{const a=document.querySelector('#app');
+                    a.scrollTop=40; return a.scrollTop}""")
+                page.keyboard.press('f')
+                page.wait_for_selector('body.watch')
+                self.assertEqual(watching(page), (True, False))
+                box = page.locator('#phone').bounding_box()
+                self.assertAlmostEqual(box['width'], 315, delta=1)
+                self.assertLessEqual(page.evaluate('document.body.scrollWidth'), 375)
+                page.keyboard.press('Escape')
+                left()
+                self.assertEqual(page.evaluate("document.querySelector('#app').scrollTop"), scrolled)
+
+            # Clean screen is its own thing, with nothing over the picture.
+            page.keyboard.press('c')
+            page.wait_for_selector('body.clean')
+            self.assertFalse(page.is_visible('#watchBar'))
+            page.keyboard.press('f')
+            page.wait_for_selector('body.watch:not(.clean)')
+
+    def test_slider_reset(self):
+        with studio() as page:
+            load_sample(page, 10)
+            page.click('[data-space=studio]')
+            page.click('[data-tool=edit]')
+            page.evaluate("document.querySelectorAll('#console details').forEach(d=>{d.open=true})")
+            slider = page.locator('#sens')
+            fill = lambda: slider.evaluate("el=>el.style.getPropertyValue('--to')")
+            slider.scroll_into_view_if_needed()
+            self.assertEqual(fill(), '60%')
+            self.assertIn('Double-click to reset to 60%', slider.get_attribute('title'))
+            page.fill('#sens', '20')
+            self.assertEqual(fill(), '20%')
+
+            def reset_and_undo(reset):
+                page.wait_for_timeout(700)
+                reset()
+                self.assertEqual((page.input_value('#sens'), page.inner_text('#sensVal'), fill()), ('60', '60%', '60%'))
+                page.click('#undoBtn')
+                self.assertEqual((page.input_value('#sens'), fill()), ('20', '20%'), 'one step back')
+                slider.scroll_into_view_if_needed()
+
+            box = slider.bounding_box()
+            reset_and_undo(lambda: page.mouse.dblclick(box['x'] + box['width'] * .8, box['y'] + box['height'] / 2))
+            reset_and_undo(lambda: page.dblclick('#sensVal'))
+            reset_and_undo(lambda: slider.press('Delete'))
 
     def test_preview_tiles(self):
         with studio() as page:
@@ -647,6 +1522,232 @@ class BrowserTests(unittest.TestCase):
             page.wait_for_selector('#compareDialog', state='hidden')
             self.assertEqual(app_state(page)['mode'], 'ring')
             self.assertEqual(page.inner_text('#activeLook'), 'Base · Pulse')
+
+    def test_best_part(self):
+        with studio() as page:
+            page.click('[data-tool=export]')
+            self.assertEqual(page.locator('#bestSeg button:disabled').count(), 3, 'no song yet')
+            load_sample(page, 0)
+            page.click('[data-tool=export]')
+            duration = page.evaluate("async()=>(await import('./js/audio.js')).audio.duration")
+            enabled = [n for n in (15, 30, 60) if n < duration]
+            self.assertEqual(enabled[:2], [15, 30])
+            for n in (15, 30, 60):
+                self.assertEqual(page.is_disabled(f'[data-best="{n}"]'), n >= duration, n)
+
+            read = lambda: page.evaluate("""async()=>{
+              const {state}=await import('./js/state.js'), {audio}=await import('./js/audio.js');
+              return {range:state.recRange,from:state.recFrom,to:state.recTo,at:audio.currentTime};
+            }""")
+            pressed = lambda: [page.get_attribute(f'[data-best="{n}"]', 'aria-pressed') for n in (15, 30, 60)]
+
+            def pick(n):
+                page.click(f'[data-best="{n}"]')
+                page.wait_for_function("document.querySelector('#recStatus').textContent.startsWith('Best part:')")
+                return read()
+
+            found = pick(15)
+            self.assertTrue(found['range'])
+            self.assertGreaterEqual(found['from'], 0)
+            self.assertLessEqual(found['to'], duration)
+            self.assertLessEqual(found['to'] - found['from'], 15 + 1e-6)
+            self.assertGreaterEqual(found['to'] - found['from'], 12 - 1e-6)
+            page.wait_for_function("f=>import('./js/audio.js').then(m=>Math.abs(m.audio.currentTime-f)<.05)",
+                                   arg=found['from'])
+            clock = lambda t: f'{int(t) // 60}:{int(t) % 60:02d}'
+            self.assertEqual(page.input_value('#recFrom'), clock(found['from']))
+            self.assertEqual(page.input_value('#recTo'), clock(found['to']))
+            self.assertTrue(page.is_checked('#tRecRange'))
+            self.assertIn('Clip · 0:1', page.inner_text('#exportSummary'))
+            self.assertEqual(pressed(), ['true', 'false', 'false'])
+            self.assertEqual(pick(15), found | {'at': read()['at']}, 'the same choice again')
+
+            for clear in ('#fullSong', '#shortClip'):
+                pick(30)
+                self.assertEqual(pressed(), ['false', 'true', 'false'])
+                page.click(clear)
+                self.assertEqual(pressed(), ['false', 'false', 'false'], clear)
+            pick(30)
+            page.fill('#recFrom', '0:01')
+            page.press('#recFrom', 'Enter')
+            self.assertEqual(pressed(), ['false', 'false', 'false'], 'typed by hand')
+
+            # The range is saved with the project, as after the 10s clip.
+            found = pick(15)
+            page.wait_for_function("document.querySelector('#saveState').textContent==='Saved locally'")
+            page.wait_for_timeout(600)
+            saved = page.evaluate(RECORDS)[0]['current']['options']
+            self.assertEqual((saved['recRange'], saved['recFrom'], saved['recTo']), (True, found['from'], found['to']))
+
+            # A range chosen meanwhile, or another song, drops the answer. A
+            # slow analysis leaves time to do either.
+            slow = """()=>{
+              const decode=BaseAudioContext.prototype.decodeAudioData;
+              BaseAudioContext.prototype.decodeAudioData=async function(...args){
+                await new Promise(r=>setTimeout(r,1500)); return decode.apply(this,args); };
+            }"""
+            page.click('#fullSong')
+            page.evaluate(slow)
+
+            def other_song():
+                page.set_input_files('#fileInput', ROOT / 'demo/track.wav')
+                page.wait_for_selector('[data-best="15"]:enabled')
+
+            other_song()
+            page.click('[data-best="15"]')
+            self.assertEqual(page.inner_text('#recStatus'), 'Finding the best part…')
+            self.assertEqual(page.get_attribute('#bestSeg', 'aria-busy'), 'true')
+            page.click('[data-best="30"]')
+            self.assertIn('busy', page.get_attribute('[data-best="15"]', 'class'))
+            self.assertNotIn('busy', page.get_attribute('[data-best="30"]', 'class') or '', 'repeat clicks are ignored')
+            other_song()
+            self.assertEqual(page.get_attribute('#bestSeg', 'aria-busy'), 'false')
+            page.wait_for_timeout(2500)
+            self.assertFalse(read()['range'])
+            self.assertNotIn('Best part', page.inner_text('#recStatus'))
+
+            page.set_input_files('#fileInput', {'name': 'broken.mp3', 'mimeType': 'audio/mpeg', 'buffer': b'x' * 64})
+            page.wait_for_timeout(500)
+            self.assertEqual(page.locator('#bestSeg button:disabled').count(), 3, 'not playable')
+
+            page.evaluate("()=>{BaseAudioContext.prototype.decodeAudioData=()=>Promise.reject(Error('busy'))}")
+            other_song()
+            page.click('[data-best="15"]')
+            page.wait_for_selector('#recStatus.warn')
+            self.assertIn('analyse', page.inner_text('#recStatus'))
+            self.assertEqual(page.get_attribute('#bestSeg', 'aria-busy'), 'false')
+            self.assertFalse(read()['range'])
+
+    def test_best_part_dropped_by_export(self):
+        with studio() as page:
+            load_sample(page, 5)
+            page.click('[data-tool=export]')
+            page.wait_for_selector('[data-best="15"]:enabled')
+            # Holds the analysis back, but not the decoding an MP4 needs itself.
+            page.evaluate("""()=>{
+              const decode=BaseAudioContext.prototype.decodeAudioData;
+              OfflineAudioContext.prototype.decodeAudioData=async function(...args){
+                window.held=true;
+                await new Promise(r=>{window.release=r;});
+                return decode.apply(this,args);
+              };
+            }""")
+            read = lambda: page.evaluate("""async()=>{
+              const {state}=await import('./js/state.js'), {audio}=await import('./js/audio.js');
+              return [state.recRange,state.recFrom,state.recTo,audio.currentTime,
+                      document.querySelector('#recStatus').textContent];
+            }""")
+            pressed = lambda: [page.get_attribute(f'[data-best="{n}"]', 'aria-pressed') for n in (15, 30, 60)]
+
+            def record():
+                page.click('#recBtn')
+                page.wait_for_selector('#recBtn.recording')
+                yield
+                with page.expect_download():
+                    page.click('#recBtn')
+                page.wait_for_function("document.querySelector('#recStatus').textContent.startsWith('Saved')")
+
+            def export():
+                page.click('#mp4Btn')
+                page.wait_for_selector('#exportDialog[open]')
+                yield
+                page.click('#exportDialog button')
+                page.wait_for_selector('#exportDialog', state='hidden')
+                self.assertEqual(page.inner_text('#recStatus'), 'Export cancelled')
+
+            def song():
+                page.evaluate('()=>{window.held=false}')
+                page.set_input_files('#fileInput', ROOT / 'demo/track.wav')
+                page.wait_for_selector('[data-best="15"]:enabled')
+
+            for take in (record, export):
+                with self.subTest(take.__name__):
+                    song()
+                    page.click('[data-best="15"]')
+                    page.wait_for_function('window.held')
+                    self.assertEqual(page.get_attribute('#bestSeg', 'aria-busy'), 'true')
+                    for _ in take():
+                        during = page.get_attribute('#bestSeg', 'aria-busy'), page.locator('#bestSeg .busy').count()
+                    before = read()
+                    self.assertFalse(before[0])
+                    page.evaluate('()=>release()')
+                    page.wait_for_timeout(2500)
+                    self.assertEqual(read(), before, 'the late answer is dropped')
+                    self.assertEqual(pressed(), ['false'] * 3)
+                    self.assertEqual(during, ('false', 0), 'no longer looking')
+
+            # The analysis is ready by now, and exporting a finished pick keeps it.
+            page.click('[data-best="15"]')
+            page.wait_for_function("document.querySelector('#recStatus').textContent.startsWith('Best part:')")
+            picked = read()[:3]
+            self.assertTrue(picked[0])
+            for take in (record, export):
+                for _ in take():
+                    pass
+                self.assertEqual(pressed(), ['true', 'false', 'false'], take.__name__)
+                self.assertEqual(read()[:3], picked)
+
+    def test_safe_zones(self):
+        with studio() as page:
+            zone = lambda: page.evaluate("async()=>(await import('./js/state.js')).state.safeZone")
+            load_sample(page, 10)
+            page.click('[data-tool=export]')
+            self.assertEqual(zone(), 'off')
+            self.assertFalse(page.is_visible('#safeZone'))
+            pixels = lambda: page.evaluate("""()=>{const c=document.querySelector('#cv');
+              return [c.width,c.height,c.toDataURL()]}""")
+            page.evaluate("""async()=>{const {state}=await import('./js/state.js');
+              Object.assign(state,{mode:'type',visualiser:false,particles:false,shake:false,flash:false,fxGrain:0,fxTrails:0})}""")
+            page.wait_for_timeout(3500)          # a paused picture comes to rest
+            still = pixels()
+
+            # The clear area in video pixels, as the screen shows it.
+            shown = lambda: page.evaluate("""()=>{
+              const c=document.querySelector('#cv').getBoundingClientRect();
+              const r=document.querySelector('#safeZone .safeLine:not(.under)').getBoundingClientRect();
+              return [(r.left-c.left)/c.width*1080,(r.top-c.top)/c.height*1920,
+                      (c.right-r.right)/c.width*1080,(c.bottom-r.bottom)/c.height*1920].map(Math.round);
+            }""")
+            for name, margins in {'tiktok': (120, 240, 120, 660), 'reels': (65, 269, 65, 672),
+                                  'shorts': (48, 288, 192, 672)}.items():
+                page.click(f'[data-zone={name}]')
+                self.assertEqual(zone(), name)
+                self.assertTrue(page.is_visible('#safeZone'))
+                self.assertEqual(page.get_attribute(f'[data-zone={name}]', 'aria-pressed'), 'true')
+                self.assertEqual(page.locator('#safeSeg [aria-pressed=true]').count(), 1)
+                for found, wanted in zip(shown(), margins):
+                    self.assertAlmostEqual(found, wanted, delta=4, msg=name)
+                self.assertIn(name, page.inner_text('#safeName').lower())
+                self.assertEqual(pixels(), still, 'never on the canvas')
+            page.click('[data-zone=tiktok]')
+            # The button column is shaded: left of x=900 is clear, right of it isn't.
+            inside = lambda x, y: page.evaluate("""([x,y])=>document.querySelector('#safeZone .safeLine')
+                .isPointInFill(new DOMPoint(x,y))""", [x, y])
+            self.assertEqual([inside(940, 700), inside(940, 1000), inside(880, 1000)], [True, False, True])
+            self.assertEqual(page.evaluate("""(()=>{const r=document.querySelector('#cv').getBoundingClientRect();
+                return document.elementFromPoint(r.x+r.width/2,r.y+r.height*.1).id})()"""), 'cv', 'clicks pass through')
+            self.assertEqual(names(page), (None, None), 'not an edit')
+
+            page.click('#cleanBtn')
+            self.assertFalse(page.is_visible('#safeZone'))
+            self.assertFalse(page.is_visible('#safeName'))
+            page.keyboard.press('Escape')
+            self.assertTrue(page.is_visible('#safeZone'))
+            page.click('#fullscreenBtn')
+            self.assertFalse(page.is_visible('#safeZone'))
+            self.assertFalse(page.is_visible('#safeName'))
+            page.keyboard.press('Escape')
+            page.wait_for_selector('#safeZone')
+
+            page.wait_for_function("JSON.parse(localStorage.getItem('vb.prefs.v1')||'{}').safeZone==='tiktok'")
+            page.reload()
+            page.wait_for_selector('body.starting')
+            self.assertEqual(zone(), 'tiktok')
+            self.assertEqual(page.get_attribute('[data-zone=tiktok]', 'aria-pressed'), 'true')
+            self.assertFalse(page.is_visible('#safeZone'), 'not on the start screen')
+            self.assertFalse(page.is_visible('#safeName'))
+            load_sample(page, 10)
+            self.assertTrue(page.is_visible('#safeZone'))
 
     def test_existing_suite(self):
         with server({'/test.html': ROOT / 'test.html'}) as origin, sync_playwright() as pw:

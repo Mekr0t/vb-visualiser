@@ -6,6 +6,7 @@ import {
   downloadLRC, saveSync, discardSync,
   ensureWords, stampWord, clearWordTimes, wordsFullyTimed
 } from './lyrics.js';
+import {beginEdit,endEdit} from './history.js';
 
 /*
   Tap-to-time lyrics editor.
@@ -409,6 +410,7 @@ function setGrain(g){
 
 export function openEditor(){
   cache();
+  if(!isEditorOpen()) beginEdit('Edit lyrics');   // one undo step for the whole session
   el.lyrEditor.hidden=false;
   cursor=0; wCursor=0;
   setSyncing(false);
@@ -432,6 +434,7 @@ export function closeEditor(){
   el.lyrEditor.hidden=true;
   clearTimeout(saveTimer);
   saveSync();
+  endEdit();
 }
 
 /* ---------------- wiring ---------------- */

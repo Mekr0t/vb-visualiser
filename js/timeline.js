@@ -5,6 +5,10 @@ import {lyr,onLyricsChange,setLineTime,saveSync,syncKey} from './lyrics.js';
 import {sequence,activeCut,looks,validCuts,transitions} from './looks.js';
 import {library,getStyle,onLibraryChange} from './library.js';
 import {nearestHit} from './director.js';
+import {edit} from './history.js';
+import {createPacer} from './pace.js';
+
+const HELP='Click a block to seek · Drag to retime · Use + to zoom';
 
 function timeText(s){
   const cs=Math.round(s*100);
@@ -13,8 +17,8 @@ function timeText(s){
 
 export function initTimeline(refreshStyle,showTool){
   const view=$('trackScroll'), track=$('trackContent'), hint=$('editHint');
-  const select=$('nextLook'), undo=[], redo=[];
-  let duration=0, zoom=1, key='', last, moving=false, internal=false;
+  const select=$('nextLook');
+  let duration=0, zoom=1, key='', last, moving=false;
   for(const [name] of looks) select.add(new Option(name,name));
   const own=document.createElement('optgroup');
   own.label='My presets';
@@ -33,11 +37,6 @@ export function initTimeline(refreshStyle,showTool){
   const pct=t=>clamp(t/duration,0,1)*100+'%';
   const tell=text=>{hint.textContent=text;};
   function buttons(){
-    $('undoCut').disabled=!undo.length;
-    $('redoCut').disabled=!redo.length;
-    const draft=undo.at(-1)?.draft;
-    $('smartUndo').hidden=!draft;
-    $('smartStatus').textContent=draft || '';
     $('zoomOut').disabled=zoom<=1;
     $('zoomIn').disabled=zoom>=64;
   }
@@ -60,67 +59,31 @@ export function initTimeline(refreshStyle,showTool){
       if(x<0 || x>view.clientWidth) view.scrollLeft+=x-view.clientWidth*.15;
     }
   }
-  function follow(){
+  // No more often than the picture is drawn, see pace.js.
+  const due=createPacer();
+  function follow(now){
     if(audio.paused) return;
-    update();
+    if(due(now)) update();
     requestAnimationFrame(follow);
   }
   audio.addEventListener('play',()=>requestAnimationFrame(follow));
   for(const event of ['timeupdate','seeked','pause']) audio.addEventListener(event,()=>update());
 
-  function run(command,forward){
-    internal=true;
-    try{
-      command[forward?'apply':'reverse']();
-      if(command.lyrics){
-        saveSync();
-      }else if(key){
-        try{localStorage.setItem(key,JSON.stringify(sequence.cuts));}
-        catch{tell('Cuts are available only in this tab. Storage is unavailable.');}
-      }
-    }finally{internal=false;}
+  function saveCuts(){
+    if(!key) return;
+    try{localStorage.setItem(key,JSON.stringify(sequence.cuts));}
+    catch{tell('Cuts are available only in this tab. Storage is unavailable.');}
+  }
+  function editCuts(name,next){
+    edit(name,()=>{ sequence.cuts=next; saveCuts(); });
     draw();
   }
-  function commit(command){
-    run(command,true);
-    undo.push(command);
-    if(undo.length>80) undo.shift();
-    redo.length=0;
-    buttons();
-  }
-  function history(forward){
-    const change=(forward?redo:undo).pop();
-    if(!change) return;
-    tell(forward?'Redone':'Undone');
-    run(change,forward);
-    (forward?undo:redo).push(change);
-    buttons();
-  }
-  $('undoCut').onclick=()=>history(false);
-  $('smartUndo').onclick=()=>history(false);
-  $('redoCut').onclick=()=>history(true);
-  document.addEventListener('keydown',e=>{
-    if(!duration || !(e.ctrlKey||e.metaKey) || e.altKey || moving ||
-       document.querySelector('dialog[open],.modal-overlay:not([hidden])') ||
-       e.target.closest('input,textarea,select,[contenteditable]')) return;
-    const k=e.key.toLowerCase();
-    if(k!=='z' && k!=='y') return;
-    e.preventDefault();
-    history(k==='y'||e.shiftKey);
-  });
-  function editCuts(next){
-    const before=sequence.cuts;
-    commit({apply:()=>{sequence.cuts=next;},reverse:()=>{sequence.cuts=before;}});
-  }
-  function applyDraft(file,next,applyBase,restoreBase,name){
+  function applyDraft(file,next,applyBase,name){
     if(!duration || moving || sequence.file!==file) return false;
-    const before=sequence.cuts;
     const count=next.length+1;
     const draft=(name?name+' · ':'')+(count===1?'1 scene':count+' scenes');
-    commit({draft,
-      apply:()=>{ sequence.cuts=next; applyBase(); },
-      reverse:()=>{ sequence.cuts=before; restoreBase(); }
-    });
+    edit('Smart Create',()=>{ sequence.cuts=next; applyBase(); saveCuts(); },draft);
+    draw();
     tell('Smart Create · '+draft+' · Drag blocks to retime');
     return true;
   }
@@ -130,14 +93,14 @@ export function initTimeline(refreshStyle,showTool){
     const cut=current();
     if(!cut || !duration) return false;
     const next={time:cut.time,name,transition:cut.transition,...(style && {style})};
-    if(JSON.stringify(next)!==JSON.stringify(cut)) editCuts(sequence.cuts.map(c=>c===cut?next:c));
+    if(JSON.stringify(next)!==JSON.stringify(cut)) editCuts('Change scene',sequence.cuts.map(c=>c===cut?next:c));
     return true;
   }
   $('transition').onchange=e=>{
     const cut=current();
     if(!cut) return;
     const transition=e.target.value;
-    editCuts(sequence.cuts.map(c=>c===cut?{...c,transition}:c));
+    editCuts('Transition',sequence.cuts.map(c=>c===cut?{...c,transition}:c));
     tell(transitions.get(transition)+' · '+cut.name+' at '+timeText(cut.time));
   };
   $('snapHit').onclick=()=>{
@@ -148,7 +111,7 @@ export function initTimeline(refreshStyle,showTool){
     if(time===cut.time) return tell('Already aligned with a hit.');
     audio.pause();
     audio.currentTime=time;
-    editCuts(cuts.map(c=>c===cut?{...c,time}:c));
+    editCuts('Snap to hit',cuts.map(c=>c===cut?{...c,time}:c));
     tell(cut.name+' aligned with a hit at '+timeText(time));
   };
   $('addCut').onclick=()=>{
@@ -161,16 +124,20 @@ export function initTimeline(refreshStyle,showTool){
     audio.pause();
     audio.currentTime=time;
     tell(name+' starts at '+timeText(time));
-    editCuts([...sequence.cuts,{time,name,transition:'auto',...(style && {style})}].sort((a,b)=>a.time-b.time));
+    const cut={time,name,transition:'auto',...(style && {style})};
+    const next=[...sequence.cuts,cut].sort((a,b)=>a.time-b.time);
+    editCuts('Add cut',next);
+    // Only the new block moves in; the lane is redrawn all the time.
+    $('sceneLane').children[next.indexOf(cut)+1]?.classList.add('added');
   };
   $('removeCut').onclick=()=>{
     const cut=current();
     if(!cut) return;
     tell('Removed '+cut.name+' at '+timeText(cut.time));
-    editCuts(sequence.cuts.filter(c=>c!==cut));
+    editCuts('Remove cut',sequence.cuts.filter(c=>c!==cut));
   };
 
-  let selectedLine=null;
+  let selectedLine=null;       // {index,text}, the line objects don't outlive an undo
   function block(lane,label,start,end,limits,move,line=null){
     if(end<=0 || start>=duration) return;
     const el=document.createElement('button');
@@ -201,7 +168,7 @@ export function initTimeline(refreshStyle,showTool){
       showTool(line?'lyrics':'style');
     };
     const bound=t=>clamp(Math.round(t*100)/100,limits[0],limits[1]);
-    if(line && line===selectedLine){
+    if(line && line.index===selectedLine?.index){
       el.classList.add('selected');
       inspect();
     }
@@ -263,7 +230,7 @@ export function initTimeline(refreshStyle,showTool){
       const end=cuts[i+1]?.time??duration;
       block(scenes,cut.name,cut.time,end,[(cuts[i-1]?.time??0)+.1,end-.1],time=>{
         tell(cut.name+' starts at '+timeText(time));
-        editCuts(cuts.map(c=>c===cut?{...cut,time}:c));
+        editCuts('Move cut',cuts.map(c=>c===cut?{...cut,time}:c));
       });
       if(cut.transition!=='cut') scenes.lastElementChild.title+=' · '+transitions.get(cut.transition);
     });
@@ -279,28 +246,27 @@ export function initTimeline(refreshStyle,showTool){
       const index=indices.get(line);
       if(!line.text.trim()) return;
       const move=time=>{
-        const before=line.time;
         tell(line.text+' · '+timeText(time));
-        commit({lyrics:true,apply:()=>setLineTime(index,time+offset),reverse:()=>setLineTime(index,before)});
+        edit('Move line',()=>{ setLineTime(index,time+offset); saveSync(); });
       };
-      block(lyrics,line.text,start,end,[earliest,latest],earliest<=latest?move:null,line);
+      block(lyrics,line.text,start,end,[earliest,latest],earliest<=latest?move:null,{index,text:line.text});
     });
     if(!lyrics.children.length) lyrics.textContent='Load timed lyrics to edit this lane';
     buttons();update(true);
   }
+  // The playhead stays where it is on screen, or comes to the middle.
   function magnify(factor){
+    const at=()=>audio.currentTime/duration*track.clientWidth;
+    let x=at()-view.scrollLeft;
+    if(!(x>=0 && x<=view.clientWidth)) x=view.clientWidth/2;
     zoom=clamp(zoom*factor,1,64);
     draw();
-    view.scrollLeft=audio.currentTime/duration*track.clientWidth-view.clientWidth/2;
+    view.scrollLeft=at()-x;
   }
   $('zoomIn').onclick=()=>magnify(2);
   $('zoomOut').onclick=()=>magnify(.5);
   onLyricsChange(()=>{
-    if(internal) return;
-    selectedLine=null;
-    // Never replay line indices into a new lyric source or editor revision.
-    for(const stack of [undo,redo])
-      for(let i=stack.length-1;i>=0;i--) if(stack[i].lyrics) stack.splice(i,1);
+    if(selectedLine && lyr.lines[selectedLine.index]?.text!==selectedLine.text) selectedLine=null;
     draw();
   });
   $('lyrOff').addEventListener('input',draw);
@@ -315,12 +281,19 @@ export function initTimeline(refreshStyle,showTool){
     key='vb.cuts.1.'+syncKey();
     try{sequence.cuts=validCuts(JSON.parse(localStorage.getItem(key)),duration);}
     catch{sequence.cuts=[];}
-    undo.length=redo.length=0;
     $('cutTools').hidden=false;
     $('player').classList.add('loaded');
-    tell('Click a block to seek · Drag to retime · Use + to zoom');
+    tell(HELP);
     draw();
   });
   new ResizeObserver(()=>{if(!moving && view.clientWidth) draw();}).observe(view);
-  return {replace,current,applyDraft,fit(){if(duration && zoom!==1) magnify(0);}};
+  // After an undo or redo.
+  function restored(cuts){
+    if(!duration) return;
+    if(cuts) saveCuts();
+    tell(HELP);
+    draw();
+  }
+  return {replace,current,applyDraft,restored,busy:()=>moving,
+    fit(){if(duration && zoom!==1) magnify(0);}};
 }

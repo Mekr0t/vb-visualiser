@@ -542,9 +542,14 @@ def main(argv=None):
                     report['style'] = chosen_style
                     print(f"Style: {chosen_style['name']}", flush=True)
                 schema = page.evaluate('pipeline.schema()')
+                schema['properties']['lyrics']['enum'] = [not args.instrumental]
+                if cover is None:
+                    schema['properties']['theme']['enum'].remove('auto')
+                    schema['properties']['artBg']['enum'] = [False]
                 settings = json.loads(args.settings.read_text(encoding='utf-8')) if args.settings else None
                 notes = None
                 times = moments(analysis, track['lyrics'], start=args.start, end=end)
+                render_range = {'start': args.start, 'end': end}
                 for attempt in range(args.render_attempts):
                     attempt_dir = folder / f'attempt-{attempt+1}'
                     attempt_dir.mkdir()
@@ -556,11 +561,12 @@ def main(argv=None):
                         stage.mkdir()
                         print(f'Preview {attempt+1}.{revision+1}...', flush=True)
                         if client and not (attempt == revision == 0 and settings is not None):
-                            settings = direct(client, args.model, analysis, track, schema, cover, settings, notes)
+                            settings = direct(client, args.model, analysis, track, schema, cover, settings, notes,
+                                              render_range=render_range)
                         elif settings is None:
                             settings = chosen_style['settings']
                         settings = dict(settings, lyrics=not args.instrumental)
-                        page.evaluate('s => pipeline.settings(s)', settings)
+                        page.evaluate('s => pipeline.settings(s,{replace:true})', settings)
                         write_json(stage / 'settings.json', settings)
                         frames, actual_times = [], []
                         for i, time in enumerate(times):
@@ -570,8 +576,12 @@ def main(argv=None):
                             data = page.evaluate("document.getElementById('cv').toDataURL('image/png').split(',')[1]")
                             path.write_bytes(base64.b64decode(data))
                             frames.append(path)
+                        write_json(stage / 'frames.json', [
+                            {'file': path.name, 'target_time': target, 'time': actual}
+                            for path, target, actual in zip(frames, times, actual_times)])
                         review = critique(client, args.critic_model or args.model, analysis, track,
-                                          frames, actual_times, 'preview') if client else {
+                                          frames, actual_times, 'preview', cover=cover,
+                                          render_range=render_range) if client else {
                                               'passed': False, 'notes': ['AI review skipped; requires human review.']}
                         write_json(stage / 'review.json', review)
                         entry['preview_rounds'].append(review)
@@ -599,7 +609,8 @@ def main(argv=None):
                     final_times = [t-args.start for t in times]
                     frames = extract_frames(video, final_times, attempt_dir / 'final-frames')
                     review = critique(client, args.critic_model or args.model, analysis, track,
-                                      frames, times, 'encoded video') if client else {
+                                      frames, times, 'encoded video', cover=cover,
+                                      render_range=render_range) if client else {
                                           'passed': False, 'notes': ['AI review skipped; requires human review.']}
                     write_json(attempt_dir / 'final-review.json', review)
                     entry['final_review'] = review

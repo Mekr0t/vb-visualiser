@@ -11,6 +11,7 @@ import {isRecording} from './recorder.js';
 import {startRenderLoop,stopRenderLoop} from './render.js';
 import {renderDraft,tickLive} from './preview.js';
 import {fontsFor,stopPreview} from './hover.js';
+import {createGate} from './pace.js';
 import {onLyricsChange} from './lyrics.js';
 import {prepareDirector} from './director.js';
 import {prepareStructure} from './structure.js';
@@ -32,7 +33,7 @@ export function initIdeas({ready,apply}){
   const seek=$('ideasSeek'), play=$('ideasPlay'), back=$('ideasBack');
   const visible=new Set();
   let shown=null, memo=null, round=0, version=0, ticket=0, timer=0, settle=0;
-  let raf=0, wasRunning=false, seeking=false, marked=-1;
+  let raf=0, gate, wasRunning=false, seeking=false, marked=-1;
 
   const cards=[0,1,2].map(i=>{
     const canvas=element('canvas',{width:360,height:640});
@@ -125,6 +126,7 @@ export function initIdeas({ready,apply}){
   }
   function frame(now){
     raf=requestAnimationFrame(frame);
+    if(!gate(now,shown.list,director(),...cards.map((_,i)=>visible.has(i)))) return;
     render(now);
     sync();
   }
@@ -155,6 +157,7 @@ export function initIdeas({ready,apply}){
     // Not the close button: Space is for playing here.
     play.focus({preventScroll:true});
     wasRunning=stopRenderLoop();
+    gate=createGate();
     for(const {canvas} of cards) observer.observe(canvas);
     ensureAudioGraph(); graph.actx.resume();
     audio.currentTime=data.list[0].highlight;

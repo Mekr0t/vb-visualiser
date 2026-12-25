@@ -48,6 +48,7 @@ export function spawnBurst(strength, geo){
 // this they'd sit frozen mid-flight and pop back the moment the layer (or
 // safe mode) is switched again.
 export function clearParticles(){ parts.length=0; }
+export const particleCount=()=>parts.length;
 
 export function stepParticles(){
   // Velocities, drag and lifetimes are all per 60 fps frame, so they're scaled

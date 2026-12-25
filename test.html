@@ -1625,6 +1625,213 @@ group('Dynamic Director');
     Object.assign(state,keep);
   }
 }
+{
+  const {createPacer,createGate,redraw,moving,SETTLE}=await import('./js/pace.js');
+  const {dyn,resetBeat}=await import('./js/beat.js');
+  const {sequence,validCuts}=await import('./js/looks.js');
+  const R=await import('./js/render.js');
+  const keep={...state}, keepCuts={...sequence}, bg=THEMES.auto.bg;
+  const accents=[...state.customAccents], custom={...THEMES.custom};
+
+  group('frame rate — fast displays');
+  {
+    // The times at which a display of `hz` gets a picture. Drawing makes the
+    // next animation frame `late` refreshes later.
+    const drawn=(hz,seconds=2,late=0)=>{
+      const due=createPacer(), times=[];
+      for(let i=0;i<hz*seconds;i++) if(due(1000+i*1000/hz)){ times.push(i); i+=late; }
+      return times;
+    };
+    const summary=times=>{ const settled=times.slice(5);
+      return {gaps:[...new Set(settled.slice(1).map((t,i)=>t-settled[i]))]}; };
+    for(const [hz,every] of [[30,1],[60,1],[75,1],[90,1],[100,1],[120,2],[144,2],[165,3],[240,4]]){
+      const {gaps}=summary(drawn(hz));
+      ok(`${hz} Hz: evenly, ${every===1?'every frame':'one frame in '+every}`,eq(gaps,[every]),gaps.join());
+    }
+    ok('also when drawing makes the next frame late',eq(summary(drawn(165,2,1)).gaps,[3]),summary(drawn(165,2,1)).gaps.join());
+    const due=createPacer();
+    for(let t=0;t<500;t+=1000/90) due(t);
+    let n=0; for(let t=500;t<1500;t+=1000/165) n+=due(t);
+    ok('moving the window to a faster display is noticed',n>50 && n<62,n);
+    ok('a clock that jumps back does not stop it',due(10));
+  }
+
+  group('frame loop — a paused picture is drawn only when it can change');
+  {
+    Object.assign(state,{hasTrack:true,audioFile:null,lyrics:true,videoBg:false,safe:false});
+    L.ingestLyricsText('[00:01.00]one two three\n[00:05.00]four','t');
+    clock=2;
+    resetBeat(); R.stopRenderLoop();
+    let now=0, gate=createGate({stage:true}), more='a';
+    const tick=()=>{ now+=1000/60; return gate(now,more); };
+    const rest=()=>{ let n=0; while(tick()) if(++n>600) return Infinity; return n*1000/60; };
+    const first=rest();
+    ok('it comes to rest',first>=SETTLE-20 && first<SETTLE+100,first);
+    ok('and stays there',!Array.from({length:120},tick).some(Boolean));
+    const wakes=(name,change)=>{ change(); const at=tick(), again=rest();
+      ok(name,at && again<=SETTLE+20,JSON.stringify([at,again])); };
+    wakes('a seek',()=>{ clock=2.01; });
+    wakes('a lyric edit',()=>L.setLineText(0,'one two four'));
+    wakes('a moved line',()=>L.setLineTime(0,.9));
+    wakes('the sync offset',()=>{ L.lyr.offsetMs+=100; });
+    wakes('the auto palette',()=>{ THEMES.auto.bg='#123456'; });
+    wakes('an accent changed in place',()=>{ state.customAccents[1]='#123456'; });
+    wakes('an own colour of the theme',()=>{ THEMES.custom.accents=['#111111','#222222','#333333']; });
+    wakes('a web font',()=>document.fonts.dispatchEvent(new Event('loadingdone')));
+    wakes('a restored canvas',redraw);
+    wakes('what the loop itself reads',()=>{ more='b'; });
+    sequence.file=null;
+    wakes('a new cut',()=>{ sequence.cuts=validCuts([{time:1,name:'Crystal'},{time:2,name:'Silk'}],9); });
+    wakes('a cut moved in place',()=>{ sequence.cuts[1].time=3; });
+    // Whatever the setting, also one added later.
+    const deaf=Object.keys(state).filter(key=>{
+      if(['hasTrack','audioFile'].includes(key)) return false;
+      const old=state[key]; state[key]=typeof old==='number'?old+1:typeof old==='boolean'?!old:'changed';
+      if(key==='customAccents') state[key]=['#000000','#111111','#222222'];
+      if(key==='videoBg') state[key]=true;
+      const woke=tick(); state[key]=old; tick(); rest(); return !woke; });
+    ok('any setting',!deaf.length,deaf.join());
+
+    dyn.flash=1;
+    ok('a beat still fading keeps it going',(()=>{ now+=SETTLE*2; return tick(); })());
+    dyn.flash=0; rest();
+    const frames=draw=>{ let n=0; for(let i=0;i<400;i++) if(tick()){ n++; draw(); } return n; };
+    redraw();
+    ok('so does motion the frame has of its own',frames(moving)===400);
+    rest();
+    state.hasTrack=false;
+    ok('and the idle stage without a track',frames(()=>{})===400);
+    state.hasTrack=true; rest();
+    const paused=Object.getOwnPropertyDescriptor(audio,'paused');
+    Object.defineProperty(audio,'paused',{configurable:true,get:()=>false});
+    ok('a playing track is always drawn',frames(()=>{})===400);
+    delete audio.paused; if(paused) Object.defineProperty(audio,'paused',paused);
+    ok('and rests again after it',rest()<=SETTLE+20);
+
+    // The real renderer reports its own motion.
+    const cv=document.getElementById('cv');
+    const goesOn=patch=>{ Object.assign(state,patch); gate=createGate({stage:true}); now+=5000;
+      let n=0; for(let i=0;i<230;i++) if(tick()){ n++; if(i%20===0||i>180) R.renderFrame(now); } return n===230; };
+    Object.assign(state,{mode:'type',visualiser:false,particles:false,shake:false,flash:false,fxTrails:0,fxGrain:0,card:false,wm:false,lyrics:false});
+    ok('a still frame rests',!goesOn({}));
+    ok('film grain and trails rest with it',!goesOn({fxGrain:50,fxTrails:90}));
+    ok('so does a visual that never heard the song',(R.resetRenderState(),!goesOn({fxGrain:0,fxTrails:0,visualiser:true,mode:'bars'})));
+    ok('the stage keeps its size',cv.width===1080 && cv.height===1920);
+
+    // Nothing advances while resting, so resuming must not catch up on it.
+    const {graph}=await import('./js/audio.js');
+    const real={...graph}, c2=cv.getContext('2d');
+    let playing=true, step=0;
+    graph.analyser={getByteFrequencyData(a){a.fill(90);},
+      getByteTimeDomainData(a){ for(let i=0;i<a.length;i++) a[i]=128+(20+step%7*14)*Math.sin(i/9); }};
+    Object.assign(graph,{beatAnalyser:graph.analyser,freqData:new Uint8Array(1024),timeData:new Uint8Array(2048),beatFreq:new Uint8Array(512)});
+    Object.defineProperty(audio,'paused',{configurable:true,get:()=>!playing});
+    Object.assign(state,{mode:'wave'});
+    R.resetRenderState();
+    const draw=ms=>{ now+=ms; step++; R.renderFrame(now); return c2.getImageData(60,600,960,440).data; };
+    for(let i=0;i<300;i++){ now+=33; step++; R.renderFrame(now); }
+    playing=false; const held=draw(16);
+    playing=true; const resumed=draw(9000);
+    let moved=0; for(let i=0;i<held.length;i+=4) if(Math.abs(held[i]-resumed[i])>40) moved++;
+    ok('the waveform goes on from where it was',moved<2000,moved);
+    state.mode='bars'; draw(16);
+    playing=false;
+    ok('a mode switched to while paused holds the sound too',!goesOn({mode:'orbit'}));
+    delete audio.paused; if(paused) Object.defineProperty(audio,'paused',paused);
+    Object.assign(graph,real);
+    L.clearLyrics();
+  }
+  clock=0;
+  state.customAccents.splice(0,3,...accents);
+  Object.assign(THEMES.custom,custom);
+  THEMES.auto.bg=bg;
+  Object.assign(sequence,keepCuts);
+  Object.assign(state,keep);
+  R.resetRenderState();
+}
+group('best part — choosing a clip');
+{
+  const {pickHighlight}=await import('./js/highlight.js');
+  const part=(start,end,kind,power,label=kind)=>({start,end,kind,power,label});
+  // 8 Hz, like the director's curve: a level for each stretch.
+  const curve=list=>Float32Array.from(list.flatMap(s=>Array((s.end-s.start)*8).fill(s.power)));
+  const sections=[part(0,20,'intro',.1),part(20,50,'verse',.95),part(50,80,'chorus',.7,'Chorus 1'),
+    part(80,110,'break',.1),part(110,140,'verse',.6),part(140,150,'outro',.1)];
+  const song={duration:150,sections,energy:curve(sections)};
+  const fits=(r,duration,length)=>r.start>=0 && r.end<=duration && r.end>r.start && r.end-r.start<=length+1e-6;
+  const best=pickHighlight({...song,length:30});
+  ok('the chorus beats a louder verse and the quiet parts',near(best.start,50,.5) && best.label==='Chorus 1' &&
+    best.kind==='chorus' && fits(best,150,30),JSON.stringify(best));
+  ok('the same song gives the same choice',eq(pickHighlight({...song,length:30}),best));
+  ok('and takes no notice of the order of lines',eq(pickHighlight({...song,length:30,lines:[{time:60,end:63,text:'b'},{time:55,end:58,text:'a'}]}),
+    pickHighlight({...song,length:30,lines:[{time:55,end:58,text:'a'},{time:60,end:63,text:'b'}]})));
+  for(const length of [15,30,60]) ok(length+' s stays within the song and the length',
+    fits(pickHighlight({...song,length}),150,length) && pickHighlight({...song,length}).end-pickHighlight({...song,length}).start>=length*.8);
+
+  // Lines of 4 s every 5 s, so most 1 s steps would cut one.
+  const lines=Array.from({length:24},(_,i)=>({time:21+i*5,end:25+i*5,text:'a line with seven words to sing '+i%4}));
+  const inside=t=>lines.some(l=>t>l.time+.01 && t<l.end-.01);
+  for(const length of [15,30,60]){
+    const r=pickHighlight({...song,lines,length});
+    ok(length+' s cuts no sung line',!inside(r.start) && !inside(r.end) && fits(r,150,length) &&
+      r.end-r.start>=length*.8-1e-6,JSON.stringify(r));
+  }
+  const endless=pickHighlight({...song,length:30,lines:[{time:0,end:150,words:[{time:0,text:'a'},{time:149,text:'b'}],text:'a b'}]});
+  ok('when every choice cuts a line the length wins',near(endless.end-endless.start,30) && fits(endless,150,30),JSON.stringify(endless));
+
+  const hooks=[{time:25,end:29,text:'only said once'},{time:112,end:116,text:'sing it again'},{time:118,end:122,text:'sing it again'},
+    {time:124,end:128,text:'sing it again'}];
+  const plain=[part(0,20,'intro',.3),part(20,80,'verse',.6,'Verse 1'),part(80,150,'verse',.6,'Verse 2')];
+  const sung=pickHighlight({duration:150,sections:plain,energy:curve(plain),lines:hooks,length:30});
+  ok('words that come back draw the clip',sung.start<=112 && sung.end>=128,JSON.stringify(sung));
+
+  const one={duration:120,sections:[part(0,120,'verse',.5,'Verse')]};
+  const loud=Float32Array.from({length:960},(_,i)=>i>=480 && i<720?.9:.2);
+  const single=pickHighlight({...one,energy:loud,length:30});
+  ok('one section: the energy decides',near(single.start,60,2) && single.label==='Strongest stretch',JSON.stringify(single));
+  for(const [what,input] of [['no energy',one],['empty energy',{...one,energy:new Float32Array(0)}],
+      ['silence',{duration:120,sections:[part(0,120,'instrumental',0)],energy:new Float32Array(960)}],
+      ['no sections',{duration:120}]])
+    ok('copes with '+what,fits(pickHighlight({...input,length:30}),120,30) && near(pickHighlight({...input,length:30}).end-pickHighlight({...input,length:30}).start,30));
+  const gap=[part(0,60,'instrumental',0),part(60,120,'instrumental',.7)];
+  const heard=pickHighlight({duration:120,sections:gap,energy:curve(gap),length:30});
+  ok('silence is left out',heard.start>=59,JSON.stringify(heard));
+  ok('a song shorter than the clip is taken whole',eq(pickHighlight({...one,duration:12,length:30}),
+    {start:0,end:12,kind:'whole',label:'Whole song'}));
+  const late=[part(0,100,'verse',.3),part(100,120,'chorus',.9)];
+  const tail=pickHighlight({duration:120,sections:late,energy:curve(late),length:30});
+  ok('a late chorus does not shorten the clip for nothing',near(tail.end-tail.start,30) && tail.end===120,JSON.stringify(tail));
+  const nearly=pickHighlight({duration:31,sections:[part(0,31,'verse',.5)],length:30});
+  ok('a song barely longer than the clip',fits(nearly,31,30),JSON.stringify(nearly));
+}
+
+group('safe zones — the platform margins');
+{
+  const {ZONES,clearArea}=await import('./js/safezones.js');
+  const box=z=>[z.top,z.bottom,z.left,z.right];
+  ok('TikTok',eq(box(ZONES.tiktok),[240,660,120,120]) && eq(ZONES.tiktok.column,{width:180,from:840}));
+  ok('Reels and Shorts',eq(box(ZONES.reels),[269,672,65,65]) && eq(box(ZONES.shorts),[288,672,48,192]));
+  ok('the clear area goes round the button column',eq(clearArea(ZONES.tiktok),
+    [[120,240],[960,240],[960,840],[900,840],[900,1260],[120,1260]]));
+  ok('and is a plain box elsewhere',eq(clearArea(ZONES.shorts),[[48,288],[888,288],[888,1248],[48,1248]]));
+  const KEY='vb.prefs.v1', keep=localStorage.getItem(KEY), was=state.safeZone;
+  state.safeZone='off';
+  for(const bad of ['youtube','toString','',3,null]){
+    localStorage.setItem(KEY,JSON.stringify({safeZone:bad}));
+    P.loadPrefs();
+    ok('refuses a stored zone of '+JSON.stringify(bad),state.safeZone==='off',state.safeZone);
+  }
+  state.safeZone='reels'; P.savePrefs(); state.safeZone='off'; P.loadPrefs();
+  ok('a chosen zone is remembered',state.safeZone==='reels');
+  localStorage.setItem(KEY,JSON.stringify({theme:state.theme}));
+  state.safeZone='off'; P.loadPrefs();
+  ok('settings saved before safe zones still load',state.safeZone==='off');
+  ok('and still validate',!!P.validateSettings({theme:state.theme}));
+  ok('a Director cannot set it',!('safeZone' in P.directorSchema().properties));
+  if(keep===null) localStorage.removeItem(KEY); else localStorage.setItem(KEY,keep);
+  state.safeZone=was;
+}
+
 /* --------------------------------------------------------------- report */
 const sum=document.getElementById('summary');
 sum.innerHTML = fail

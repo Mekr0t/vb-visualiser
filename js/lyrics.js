@@ -37,13 +37,22 @@ export const lyr = {
 };
 
 // Callbacks fired when the line list changes, so the editor UI and the
-// autosave can react without lyrics.js needing to know about either.
+// autosave can react without lyrics.js needing to know about either. They get
+// true for lyrics that come with the track: a saved sync or the LRCLIB fetch.
 const changeHooks=[];
 export function onLyricsChange(fn){ changeHooks.push(fn); }
+let automatic=false;
+const notifyChange=()=>{ for(const fn of changeHooks) fn(automatic); };
+
+// What the user loads goes through here, so history.js can make it a step.
+// `step` is what an earlier call returned, when this completes the same load.
+let userEdit=(name,change)=>change();
+export function onLyricsEdit(fn){ userEdit=fn; }
 
 // Moves on every change to the lines. Anything that awaits before writing
 // lyrics compares it, so a new track, a pick, an edit or a clear always wins.
 let revision=0;
+export const lyricsRevision=()=>revision;
 
 // Sorting `lines` would scramble the lyric order the moment a timestamp is
 // mistyped, so the sorted copy lives here instead. A stable sort keeps
@@ -56,7 +65,7 @@ export function rebuildTimed(notify=true){
     .sort((a,b)=>(a.l.time-b.l.time)||(a.i-b.i))
     .map(e=>e.l);
   lyr.lastIdx=-2;
-  if(notify) for(const fn of changeHooks) fn();
+  if(notify) notifyChange();
 }
 
 /* ---------------- parsing ---------------- */
@@ -154,7 +163,7 @@ export function clearLyrics(){
   lyr.lastIdx=-2;
   closeLyricsModal();
   lyrStatus('');
-  for(const fn of changeHooks) fn();
+  notifyChange();
 }
 
 /* ---------------- timing ---------------- */
@@ -742,7 +751,8 @@ export function restoreSync(){
   lyr.plain=false;
   lyr.edited=true;
   lyr.source=typeof rec.source==='string' ? rec.source : 'hand-synced';
-  rebuildTimed();
+  automatic=true;
+  try{ rebuildTimed(); }finally{ automatic=false; }
   return true;
 }
 
@@ -828,20 +838,29 @@ function trackDuration(){
    audio and may borrow them from another record of the same song. A manual
    pick uses any that can be read. */
 export async function applyRecord(rec, auto=false){
+  const change=(fn,step)=>{
+    if(!auto) return userEdit('Load lyrics',fn,step);
+    automatic=true;
+    try{ fn(); }finally{ automatic=false; }
+  };
+  const none=(message,warn)=>change(()=>{ clearLyrics(); lyrStatus(message,warn); });
   let mine=++revision;
   if(rec.instrumental){
-    clearLyrics();
-    lyrStatus('Instrumental track — no lyrics');
+    none('Instrumental track — no lyrics');
     return;
   }
-  let base, warn=false;
+  let base, step, warn=false;
   if(rec.syncedLyrics){
-    setSynced(parseLRC(rec.syncedLyrics),'LRCLIB');
-    base=`Synced lyrics found (${lyr.lines.length} lines)`;
+    step=change(()=>{
+      setSynced(parseLRC(rec.syncedLyrics),'LRCLIB');
+      lyrStatus(base=`Synced lyrics found (${lyr.lines.length} lines)`);
+    });
   }else if(rec.plainLyrics){
-    setPlain(rec.plainLyrics, audio.duration, 'LRCLIB');
-    base='Plain lyrics only — timing is approximated';
     warn=true;
+    step=change(()=>{
+      setPlain(rec.plainLyrics, audio.duration, 'LRCLIB');
+      lyrStatus(base='Plain lyrics only — timing is approximated',true);
+    });
   }else if(rec.id){
     // search results occasionally omit the lyric bodies — fetch by id
     try{
@@ -851,15 +870,12 @@ export async function applyRecord(rec, auto=false){
       if(full && (full.syncedLyrics||full.plainLyrics)) return applyRecord(full,auto);
     }catch(_){/* fall through */}
     if(mine!==revision) return;
-    clearLyrics();
-    lyrStatus('Record has no lyrics',true);
+    none('Record has no lyrics',true);
     return;
   }else{
-    clearLyrics();
-    lyrStatus('Record has no lyrics',true);
+    none('Record has no lyrics',true);
     return;
   }
-  lyrStatus(base,warn);
   // The automatic fetch also looks further when this record has none.
   if(!rec.hasWordSync && !(auto && trackDuration())) return;
 
@@ -873,11 +889,13 @@ export async function applyRecord(rec, auto=false){
     return;
   }
   if(found.lines){
-    setSynced(found.lines,'LRCLIB');
-    const n=found.lines.filter(l=>l.text).length;
-    if(found.unverified) lyrStatus(`Word-synced lyrics loaded (${n} lines) — unverified, no track to check against`,true);
-    else if(found.why) lyrStatus(`Word-synced lyrics loaded (${n} lines) — ${found.why}`,true);
-    else lyrStatus(`Word-synced lyrics found (${n} lines)`);
+    change(()=>{
+      setSynced(found.lines,'LRCLIB');
+      const n=found.lines.filter(l=>l.text).length;
+      if(found.unverified) lyrStatus(`Word-synced lyrics loaded (${n} lines) — unverified, no track to check against`,true);
+      else if(found.why) lyrStatus(`Word-synced lyrics loaded (${n} lines) — ${found.why}`,true);
+      else lyrStatus(`Word-synced lyrics found (${n} lines)`);
+    },step??null);
     return;
   }
   lyrStatus(found.why?`${base} — ${found.why}`:base, warn);
@@ -1112,7 +1130,7 @@ export function ingestLyricsText(text, source){
 export function ingestLrcFile(file){
   if(!file) return;
   const reader=new FileReader();
-  reader.onload=()=>ingestLyricsText(String(reader.result),'.lrc file');
+  reader.onload=()=>userEdit('Load lyrics',()=>ingestLyricsText(String(reader.result),'.lrc file'));
   reader.onerror=()=>lyrStatus('Could not read file',true);
   reader.readAsText(file);
 }

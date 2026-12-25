@@ -9,20 +9,24 @@ import {initTimeline} from './timeline.js';
 import { THEMES, MODES, LYRIC_FONTS, LYRIC_ANIMS, reduceMotion } from './config.js';
 import { state } from './state.js';
 import { $, loadImageFile, fmtTime, isAudioFile, isVideoFile } from './utils.js';
-import { video, videoReady, loadVideo, setVideoRate, initVideoBg, onVideoStatus } from './videobg.js';
-import { audio, graph, ensureAudioGraph, loadFile, setStatus } from './audio.js';
+import { video, videoReady, loadVideo, restoreVideo, setVideoRate, initVideoBg, onVideoStatus } from './videobg.js';
+import { audio, graph, ensureAudioGraph, loadFile, setStatus, syncMetaInputs } from './audio.js';
 import { buildCustomBg, refreshArt, reframeBackgrounds } from './assets.js';
 import { onPaletteChange } from './palette.js';
-import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, openLyricsModal, closeLyricsModal, runModalSearch, lyrStatus, restoreSync, saveSync, onLyricsChange, wordsFullyTimed,
+import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, openLyricsModal, closeLyricsModal, runModalSearch, lyrStatus, lyricsRevision, restoreSync, saveSync, onLyricsChange, wordsFullyTimed,
 estimateWordTimes, countEstimated, snapWordsToOnsets } from './lyrics.js';
 import { getOnsets, clearOnsetCache } from './onsets.js';
 import { initEditor, openEditor, closeEditor, isEditorOpen, stampCursor, paintPlayhead, moveEditorCursor } from './editor.js';
 import { initRecorder, isRecording, stopRecording } from './recorder.js';
 import { buildSpokeColors, startRenderLoop, setIntroStyle } from './render.js';
 import {prepareDirector,currentShot} from './director.js';
+import {initHistory,edit,amendLyrics} from './history.js';
 import { loadPrefs, savePrefs, queueSavePrefs, clearPrefs } from './prefs.js';
 import { DEMO, demoBlocks, demoRefuse, initDemo, sampleTrack } from './demo.js';
 import {readProject,initProjects,startProject,leaveProject,queueProject} from './projects.js';
+import {initSliders} from './sliders.js';
+import {initSafeZones} from './safezones.js';
+import {initWatch} from './watch.js';
 
 /* ---------------- saved settings ----------------
    Must run before anything below: every section forces its controls back in
@@ -33,6 +37,13 @@ loadPrefs();
 let restored=DEMO.enabled?null:await readProject();
 let fromLibrary=!!restored;
 buildSpokeColors();
+
+/* ---------------- painting from state ----------------
+   Whatever a control shows is painted from `state` by one of these: once here,
+   so saved values, or a position the browser restored by itself without firing
+   an event, can't leave the two apart, and again after every undo and redo. */
+const painters=[];
+const control=paint=>{ painters.push(paint); paint(); };
 
 /* ---------------- file picking ---------------- */
 const dz=$('dropzone'), fi=$('fileInput');
@@ -108,8 +119,7 @@ function handleTrackFile(f){
   if(state.hasTrack){
     clearLyrics();
     lyr.offsetMs=0;
-    $('lyrOff').value=0;
-    $('lyrOffVal').textContent='0.00 s';
+    paintOffset();
   }
   state.recFrom=state.recTo=0;
   state.recRange=false;
@@ -174,7 +184,7 @@ document.addEventListener('drop',e=>{
     if(!text.trim()) return;
     e.preventDefault();
     if(demoBlocks('lyrics')){ demoRefuse('lyrics'); return; }
-    ingestLyricsText(text,'dropped text');
+    edit('Load lyrics',()=>ingestLyricsText(text,'dropped text'));
     return;
   }
   e.preventDefault();
@@ -198,10 +208,8 @@ document.addEventListener('drop',e=>{
 /* ---------------- meta inputs ---------------- */
 $('titleInput').addEventListener('input',e=>state.title=e.target.value);
 $('artistInput').addEventListener('input',e=>state.artist=e.target.value);
-// The value is hardcoded in the markup, so a restored watermark has to be
-// pushed back into the field — otherwise the canvas shows the saved handle
-// while the box shows "VB", and the next keystroke clobbers it.
-$('wmInput').value=state.wmText;
+control(syncMetaInputs);
+control(()=>{ $('wmInput').value=state.wmText; });
 $('wmInput').addEventListener('input',e=>state.wmText=e.target.value);
 
 /* ---------------- transport ---------------- */
@@ -256,7 +264,7 @@ async function updateDirector(){
     if(file===state.audioFile) direction.textContent='Audio analysis failed. Turn off Director to export.';
   }
 }
-$('director').checked=state.director;
+control(()=>{ $('director').checked=state.director; });
 $('director').addEventListener('change',e=>{state.director=e.target.checked;updateDirector();});
 audio.addEventListener('loadedmetadata',updateDirector);
 $('tSafe').addEventListener('change',()=>queueMicrotask(paintDirection));
@@ -324,22 +332,22 @@ audio.addEventListener('vb:tagsdone',()=>{
 });
 
 /* ---------------- mode & themes ---------------- */
+function paintMode(){
+  document.querySelectorAll('#modeSeg button').forEach(b=>b.classList.toggle('on',b.dataset.mode===state.mode));
+  // Only meaningful in Type mode, so it doesn't sit there confusing the others.
+  $('typeSourceField').hidden = state.mode!=='type';
+}
 function setMode(m){
   state.mode=m;
-  document.querySelectorAll('#modeSeg button').forEach(b=>b.classList.toggle('on',b.dataset.mode===m));
-  // Only meaningful in Type mode, so it doesn't sit there confusing the others.
-  $('typeSourceField').hidden = m!=='type';
+  paintMode();
   queueSavePrefs();
   paintSectionSummaries();   // buttons don't fire the console's input/change hook
 }
-$('typeSource').value=state.typeSource;
+control(()=>{ $('typeSource').value=state.typeSource; });
 $('typeSource').addEventListener('change',e=>state.typeSource=e.target.value);
 document.querySelectorAll('#modeSeg button').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.mode)));
-// The markup hardcodes Bars as active; repaint for a saved mode. Painting
-// directly rather than via setMode so merely booting doesn't write prefs.
-document.querySelectorAll('#modeSeg button')
-  .forEach(b=>b.classList.toggle('on',b.dataset.mode===state.mode));
-$('typeSourceField').hidden = state.mode!=='type';
+// Not via setMode, so merely booting doesn't write prefs.
+control(paintMode);
 
 // Mode stays clickable while the visualiser is off — you may well be setting
 // it up before switching back on — but it's dimmed to show it isn't doing
@@ -353,7 +361,7 @@ $('tVisualiser').addEventListener('change',e=>{
   state.visualiser=e.target.checked;
   paintVisualiser();
 });
-paintVisualiser();
+control(paintVisualiser);
 
 const themeRow=$('themeRow');
 Object.entries(THEMES).forEach(([key,t])=>{
@@ -428,11 +436,10 @@ onPaletteChange(()=>{
   showFraming('coverFrameCtl', !!state.art);
 });
 
-syncCustomToTheme();
-paintThemes();
+control(syncCustomToTheme);
 
 /* ---------------- lyrics controls ---------------- */
-$('tLyrics').checked=state.lyrics;
+control(()=>{ $('tLyrics').checked=state.lyrics; });
 $('tLyrics').addEventListener('change',e=>state.lyrics=e.target.checked);
 function firstLyric(){
   return lyr.timed.find(line=>line.text.trim() && line.time-lyr.offsetMs/1000<audio.duration);
@@ -442,6 +449,7 @@ function paintLyricJump(){
     :lyr.loaded?'Check timing':'Add lyrics';
 }
 onLyricsChange(paintLyricJump);
+control(paintLyricJump);
 $('tLyrics').addEventListener('change',paintLyricJump);
 $('lyrOff').addEventListener('input',()=>queueMicrotask(paintLyricJump));
 $('lyricJump').onclick=()=>{
@@ -510,17 +518,17 @@ function paintAnimHint(){
   btn.disabled = !lyr.loaded || lyr.plain;
   btn.textContent = est ? 'Re-estimate word timings' : 'Estimate word timings';
 }
-lyrAnimSel.value=state.lyrAnim;
+control(()=>{ lyrAnimSel.value=state.lyrAnim; });
 lyrAnimSel.addEventListener('change',e=>{ state.lyrAnim=e.target.value; paintAnimHint(); });
 onLyricsChange(paintAnimHint);
-paintAnimHint();
+control(paintAnimHint);
 
-$('lyrOff').addEventListener('input',e=>{
-  lyr.offsetMs=+e.target.value;
+function paintOffset(){
+  $('lyrOff').value=lyr.offsetMs;
   $('lyrOffVal').textContent=(lyr.offsetMs/1000).toFixed(2)+' s';
-});
-$('lyrOff').value=lyr.offsetMs;
-$('lyrOffVal').textContent='0.00 s';
+}
+$('lyrOff').addEventListener('input',e=>{ lyr.offsetMs=+e.target.value; paintOffset(); });
+control(paintOffset);
 
 // Syllable weighting places the words; the audio pass then pulls them onto
 // what the singer actually did. The second pass wins on held notes and tempo
@@ -542,7 +550,7 @@ document.querySelectorAll('#estModeSeg button').forEach(b=>{
     queueSavePrefs();
   });
 });
-paintEstMode();
+control(paintEstMode);
 $('quickTiming').addEventListener('click',()=>$('lyrEstimateBtn').click());
 
 $('lyrEstimateBtn').addEventListener('click',async()=>{
@@ -553,7 +561,9 @@ $('lyrEstimateBtn').addEventListener('click',async()=>{
     return;
   }
 
-  const n=estimateWordTimes();
+  let n=0;
+  const step=edit('Word timings',()=>{ n=estimateWordTimes(); });
+  const revision=lyricsRevision();
   if(!n && !countEstimated()){
     lyrStatus('Every line already has real word timings');
     paintAnimHint();
@@ -577,7 +587,10 @@ $('lyrEstimateBtn').addEventListener('click',async()=>{
   lyrStatus(`Estimated ${n} line${n===1?'':'s'} — analysing the vocal for onsets…`);
   try{
     const onsets=await getOnsets(state.audioFile);
-    const refined=snapWordsToOnsets(onsets);
+    // Undone, replaced or retimed meanwhile: these aren't the lines it was for.
+    if(revision!==lyricsRevision()) return;
+    let refined=0;
+    amendLyrics(step,'Word timings',()=>{ refined=snapWordsToOnsets(onsets); });
     // Edit & sync is hidden in the demo, so don't send anyone looking for it.
     const check = DEMO.enabled ? '' : ' — check them in Edit & sync';
     lyrStatus(refined
@@ -606,7 +619,7 @@ $('lrcPasteBtn').addEventListener('click',()=>{
   if(show) area.focus();
 });
 $('lrcApplyBtn').addEventListener('click',()=>{
-  ingestLyricsText($('lrcPasteArea').value,'pasted');
+  edit('Load lyrics',()=>ingestLyricsText($('lrcPasteArea').value,'pasted'));
   $('lrcPasteArea').setAttribute('hidden','');
   $('lrcApplyBtn').setAttribute('hidden','');
 });
@@ -615,8 +628,8 @@ function nudgeOffset(ms){
   // Clamp read off the slider so the [ ] keys can always reach its full range.
   const lim=+$('lyrOff').max||3000;
   lyr.offsetMs=Math.max(-lim,Math.min(lim,lyr.offsetMs+ms));
-  $('lyrOff').value=lyr.offsetMs;
-  $('lyrOffVal').textContent=(lyr.offsetMs/1000).toFixed(2)+' s';
+  paintOffset();
+  paintLyricJump();
 }
 
 /* ---------------- lyric typography ---------------- */
@@ -642,89 +655,56 @@ Object.entries(LYRIC_FONTS).forEach(([key,f])=>{
   o.style.fontFamily=f.stack;   // preview the face in the dropdown itself
   lyrFontSel.appendChild(o);
 });
-lyrFontSel.value=state.lyrFont;
+control(()=>{ lyrFontSel.value=state.lyrFont; });
 lyrFontSel.addEventListener('change',e=>state.lyrFont=e.target.value);
 
 const lyrColor=$('lyrColor'), lyrThemeColor=$('tLyrThemeColor');
 // The swatch is meaningless while the theme is driving the colour, so grey it
 // out rather than letting it show a value that isn't being used.
 function syncColorEnabled(){ lyrColor.disabled=state.lyrThemeColor; }
-lyrColor.value=state.lyrColor;
-lyrThemeColor.checked=state.lyrThemeColor;
-syncColorEnabled();
+control(()=>{
+  lyrColor.value=state.lyrColor;
+  lyrThemeColor.checked=state.lyrThemeColor;
+  syncColorEnabled();
+});
 lyrColor.addEventListener('input',e=>state.lyrColor=e.target.value);
 lyrThemeColor.addEventListener('change',e=>{
   state.lyrThemeColor=e.target.checked;
   syncColorEnabled();
 });
 
-$('tLyrCaps').checked=state.lyrCaps;
-$('tLyrCaps').addEventListener('change',e=>state.lyrCaps=e.target.checked);
-
-// Same refresh-desync guard as the other sliders: force DOM back to state.
-[['lyrSize','lyrSizeVal','lyrSize'],
- ['lyrPos','lyrPosVal','lyrPos'],
- ['lyrOutline','lyrOutlineVal','lyrOutline'],
- ['fxTrails','fxTrailsVal','fxTrails'],
- ['fxZoom','fxZoomVal','fxZoom'],
- ['fxGlitch','fxGlitchVal','fxGlitch'],
- ['fxVignette','fxVignetteVal','fxVignette'],
- ['fxGrain','fxGrainVal','fxGrain']].forEach(([id,valId,key])=>{
-  const el=$(id), out=$(valId);
-  el.value=state[key];
-  out.textContent=state[key]+'%';
-  el.addEventListener('input',e=>{
-    state[key]=+e.target.value;
-    out.textContent=state[key]+'%';
-  });
+[['lyrSize'],['lyrPos'],['lyrOutline'],
+ ['fxTrails'],['fxZoom'],['fxGlitch'],['fxVignette'],['fxGrain'],
+ ['sens','sensV'],['bgDark','bgDarkness'],['shakeInt','shakeIntensity','shakeVal']]
+.forEach(([id,key=id,valId=id+'Val'])=>{
+  const paint=()=>{
+    $(id).value=state[key];
+    $(valId).textContent=state[key]+'%';
+  };
+  control(paint);
+  $(id).addEventListener('input',e=>{ state[key]=+e.target.value; paint(); });
 });
 
 /* ---------------- layer toggles ---------------- */
-// Some browsers restore a checkbox's last checked state on refresh
-// without firing 'change', which would leave it out of sync with state
-// (which always starts from these defaults). Force every toggle back in
-// line with state on load, same fix as the sliders below.
-$('tFlash').checked=state.flash;
-$('tParticles').checked=state.particles;
-$('tShake').checked=state.shake;
-$('tCard').checked=state.card;
-$('tArtBg').checked=state.artBg;
-$('tWm').checked=state.wm;
-$('tSafe').checked=state.safe;
-$('tFlash').addEventListener('change',e=>state.flash=e.target.checked);
-$('tParticles').addEventListener('change',e=>state.particles=e.target.checked);
-$('tShake').addEventListener('change',e=>state.shake=e.target.checked);
-$('tCard').addEventListener('change',e=>state.card=e.target.checked);
-$('tArtBg').addEventListener('change',e=>state.artBg=e.target.checked);
-$('tWm').addEventListener('change',e=>state.wm=e.target.checked);
-$('tSafe').addEventListener('change',e=>state.safe=e.target.checked);
-$('sens').addEventListener('input',e=>{
-  state.sensV=+e.target.value;
-  $('sensVal').textContent=state.sensV+'%';
-});
-$('bgDark').addEventListener('input',e=>{
-  state.bgDarkness=+e.target.value;
-  $('bgDarkVal').textContent=state.bgDarkness+'%';
-});
-$('shakeInt').addEventListener('input',e=>{
-  state.shakeIntensity=+e.target.value;
-  $('shakeVal').textContent=state.shakeIntensity+'%';
-});
-// Some browsers restore a slider's last DOM position on refresh without
-// firing 'input', which would leave the thumb out of sync with both the
-// label and state (which always start from these defaults). Force all
-// sliders back in line with state on load.
-$('sens').value=state.sensV;
-$('sensVal').textContent=state.sensV+'%';
-$('bgDark').value=state.bgDarkness;
-$('bgDarkVal').textContent=state.bgDarkness+'%';
-$('shakeInt').value=state.shakeIntensity;
-$('shakeVal').textContent=state.shakeIntensity+'%';
+for(const [id,key] of Object.entries({tFlash:'flash',tParticles:'particles',tShake:'shake',tCard:'card',
+  tArtBg:'artBg',tWm:'wm',tSafe:'safe',tLyrCaps:'lyrCaps'})){
+  control(()=>{ $(id).checked=state[key]; });
+  $(id).addEventListener('change',e=>{ state[key]=e.target.checked; });
+}
 
 /* ---------------- custom assets ---------------- */
-// Library projects restore images as well as toggles.
-$('tCustomBg').checked=state.customBg;
-$('tCoverArt').checked=state.useCustomArt;
+// Library projects restore images as well as toggles. Framing is offered for
+// what there is to frame.
+function paintUploads(){
+  $('tCustomBg').checked=state.customBg;
+  $('tCoverArt').checked=state.useCustomArt;
+  $('tVideoBg').checked=state.videoBg;
+  showFraming('bgFrame',!!state.customBgImage);
+  showFraming('coverFrameCtl',!!state.art);
+  showFraming('vidFrameCtl',!!video.sourceFile);
+  paintSectionSummaries();
+}
+control(paintUploads);
 /* --- framing for the two uploaded images --- */
 // A crop belongs to the picture it was made for, so every new upload starts
 // from a clean frame rather than inheriting the last one's zoom and pan.
@@ -765,13 +745,13 @@ function wireFraming(p){
   document.querySelectorAll('#'+p+'FitSeg button').forEach(b=>{
     b.addEventListener('click',()=>{ state[p+'Fit']=b.dataset.fit; apply(); });
   });
-  $(p+'FrameReset').addEventListener('click',()=>resetFraming(p));
+  $(p+'FrameReset').addEventListener('click',()=>edit('Reset framing',()=>resetFraming(p)));
   if(p==='vid'){
     document.querySelectorAll('#vidRateSeg button').forEach(b=>{
       b.addEventListener('click',()=>{ setVideoRate(+b.dataset.rate); paintFraming('vid'); });
     });
   }
-  paintFraming(p);
+  control(()=>paintFraming(p));
 }
 wireFraming('bg');
 wireFraming('cover');
@@ -785,11 +765,13 @@ function showFraming(id,on){ $(id).hidden=!on; }
 // made for, and the framing panel has to be showing or an inherited one can't
 // even be seen, let alone reset.
 function applyBackgroundImage(img){
-  resetFraming('bg');
-  buildCustomBg(img);
-  state.customBg=true;
-  $('tCustomBg').checked=true;
-  showFraming('bgFrame',true);
+  edit('Background image',()=>{
+    state.customBgImage=null;      // resetFraming would redraw the outgoing one
+    resetFraming('bg');
+    buildCustomBg(img);
+    state.customBg=true;
+    paintUploads();
+  });
   queueProject();
 }
 $('bgBtn').addEventListener('click',()=>$('bgInput').click());
@@ -810,16 +792,18 @@ onVideoStatus((msg,warn)=>{
   $('vidStatus').classList.toggle('warn',!!warn);
 });
 function useAsVideoBg(file){
-  resetFraming('vid');
   loadVideo(file,()=>{
-    $('tVideoBg').checked=true;
-    showFraming('vidFrameCtl',true);
+    edit('Background video',()=>{
+      video.sourceFile=file;
+      state.videoBg=true;
+      resetFraming('vid');
+      paintUploads();
+    });
     queueProject();
   });
 }
 $('vidBtn').addEventListener('click',()=>$('vidInput').click());
 $('vidInput').addEventListener('change',e=>{ const f=takeFile(e.target); if(f) useAsVideoBg(f); });
-$('tVideoBg').checked=state.videoBg;
 $('tVideoBg').addEventListener('change',e=>{
   if(e.target.checked && !video.src){
     e.target.checked=false;
@@ -827,20 +811,24 @@ $('tVideoBg').addEventListener('change',e=>{
     return;
   }
   state.videoBg=e.target.checked;
-  if(state.videoBg && !audio.paused) video.play().catch(()=>{});
-  else video.pause();
+  followAudio();
 });
+function followAudio(){
+  if(state.videoBg && video.src && !audio.paused) video.play().catch(()=>{});
+  else video.pause();
+}
 initVideoBg();
 
 $('coverBtn').addEventListener('click',()=>$('coverInput').click());
 $('coverInput').addEventListener('change',e=>{
   loadImageFile(takeFile(e.target), img=>{
-    state.customArt=img;
-    state.useCustomArt=true;
-    $('tCoverArt').checked=true;
-    resetFraming('cover');
-    refreshArt();
-    showFraming('coverFrameCtl',true);
+    edit('Cover art',()=>{
+      state.customArt=img;
+      state.useCustomArt=true;
+      resetFraming('cover');
+      refreshArt();
+      paintUploads();
+    });
     queueProject();
   });
 });
@@ -855,11 +843,17 @@ $('tCoverArt').addEventListener('change',e=>{
 });
 
 /* ---------------- recording ---------------- */
-initRecorder();
+initRecorder({changed:queueProject});
+initSafeZones(queueSavePrefs);
 // Loading a different track mid-take would splice two songs into one file.
 audio.addEventListener('emptied',()=>{ if(isRecording()) stopRecording(); });
 
-/* ---------------- clean mode ---------------- */
+/* ---------------- full screen player ---------------- */
+const watch=initWatch();
+$('fullscreenBtn').addEventListener('click',e=>{ e.stopPropagation(); watch.enter(); });
+
+/* ---------------- clean mode ----------------
+   Unlike the player above it has no controls at all, for an outside recorder. */
 const cleanHint=$('cleanHint');
 let hintTimer=null;
 $('cleanBtn').addEventListener('click',e=>{ e.stopPropagation(); enterClean(); });
@@ -906,6 +900,19 @@ document.addEventListener('keydown',e=>{
     || el.getAttribute('role')==='button';
   // Sliders own the arrow keys — including the editor's own seek bar.
   const slider = tag==='INPUT' && inputType==='range';
+  const letter = e.key.toLowerCase(), plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+  // The full screen player has its own few keys and no others.
+  if(watch.on){
+    if(!plain) return;
+    if(e.key==='Escape' || letter==='f'){ e.preventDefault(); watch.leave(); }
+    else if(e.code==='Space'){
+      if(activatable) return;
+      e.preventDefault(); if(state.hasTrack) playBtn.click();
+    }else if(e.key==='ArrowLeft' || e.key==='ArrowRight'){
+      e.preventDefault(); watch.skip(e.key==='ArrowLeft'?-5:5);
+    }
+    return;
+  }
   // Enter is the tap key while syncing — but never while editing a line's
   // words, and never in place of activating the button you're focused on.
   if(isEditorOpen() && e.key==='Enter' && !typing && !activatable){
@@ -946,6 +953,9 @@ document.addEventListener('keydown',e=>{
   }
   else if(e.key==='['){ nudgeOffset(-100); }
   else if(e.key===']'){ nudgeOffset(+100); }
+  else if(letter==='f'){
+    if(!e.repeat && $('lyrModal').hidden){ exitClean(); watch.enter(); }
+  }
   else if(e.key==='c'||e.key==='C'){
     document.body.classList.contains('clean')?exitClean():enterClean();
   }
@@ -1020,8 +1030,10 @@ addEventListener('pointercancel',endDrag);
 resizer.addEventListener('dblclick',()=>applyPanelWidth(PANEL_DEFAULT));
 resizer.addEventListener('keydown',e=>{
   const step=e.shiftKey?40:10;
-  if(e.key==='ArrowLeft'){ e.preventDefault(); applyPanelWidth(state.panelW-step); }
-  else if(e.key==='ArrowRight'){ e.preventDefault(); applyPanelWidth(state.panelW+step); }
+  // From what is on screen: a narrow window shows less than the saved width.
+  const width=$('console').offsetWidth;
+  if(e.key==='ArrowLeft'){ e.preventDefault(); applyPanelWidth(width-step); }
+  else if(e.key==='ArrowRight'){ e.preventDefault(); applyPanelWidth(width+step); }
   else if(e.key==='Home'){ e.preventDefault(); applyPanelWidth(PANEL_DEFAULT); }
 });
 
@@ -1064,11 +1076,6 @@ function setDirector(on){
   $('director').checked=on;
   $('director').dispatchEvent(new Event('change',{bubbles:true}));
 }
-// Puts back the whole style on screen now, custom colours included.
-function captureStyle(){
-  const style=captureCurrentStyle(), director=$('director').checked;
-  return ()=>{ applyPreset(style); setDirector(director); };
-}
 // What Smart Create applied this session, so the base keeps its name.
 const drafted=new Map();
 function applyIdea(file,idea,director){
@@ -1076,7 +1083,7 @@ function applyIdea(file,idea,director){
     applyPreset(idea.base.style);
     setDirector(director);
     drafted.set(JSON.stringify(captureCurrentStyle()),idea.name);
-  },captureStyle(),idea.name);
+  },idea.name);
   if(!applied) return setStatus('Finish moving the block and try again.',true);
   paintLook();
   queueSavePrefs();
@@ -1087,7 +1094,7 @@ function applyIdea(file,idea,director){
 }
 const ideas=initIdeas({ready:()=>metaReady,apply:applyIdea});
 $('smartCreate').onclick=()=>ideas.open();
-initSections();
+const sectionLane=initSections();
 let timeline, gallery, tiles;
 function paintLook(){
   const cut=timeline?.current();
@@ -1129,13 +1136,13 @@ function useStyle(id){
   if(smartStart && !$('startPanel').hidden) document.querySelector('[data-launch=manual]').click();
   if(id.startsWith('builtin:')){
     const look=looks.find(l=>'builtin:'+l[0]===id);
-    if(!timeline.replace(look[0])) applyLook(look);
+    if(!timeline.replace(look[0])) edit('Style '+look[0],()=>applyLook(look));
     return;
   }
   const style=getStyle(id);
   if(!style) return;
   const {name}=library.presets.find(p=>p.id===id);
-  if(!timeline.replace(name,style)) applyPreset(style);
+  if(!timeline.replace(name,style)) edit('Style '+name,()=>applyPreset(style));
   queueSavePrefs();
   queueProject();
 }
@@ -1206,11 +1213,33 @@ document.addEventListener('keydown',paintLook);
 // closed inside that window would otherwise lose the tail.
 addEventListener('pagehide',()=>{ saveSync(); if(!resetting) savePrefs(); });
 
+// Everything outside `state` that follows the values an undo has put back.
+function repaint(values){
+  const keys=Object.keys(values);
+  const has=(...some)=>some.some(key=>keys.includes(key));
+  if(has('background') && !state.customBgImage) state.customBgCanvas=null;
+  if(has('cover','useCustomArt')) refreshArt();      // the Auto theme as well
+  if(keys.some(key=>/^background$|^(bg|cover)(Fit|Zoom|X|Y)$/.test(key))) reframeBackgrounds();
+  if(has('video')) restoreVideo(values.video);
+  if(has('vidRate')) setVideoRate(state.vidRate);
+  if(has('videoBg')) followAudio();
+  for(const paint of painters) paint();
+  buildSpokeColors();
+  if(has('director')) updateDirector();
+  if(has('lyrics','offsetMs')) sectionLane.refresh();
+  timeline.restored(has('cuts'));
+  paintLook();
+  queueSavePrefs();
+  queueProject();
+}
+
+initSliders();
 initProjects(DEMO.enabled,isRecording);
 audio.addEventListener('loadedmetadata',()=>{
   startProject(restored);
   restored=null;
 });
+initHistory({paint:repaint,busy:()=>timeline.busy()});   // after everything that fills in a new song
 if(restored){
   const {files,data}=restored;
   const image=async file=>{
@@ -1230,14 +1259,8 @@ if(restored){
       showFraming('bgFrame',true);
     }
     if(files.video){
-      const on=state.videoBg;
-      video.sourceFile=files.video;
-      loadVideo(files.video,()=>{
-        state.videoBg=on;
-        if(!on) video.pause();
-        $('tVideoBg').checked=on;
-        showFraming('vidFrameCtl',true);
-      });
+      restoreVideo(files.video);
+      showFraming('vidFrameCtl',true);
     }
     loadFile(files.audio,{autoplay:false,metadata:data.options});
   }catch{

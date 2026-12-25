@@ -106,7 +106,7 @@ export function sampleDisplay(time=0){
 
 /* ---------------- drawing ---------------- */
 
-function drawStill(canvas,style,time,crop,disp,move){
+function drawStill(canvas,style,time,crop,disp,move,song={at:42+time,length:187}){
   const t=time+START;
   Object.assign(clock,{offline:true,step:1,analyser:null,beatAnalyser:null,
     random:mulberry32(Math.round(time*1000)+1)});
@@ -114,7 +114,7 @@ function drawStill(canvas,style,time,crop,disp,move){
   const poses=[7,6,5,4,3,2,1,0].map(i=>()=>pose(t-i/24));
   renderView(canvas,style,{still:true,crop,disp,move,poses,
     spectrum:n=>spectrum(clock.media,n), wave:n=>wave(clock.media,n),
-    history:waveHistory(t), song:{at:42+time,length:187}});
+    history:waveHistory(t), song});
 }
 function still(...args){
   const saved={...clock};
@@ -127,9 +127,10 @@ function still(...args){
 
 // One frame of `style`, a patch of state keys, at loop time `time` in seconds.
 // `crop` is {x,y,w,h} in frame coordinates. `disp` null leaves the lyrics out.
-export function renderScene(canvas,style,{time=0,crop,disp=sampleDisplay(time)}={}){
+// `song` is what the song card shows, {at,length} in seconds.
+export function renderScene(canvas,style,{time=0,crop,disp=sampleDisplay(time),song}={}){
   if(clock.offline) return false;
-  return still(canvas,style,time,crop,disp,null);
+  return still(canvas,style,time,crop,disp,null,song);
 }
 
 // `p` is how far through its duration the transition is, 0..1. The easing is

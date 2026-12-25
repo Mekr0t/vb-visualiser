@@ -69,4 +69,5 @@ export function initSections(){
   $('tLyrics').addEventListener('change',later);
   $('lyrOff').addEventListener('input',later);
   document.addEventListener('keydown',e=>{ if(e.key==='['||e.key===']') later(); });
+  return {refresh:later};
 }

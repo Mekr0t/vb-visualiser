@@ -135,6 +135,7 @@ export function prepareDirector(file){
   mine.catch(()=>{ if(pending===mine) pending=null; });
   return pending;
 }
+export const planFor=file=>source===file ? plan : null;
 export function currentShot(file,time){
   return plan && source===file ? shot(plan,time) : null;
 }

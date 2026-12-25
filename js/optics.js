@@ -1,4 +1,5 @@
 import {hexToRgb,withAlpha} from './utils.js';
+import {redraw} from './pace.js';
 
 const vertex=`
 attribute vec2 point;
@@ -186,7 +187,7 @@ function createRenderer(){
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
   canvas.addEventListener('webglcontextlost',e=>e.preventDefault());
-  canvas.addEventListener('webglcontextrestored',()=>{renderer=undefined;});
+  canvas.addEventListener('webglcontextrestored',()=>{renderer=undefined; redraw();});
   return (mode,colors,time,low,high)=>{
     if(gl.isContextLost()) return null;
     if(!programs.has(mode)){

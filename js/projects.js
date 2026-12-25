@@ -4,7 +4,10 @@ import {audio} from './audio.js';
 import {video} from './videobg.js';
 import {lyr,onLyricsChange,rebuildTimed,lyrStatus} from './lyrics.js';
 import {sequence,validCuts} from './looks.js';
-import {$,fmtTime} from './utils.js';
+import {$} from './utils.js';
+import {clock} from './clock.js';
+import {currentLook,storedLook,picture} from './thumbs.js';
+import {initProjectGallery} from './project-gallery.js';
 import {packProject,unpackProject} from './project-file.js';
 
 const extras=['title','artist','recRange','recFrom','recTo','customBg','useCustomArt','videoBg','vidRate',
@@ -91,14 +94,16 @@ function write(session,snap,manual){
       history.unshift({...prior.current,savedAt:prior.updated});
     const trimmed=history.length>12;
     history.splice(12);
+    // `thumb` sits beside the data: not part of versions, backups or revisions.
     docs.put({id:session.id,created:prior?.created??now,rev:session.rev+1,
-      updated:now,current:snap.data,history});
+      updated:now,current:snap.data,history,...(prior?.thumb && {thumb:prior.thumb})});
     if(trimmed || (prior && Object.values(prior.current.files).some(id=>!Object.values(snap.data.files).includes(id))))
       await pruneMedia(docs,media);
   });
 }
 
 let active=null, timer, tail=Promise.resolve(), enabled=false;
+let recording=()=>false, library=null;
 const report=(text,bad=false)=>{
   $('saveState').textContent=text;
   $('saveState').classList.toggle('failed',bad);
@@ -106,11 +111,66 @@ const report=(text,bad=false)=>{
 function failure(err){
   return err.name==='QuotaExceededError'?'Browser storage full. Free space and retry.':err.message||'Storage unavailable';
 }
+/* Thumbnails follow the saves, seldom and in idle time. They never hold up or
+   fail one. */
+let thumbTimer=0, thumbAt=0;
+const idle=fn=>window.requestIdleCallback ? requestIdleCallback(fn,{timeout:2000}) : setTimeout(fn,100);
+const canDraw=()=>enabled && !recording() && !clock.offline && !$('exportDialog').open;
+function keepThumb(id,thumb,onlyMissing){
+  return transaction('readwrite',async docs=>{
+    const doc=await request(docs.get(id));
+    if(!doc || (onlyMissing && doc.thumb)) return;
+    doc.thumb=thumb;
+    docs.put(doc);
+  });
+}
+function queueThumb(){
+  if(thumbTimer) return;
+  thumbTimer=setTimeout(()=>{ thumbTimer=0; idle(()=>makeThumb()); },Math.max(1200,thumbAt+5000-Date.now()));
+}
+// The open project's picture, if it would differ from the stored one. Without
+// `wait` it is drawn at once, before the project is left.
+async function makeThumb(wait=true){
+  const session=active;
+  const open=()=>session?.file===state.audioFile && !audio.error && Number.isFinite(audio.duration) && canDraw();
+  try{
+    if(!open()) return null;
+    let look=currentLook();
+    if(look.key===session.thumbKey) return null;
+    if(wait){
+      await look.ready();
+      await tail.catch(()=>{});
+      if(session!==active || !open()) return null;
+      look=currentLook();
+    }
+    const made=picture(look);
+    thumbAt=Date.now();
+    const blob=await made;
+    if(!blob) return null;
+    await keepThumb(session.id,{blob,key:look.key});
+    session.thumbKey=look.key;
+    return {id:session.id,blob};
+  }catch(error){
+    console.warn('Thumbnail',error);
+    return null;
+  }
+}
+// For a project that has none: drawn from its record, and kept.
+async function drawStored(doc){
+  if(!canDraw()) return null;
+  const look=await storedLook(doc.current,kind=>
+    transaction('readonly',(docs,media)=>request(media.get(doc.current.files[kind]))));
+  if(!canDraw()) return null;
+  const blob=await picture(look);
+  if(blob) await keepThumb(doc.id,{blob,key:''},true).catch(()=>{});
+  return blob;
+}
 function save(manual=false){
   clearTimeout(timer);
   timer=null;
   const session=active;
   if(!session || session.file!==state.audioFile || audio.error || !Number.isFinite(audio.duration)) return tail;
+  queueThumb();
   const snap=snapshot();
   const key=JSON.stringify(snap.data);
   if(!manual && key===session.last){
@@ -152,6 +212,7 @@ export function queueProject(){
 export function leaveProject(){
   if(!enabled) return;
   save();
+  makeThumb(false);
   active=null;
   $('saveState').hidden=true;
   const url=new URL(location.href);
@@ -181,7 +242,7 @@ export async function readProject(){
         files[kind]=file;
         fileIds.set(file,key);
       }
-      return {id,rev:doc.rev,data:doc.current,files};
+      return {id,rev:doc.rev,data:doc.current,files,thumbKey:doc.thumb?.key};
     });
     const {prefs,options}=result.data;
     applySettings(prefs);
@@ -206,36 +267,33 @@ export function startProject(saved){
     lyrStatus(lyr.loaded?'Restored project lyrics':'');
     audio.currentTime=Math.min(saved.data.position,audio.duration);
   }
-  active={id:saved?.id??uid(),rev:saved?.rev??0,file:state.audioFile};
+  active={id:saved?.id??uid(),rev:saved?.rev??0,file:state.audioFile,thumbKey:saved?.thumbKey};
   $('saveState').hidden=false;
   $('recoverProject').hidden=true;
   $('saveState').title='Save a version';
   if(saved){
     active.last=JSON.stringify(snapshot().data);
     report('Saved locally');
+    queueThumb();
   }else save();
 }
 
-function element(tag,text){
-  const node=document.createElement(tag);
-  node.textContent=text;
-  return node;
-}
-function action(label,fn){
-  const button=element('button',label);
-  button.onclick=()=>perform(fn);
-  return button;
-}
-let busy=false;
-async function perform(fn){
-  if(busy) return;
+let busy=false, running;
+// One at a time. A second click is dropped, but with `wait` it takes its turn.
+async function perform(fn,wait=false){
+  while(busy){
+    if(!wait) return;
+    await running;
+  }
   busy=true;
+  let done;
+  running=new Promise(resolve=>{ done=resolve; });
   $('libraryStatus').textContent='';
   try{await fn();}
   catch(err){
     $('libraryStatus').textContent=failure(err);
     if(!$('projectsDialog').open) $('projectsDialog').showModal();
-  }finally{busy=false;}
+  }finally{ busy=false; done(); }
 }
 
 async function exportProject(id){
@@ -287,61 +345,44 @@ async function copy(doc,version){
     const data=version||source.current;
     const suffix=version?' · restored':' · copy';
     const current={...data,name:data.name.slice(0,96-suffix.length)+suffix};
-    docs.add({id,rev:1,created:now,updated:now,current,history:[]});
+    docs.add({id,rev:1,created:now,updated:now,current,history:[],
+      ...(!version && source.thumb && {thumb:source.thumb})});
   });
   return id;
 }
-const date=t=>new Date(t).toLocaleString();
 async function renderLibrary(){
-  const target=$('projectList');
-  const projects=(await list()).sort((a,b)=>b.updated-a.updated);
+  const projects=await list();
   $('saveVersion').disabled=!active;
-  target.replaceChildren();
-  if(!projects.length) target.append(element('p','Choose a song to create your first project.'));
-  for(const doc of projects){
-    const row=document.createElement('article');
-    const current=doc.id===active?.id;
-    const name=element('h3',doc.current.name);
-    if(current) name.append(element('small','Current'));
-    const info=element('p',[fmtTime(doc.current.duration),doc.current.cuts.length?doc.current.cuts.length+1+' scenes':'1 scene',date(doc.updated)].join(' · '));
-    const controls=document.createElement('div');
-    controls.append(action(current?'Continue':'Open',async()=>{
-      if(current) return $('projectsDialog').close();
-      await save();
-      navigate(doc.id);
-    }), action('Duplicate',async()=>{
-      await save();
-      navigate(await copy(doc));
-    }));
-    controls.append(action('Export .vbproject',()=>exportProject(doc.id)));
-    const history=element('section','');
-    history.hidden=true;
-    if(doc.history.length){
-      controls.append(action('History ('+doc.history.length+')',()=>{history.hidden=!history.hidden;}));
-      for(const entry of doc.history){
-        const line=element('div','');
-        line.append(element('span',(entry.manual?'Saved':'Auto')+' · '+date(entry.savedAt)),
-          action('Restore as copy',async()=>{
-            await save();
-            navigate(await copy(doc,entry));
-          }));
-        history.append(line);
-      }
-    }
-    if(!current) controls.append(action('Delete',async()=>{
-      if(!confirm('Delete “'+doc.current.name+'” and all its versions from this browser?')) return;
-      await transaction('readwrite',async(docs,media)=>{
-        const latest=await request(docs.get(doc.id));
-        if(latest?.rev!==doc.rev) throw Error('Project changed. Reopen Projects and try again.');
-        docs.delete(doc.id);
-        await pruneMedia(docs,media);
-      });
-      await renderLibrary();
-      await recent();
-    }));
-    row.append(name,info,controls,history);
-    target.append(row);
+  library.render(projects,active?.id);
+}
+// Any project, the open one included. A newer revision elsewhere wins.
+async function rename(doc,name){
+  if(active?.id===doc.id){
+    $('projectName').value=name;
+    await save();
+  }else{
+    await transaction('readwrite',async docs=>{
+      const latest=await request(docs.get(doc.id));
+      if(latest?.rev!==doc.rev) throw Error('Project changed. Reopen Projects and try again.');
+      latest.current={...latest.current,name};
+      latest.rev++;
+      docs.put(latest);
+    });
   }
+  await renderLibrary();
+  await recent();
+  $('libraryStatus').textContent='';
+}
+async function remove(doc){
+  await transaction('readwrite',async(docs,media)=>{
+    const latest=await request(docs.get(doc.id));
+    if(latest?.rev!==doc.rev) throw Error('Project changed. Reopen Projects and try again.');
+    docs.delete(doc.id);
+    await pruneMedia(docs,media);
+  });
+  await renderLibrary();
+  await recent();
+  $('newProject').focus();
 }
 async function recent(){
   const button=$('resumeProject');
@@ -349,15 +390,47 @@ async function recent(){
   try{
     const doc=(await list()).sort((a,b)=>b.updated-a.updated)[0];
     if(!doc || active) return;
-    button.textContent='Resume · '+doc.current.name;
+    const label=document.createElement('span');
+    label.textContent='Resume · '+doc.current.name;
+    button.replaceChildren(label);
     button.hidden=false;
     button.onclick=()=>navigate(doc.id);
+    // Not while that project itself is being restored.
+    if(new URL(location.href).searchParams.has('project')) return;
+    const blob=doc.thumb?.blob??await drawStored(doc).catch(()=>null);
+    if(!blob || !label.isConnected) return;
+    const img=document.createElement('img');
+    img.alt='';
+    img.onload=()=>URL.revokeObjectURL(img.src);
+    img.src=URL.createObjectURL(blob);
+    button.prepend(img);
   }catch{ $('storageHint').textContent='Browser storage unavailable. Changes will not be saved.'; }
 }
-export function initProjects(demo,recording){
+export function initProjects(demo,isRecording){
   if(demo){$('projectsBtn').hidden=true;return;}
   enabled=true;
+  recording=isRecording;
   const dialog=$('projectsDialog');
+  library=initProjectGallery({
+    perform,rename,remove,exportFile:exportProject,
+    async open(doc){
+      if(doc.id===active?.id) return dialog.close();
+      await save();
+      navigate(doc.id);
+    },
+    async duplicate(doc){
+      await save();
+      navigate(await copy(doc));
+    },
+    async restore(doc,entry){
+      await save();
+      navigate(await copy(doc,entry));
+    },
+    start(){
+      dialog.close();
+      $('fileInput').click();
+    }
+  },drawStored);
   dialog.oncancel=e=>{if(busy) e.preventDefault();};
   $('importProject').onclick=()=>{if(!busy) $('projectFile').click();};
   $('projectFile').onchange=e=>{
@@ -371,9 +444,11 @@ export function initProjects(demo,recording){
       return;
     }
     audio.pause();
+    library.reset();
     dialog.showModal();
     await save().catch(()=>{});
     await renderLibrary();
+    makeThumb().then(made=>{ if(made) library.picture(made.id,made.blob); });
   });
   $('recoverProject').onclick=()=>perform(async()=>{
     const snapshotCopy=snapshot();

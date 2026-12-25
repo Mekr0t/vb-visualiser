@@ -15,4 +15,16 @@ assert.equal(schema.properties.lyrSize.minimum,70);
 assert.equal(schema.additionalProperties,false);
 assert.deepEqual(schema.required,Object.keys(schema.properties));
 assert(!schema.properties.theme.enum.includes('custom'));
+// Every value offered to the Director must actually be accepted by the app.
+const candidate=Object.fromEntries(schema.required.map(key=>[key,state[key]]));
+validateSettings(candidate);
+for(const [key,property] of Object.entries(schema.properties)){
+  for(const value of property.enum||[]) validateSettings({...candidate,[key]:value});
+  if(property.minimum!==undefined){
+    validateSettings({...candidate,[key]:property.minimum});
+    validateSettings({...candidate,[key]:property.maximum});
+    assert.throws(()=>validateSettings({...candidate,[key]:property.minimum-1}));
+    assert.throws(()=>validateSettings({...candidate,[key]:property.maximum+1}));
+  }
+}
 console.log('Strict settings validation passed');

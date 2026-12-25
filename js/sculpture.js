@@ -1,4 +1,5 @@
 import {hexToRgb,withAlpha} from './utils.js';
+import {redraw} from './pace.js';
 
 // All surfaces use the same UV grid. Recompute normals after displacement
 // so the moving studio reflections follow the beat as well as the silhouette.
@@ -167,7 +168,7 @@ function createSurface(){
     gl.disable(gl.BLEND);
   }
   canvas.addEventListener('webglcontextlost',event=>event.preventDefault());
-  canvas.addEventListener('webglcontextrestored',()=>{surface=undefined;});
+  canvas.addEventListener('webglcontextrestored',()=>{surface=undefined; redraw();});
   return (time,low,high,knot,colors,ribbon)=>{
     if(gl.isContextLost()) return null;
     gl.uniform1f(loc.t,time);

@@ -40,6 +40,7 @@ export const state = {
   recFps:30,           // 30 | 60, capture rate for the video export
   recRange:false,      // true = export only recFrom..recTo instead of the whole track
   recFrom:0, recTo:0,  // seconds
+  safeZone:'off',      // off | tiktok | reels | shorts, an overlay on the preview only
   sensV:60,            // 0–100, higher = more beats
   bgDarkness:50,       // 0–120, how much the bg image is dimmed (beat flash brightens it)
   shakeIntensity:50,   // 0–100, scales screen-shake displacement (50 = original baseline)

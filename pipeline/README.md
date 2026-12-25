@@ -268,6 +268,12 @@ Settings are additionally validated in JavaScript before any mutation. The
 Director's schema derives enums and numeric limits from the app, and exposes
 only creative settings. Custom palettes are currently available through an
 explicit settings file, rather than the Director schema.
+Director and Critic replies are also checked locally against that schema before
+use: missing/extra fields, wrong types, invalid scores and out-of-range values
+fail the run. The Director receives the render range; its schema fixes the
+lyrics toggle for vocal/instrumental tracks and excludes Auto/art background
+when no cover is available. The Critic receives cover art as a labelled reference
+in addition to the video frames.
 
 Other useful options:
 
@@ -288,6 +294,10 @@ Other useful options:
 
 Each run includes `analysis.json`, `track.json`, `report.json`, and attempt
 folders with settings, preview frames, reviews, captures, MP4s and final frames.
+Each preview's `frames.json` pairs filenames with requested and actual song
+timestamps. Every candidate starts from default preferences before its settings
+are applied, so omitted settings cannot leak from an earlier candidate into its
+review and then disappear in the fresh full renderer.
 The report records the input audio hash, configuration, checks and status.
 Successful AI-reviewed MP4s are copied to `approved/video.mp4`. Any failure or
 skipped review creates `needs-a-look/report.json` and, if available,
@@ -309,9 +319,12 @@ conservative production gates; a deliberately static or unusually quiet video
 may require review. They do not prove exact audiovisual synchronization.
 
 The Critic scores legibility, mood and composition from 1 to 5; code requires
-all three to score at least 4. Stills include energy-rise candidates, the
-longest lyric line, and distributed moments. Previews use real playback with
-1.5 seconds of warm-up. They are appearance approximations: random particles,
+all three to score at least 4. Empty frame sets cannot be reviewed. Stills include
+the longest lyric line visible in the selected range, quiet/loud moments,
+up to two energy-rise candidates, and distributed moments. Previews clear previous
+particle/trail history and use real playback with 1.5 seconds of warm-up (nine
+seconds for the scrolling waveform, limited by the track start). They are
+appearance approximations: random particles,
 trails, waveform history and rotation will differ from a full take. Previews are
 still real playback even when the take is rendered offline. The full take starts
 with fresh renderer state, and final review samples the encoded video. Motion
@@ -330,6 +343,8 @@ attention (also the command-line errors).
 ```powershell
 node pipeline/test_settings.mjs
 .venv/Scripts/python -m unittest pipeline.test_pipeline
+.venv/Scripts/python -m unittest pipeline.test_review
+.venv/Scripts/python -m unittest pipeline.test_review_browser
 .venv/Scripts/python -m unittest pipeline.test_browser
 ```
 

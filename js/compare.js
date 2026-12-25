@@ -13,6 +13,7 @@ import {reduceMotion} from './config.js';
 import {isRecording} from './recorder.js';
 import {clock} from './clock.js';
 import {fontsFor,stopPreview} from './hover.js';
+import {createGate} from './pace.js';
 
 // `current()` is the style on screen, `scene()` the cut at the playhead,
 // `apply(id)` what picking a card does.
@@ -21,7 +22,7 @@ export function initCompare({current,scene,apply}){
   const sides=['A','B'].map(letter=>({
     select:$('compare'+letter), canvas:$('canvas'+letter), use:$('use'+letter), style:null
   }));
-  let frozen, raf=0, wasRunning=false, seeking=false, started=0, last=0;
+  let frozen, gate, raf=0, wasRunning=false, seeking=false, started=0, last=0;
 
   function fill(select,value){
     const group=(label,entries)=>{
@@ -56,6 +57,7 @@ export function initCompare({current,scene,apply}){
   function frame(now){
     raf=requestAnimationFrame(frame);
     if(state.hasTrack){
+      if(!gate(now,...sides.map(s=>s.style))) return;
       tickLive(now);
       for(const side of sides) renderLive(side.canvas,side.style);
       const length=Number.isFinite(audio.duration)?audio.duration:0;
@@ -90,6 +92,7 @@ export function initCompare({current,scene,apply}){
     // Not the close button, the first one: Space is for playing here.
     if(state.hasTrack) play.focus();
     wasRunning=stopRenderLoop();
+    gate=createGate();
     started=performance.now();
     last=0;
     raf=requestAnimationFrame(frame);

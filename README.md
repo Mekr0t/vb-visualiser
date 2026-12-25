@@ -73,7 +73,7 @@ palette extractor handles that, `captureStream()` then throws and the recorder
 
 ## Tests
 
-Open `test.html` on the same server: 464 assertions, no framework, no install,
+Open `test.html` on the same server: 535 assertions, no framework, no install,
 no network. Test audio is synthesised in the page, so it runs offline, and the
 tab title carries the result so you don't have to read the page to know.
 
@@ -93,6 +93,9 @@ visible; it isn't stuck.
 The LRCLIB word timings are covered with a faked `fetch`, made-up words and
 synthesised clicks: parsing including malformed files, the audio check, falling
 back to another record, races with edits and track changes, and the search list.
+
+`python -m unittest pipeline.test_performance` checks when the live app draws
+and when it rests.
 
 Not covered, deliberately: the real LRCLIB, and the DOM wiring in `main.js`.
 
@@ -122,7 +125,8 @@ frame rather than radiating from a centre; and Type, which makes the letters the
 visualiser, cutting big text out of a live spectrum. Or off entirely (`V`) for
 the plain lyric-video look, with flash and particles still firing from where the
 visual would have been. Pausing holds the last frame drawn rather than
-collapsing to a flat line.
+collapsing to a flat line. A few seconds later the app stops drawing
+altogether, film grain included, until something changes.
 
 **Six themes** — Studio, Neon, Ember, Soda, plus **Auto**, which extracts a
 palette from the cover art — discarding the near-black, near-white and near-grey
@@ -134,7 +138,9 @@ grey ramp rather than invented colour.
 **Beat reactions** — spectral-flux detection on a dedicated unsmoothed analyser
 drives flash, particle bursts and optional screen shake, with a sensitivity
 control over how many beats count. Motion scales by the frame delta, so a
-project looks the same at 60 Hz, 120 Hz, or on a machine dropping frames.
+project looks the same at 60 Hz, 120 Hz, or on a machine dropping frames. On
+displays faster than 100 Hz the live picture is drawn at an even 50-72 fps;
+recording takes every frame.
 
 **Lyrics** — auto-fetched from [LRCLIB](https://lrclib.net) on track load, with
 a search picker when the exact match misses. Synced LRC renders as a 3-line
@@ -241,7 +247,23 @@ The browser combines H.264 video and AAC audio locally using the bundled
 or HTTPS and a browser with both encoders. Output is held in memory until
 download, so use section export for long tracks. **Record in real time**
 uses MediaRecorder instead (MP4 or WebM). Keep the tab visible for live
-recording. **Clean screen** is available for an external recorder.
+recording. **Clean screen** (in Export, or C) hides everything but the
+picture for an external recorder.
+
+**Safe zones** (in Export) shade what TikTok, Reels or Shorts cover with their
+own buttons and captions, and outline the clear area. It is an overlay on the
+preview, never part of the canvas, so no export or recording contains it; Clean
+screen, the full screen player and the start screen hide it. Margins on
+1080×1920, in `js/safezones.js`:
+
+| | Top | Bottom | Left | Right |
+|---|---|---|---|---|
+| TikTok | 240 | 660 | 120 | 120, plus a 180 px button column from y=840 |
+| Reels | 269 | 672 | 65 | 65 |
+| Shorts | 288 | 672 | 48 | 192 |
+
+They come from the platforms' ad safe-zone templates as reported by third
+parties. Ordinary posts have no official numbers, so treat them as approximate.
 
 **Console** — Style, Lyrics, Adjust and Export tabs, resizable from 240 to
 640 px. Folded sections still say what's set inside them where the canvas
@@ -252,22 +274,35 @@ than wedging the app. Per-track settings and uploads are part of Projects.
 ## Projects
 
 Opening a song starts a local project. Wait for **Saved locally** before
-closing the editor. **Projects** lists saved edits. **Resume** on the start
-screen opens the latest one. A project stores the audio, background and
+closing the editor. **Projects** shows them as cards with a picture of each
+look, its length, number of scenes and when it was last edited. Click a card
+to open it. Its ⋯ menu renames, duplicates, exports, deletes it or shows its
+history. With more than six projects you can search by name and sort by last
+edit, name or creation. **Resume** on the start screen opens the latest one.
+
+A card's picture is drawn when the project is saved and something visible has
+changed. It is kept beside the project, not in its versions or backups, and is
+drawn again from the saved style and lyrics where it is missing (older,
+imported or restored projects). Such a picture can't show cover art embedded
+in the audio file until the project is opened, and a video background is never
+in the picture.
+
+A project stores the audio, background and
 cover uploads, framing, typography, lyric and word timestamps, sync offset,
 scene cuts, transitions, export range and playback position. Loading another
 track starts a separate project. The fixed showcase does not save projects.
 
 Choose **Save version** for a checkpoint. Automatic checkpoints retain the
 previous state on changes at least a minute apart. The latest 12 manual and
-automatic checkpoints are kept in addition to the current edit. **History →
+automatic checkpoints are kept in addition to the current edit. **⋯ → History →
 Restore as copy** opens a previous version without overwriting newer edits.
 **Duplicate** creates an independent edit sharing the same stored media.
-To delete a project, switch to another project or choose **New project** first.
+**Delete** asks on the card itself. To delete the open project, switch to
+another one or choose **New project** first.
 
 ### Portable backups
 
-In **Projects**, choose **Export .vbproject** on any saved project. The browser
+In **Projects**, choose **⋯ → Export .vbproject** on any saved project. The browser
 downloads a single editable backup containing the latest saved edit, retained
 checkpoints and all media they reference, including older uploads. Shared files
 are included once. The backup is unencrypted and can be as large as the original
@@ -298,6 +333,14 @@ The compact player offers **Add lyrics** or **Play first line**. In Export,
 moving the start back if necessary to fit. Select **Full song** for the
 complete track. Loading a new track clears the previous export range.
 
+**Best part** (15, 30 or 60 s) sets the range to the most interesting stretch of
+about that length and moves the playhead there, so you can listen first. It
+weighs the sections Smart Create detects (chorus and drop most), words that come
+back, energy, and whether the clip opens as a part or a rise begins; silence and
+long unsung gaps count against it. It avoids starting or ending inside a sung
+line and may run up to a fifth short to do so. Lengths as long as the song are
+unavailable. Like the sections, it is an estimate, and lyrics help.
+
 **Manual Editor** starts with your chosen style. Select **Smart Create**
 before loading audio to get three edits to choose from as soon as it loads. Selecting a style card
 on the start screen switches back to Manual Editor.
@@ -317,7 +360,20 @@ and move its onset in 100 ms steps. Word times follow the line.
 Click **Timeline** beside the player to open Studio from Quick, or collapse
 the editing lanes in Studio for a larger preview. Switching workspaces keeps
 your edits and playback position. The app remembers your workspace locally.
-Use the expand icon or C for a clean preview. Click it or press Escape to exit.
+
+**Full screen player** (the expand icon beside the timeline, or F) shows the
+picture as large as the screen allows, with play, seek, the song's sections
+and an exit button. The controls fade after two seconds and come back when you
+move, tap or tab to them. Space plays, ← and → skip 5 s, Escape or F leaves.
+Where the browser has no full screen (iPhone), the player fills the page. It
+also works before a song is loaded.
+
+**Clean screen** (C, or the button in Export) is for recording the screen with
+another program: the picture and nothing else, no controls at all. Click it or
+press Escape to exit.
+
+Double-click a slider or its value, or press Delete on it, to put it back to
+the value the app starts with. That is one undo step.
 
 ## Preset gallery
 
@@ -369,7 +425,7 @@ neutral names. Short or steady tracks may keep a single look.
 
 **Use this** replaces the current base style and cuts; the lyrics and their
 timestamps stay intact. **Undo** restores the previous style and cuts in one
-step during this session. Closing the dialog changes nothing, and either way
+step; the button in Style is there while Smart Create is the latest change. Closing the dialog changes nothing, and either way
 the playhead returns to where it was. **Edit timeline** refines individual
 scenes, and export uses the same timeline. No external generation service is
 used.
@@ -390,8 +446,8 @@ inside a cut replaces its preset. Manual controls adjust the base style.
 Click a block to jump to its start. Drag a cut or lyric line to retime it.
 Word timestamps move with their line. Focus a block and press left or right
 to nudge it by 50 ms, or hold Shift for 500 ms. Zoom with the timeline buttons.
-Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z undo and redo timeline edits for the current
-session. Cuts are stored locally for each track in this browser.
+The timeline's undo buttons are the same as the ones in the top bar. Cuts are
+stored locally for each track in this browser.
 
 New cuts use **Auto** transitions. Click a scene block and open **Style**
 to change its entrance to **Auto**, **Fly through**, **Fracture**,
@@ -400,6 +456,27 @@ strong attack within 0.6 seconds without crossing another cut. Transitions
 are centred on the cut and shorten automatically for close edits. Very
 short scenes, Safe mode and reduced motion use hard cuts. Existing cuts
 keep their original hard cut until you change them.
+
+## Undo
+
+The arrows in the top bar, Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z (or Ctrl+Y) step
+back and forth through one history of everything that shapes the video: styles,
+colours, effects, typography, text, backgrounds and covers with their framing,
+Director, Smart Create, cuts, line times, sync offset and lyrics. The tooltip
+names the step. A slider drag, a burst of typing, a preset or a whole **Edit &
+sync** session is one step each, and quick repeats of a shortcut are one
+together. The last 100 steps are kept until the page closes or another song or
+project loads.
+
+Lyrics and tags that arrive by themselves after a song loads are not a step.
+When lyrics do, earlier steps keep their other changes but forget the lyrics
+they knew, so undoing one can neither lose the new lyrics nor mix old lines
+into them.
+
+Left out are playback, zoom, panels and workspace, the project name, export
+settings, Safe mode (it is about the computer, not the video), and favorites
+and presets, which have their own Undo. In a text field Ctrl/Cmd+Z is the
+browser's own, and dialogs, the lyrics editor and recording suspend it.
 
 ## Keyboard
 
@@ -413,11 +490,17 @@ keep their original hard cut until you change them.
 | Enter | Stamp the current line / word (lyrics editor) |
 | ← / → | Move the tap cursor without stamping (lyrics editor) |
 | [ / ] | Nudge lyrics offset ∓100 ms |
-| C | Clean screen |
-| Esc | Exit clean screen |
+| F | Full screen player, with controls |
+| C | Clean screen, without controls |
+| ← / → | Skip 5 s (full screen player) |
+| Delete | Reset the focused slider |
+| Ctrl/Cmd+Z | Undo |
+| Ctrl/Cmd+Shift+Z, Ctrl+Y | Redo |
+| Esc | Leave the full screen player or clean screen; close a menu or confirmation in Projects |
 
 Shortcuts stand down for whatever control has focus, so Space activates a
-focused button or checkbox and the arrows drive a focused slider.
+focused button or checkbox and the arrows drive a focused slider. Undo and
+redo work from any control except text fields, which keep the browser's own.
 
 ## Structure
 
@@ -427,6 +510,7 @@ css/style.css       UI chrome styling
 js/config.js        Canvas size, themes, lyric faces, modes, reduced-motion
 js/state.js         Single shared mutable state object
 js/prefs.js         Settings persistence (localStorage, validated on load)
+js/history.js       Undo and redo for the whole edit
 js/library.js       Favourites and own presets (localStorage, all projects)
 js/utils.js         Canvas + color + misc helpers
 js/audio.js         <audio> element, Web Audio graph, file/tag loading
@@ -453,9 +537,17 @@ js/ideas.js         Smart Create dialog: three edits side by side
 js/arrange.js       Smart Create planner: looks and cuts for the sections
 js/sections.js      Sections lane in the timeline
 js/director.js      Track energy, strong hits and the camera that follows them
+js/highlight.js     Best part: which stretch of the song to clip
+js/safezones.js     Platform safe zones: margins and the preview overlay
+js/pace.js          When a frame loop draws: even frame rate, rest while paused
 js/clock.js         Time, randomness and analysers the frame loop reads
 js/offline.js       Analyser emulation and frame stepping for offline renders
 js/automation.js    Entry point used by the Python pipeline instead of main.js
+js/projects.js      Projects in IndexedDB: autosave, versions, backups
+js/project-gallery.js  The Projects dialog: cards, menu, history, search
+js/thumbs.js        A project's picture, drawn by the renderer
+js/watch.js         Full screen player
+js/sliders.js       Slider fill and reset
 js/main.js          Entry point — all DOM bindings and orchestration
 ```
 
@@ -466,6 +558,13 @@ owns the DOM. `audio.js` stays lyrics-agnostic — the track load signals
 a saved sync or asking LRCLIB. `editor.js` owns only its modal; every line
 mutation goes through `lyrics.js` so the playback view and the autosave can't
 drift from what's on screen.
+
+`history.js` compares the edit before and after every input, change, click and
+key press, so an ordinary control bound to `state` can be undone without being
+registered. It needs a name in `NAMES`, a setting outside `prefs.js` a place in
+`KEYS`, and its painting a `control()` in `main.js`, which runs at boot and
+after every undo. Changes that don't happen inside such an event go through
+`edit()`; any other counts as automatic.
 
 Two arrays, deliberately: `lyr.lines` is authoring order (what you read,
 possibly with untimed rows mid-sync) and `lyr.timed` is the sorted, timed-only

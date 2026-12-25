@@ -1,5 +1,6 @@
 import { MODES, THEMES, LYRIC_FONTS, LYRIC_ANIMS } from './config.js';
 import { state } from './state.js';
+import { ZONES } from './safezones.js';
 
 /*
   Settings persistence.
@@ -21,7 +22,7 @@ const KEY='vb.prefs.v1';
 
 const KEYS=[
   'mode','theme','visualiser','flash','particles','shake','card','artBg','wm','safe','lyrics',
-  'sensV','bgDarkness','shakeIntensity','wmText','recFps','panelW',
+  'sensV','bgDarkness','shakeIntensity','wmText','recFps','panelW','safeZone',
   'fxTrails','fxZoom','fxGlitch','fxVignette','fxGrain','typeSource',
   'lyrFont','lyrSize','lyrPos','lyrOutline','lyrColor','lyrThemeColor','lyrCaps','lyrAnim',
   'customAccents','customBgColor','openSections','estimateMode','director','studio'
@@ -51,6 +52,7 @@ const VALID={
   openSections:  v=>Array.isArray(v) && v.every(s=>typeof s==='string'),
   wmText:        v=>typeof v==='string' && v.length<=40,
   recFps:        v=>v===30||v===60,
+  safeZone:      v=>v==='off'||Object.hasOwn(ZONES,v),
   panelW:        num(240,640),
   sensV:         num(0,100),
   bgDarkness:    num(0,150),

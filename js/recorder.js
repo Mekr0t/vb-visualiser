@@ -2,6 +2,10 @@ import { state } from './state.js';
 import { $, fmtTime, parseTime } from './utils.js';
 import { audio, graph, ensureAudioGraph } from './audio.js';
 import {planarFrame} from './video-frame.js';
+import {prepareStructure} from './structure.js';
+import {prepareDirector} from './director.js';
+import {songLines} from './sections.js';
+import {pickHighlight} from './highlight.js';
 
 /*
   In-browser export.
@@ -44,6 +48,7 @@ export function isSupported(){
 
 let rec=null, chunks=[], ticker=null, startedAt=0, warned=false, stopAt=null;
 let capture=null;
+let forget=()=>{};     // drops a Best part still being looked for; see initRecorder
 
 function liveVideo(canvas,fps){
   if(!globalThis.MediaStreamTrackGenerator || !globalThis.VideoFrame){
@@ -129,6 +134,7 @@ function cleanup(){
   clearInterval(ticker); ticker=null;
   $('recBtn').classList.remove('recording');
   $('recBtn').textContent='Record in real time';
+  document.dispatchEvent(new Event('vb:recording'));
 }
 
 export function stopRecording(){
@@ -163,6 +169,7 @@ export function startRecording(fps){
     return;
   }
 
+  forget();
   chunks=[]; warned=false;
   rec.ondataavailable=e=>{ if(e.data && e.data.size) chunks.push(e.data); };
   rec.onerror=e=>{
@@ -193,6 +200,7 @@ export function startRecording(fps){
     audio.play().catch(()=>{if(isRecording()) stopRecording();});
     $('recBtn').classList.add('recording');
     $('recBtn').textContent='Stop & save';
+    document.dispatchEvent(new Event('vb:recording'));   // undo stands down meanwhile
     clearInterval(ticker);
     ticker=setInterval(tick,250);
     tick();
@@ -206,10 +214,14 @@ export function startRecording(fps){
   }
 }
 
-export function initRecorder(){
+// `changed` saves a range that was set without an event of its own.
+export function initRecorder({changed=()=>{}}={}){
   const btn=$('recBtn');
   const canRecord=isSupported();
   const canEncode=!!(globalThis.VideoEncoder && globalThis.AudioEncoder);
+  const bestButtons=document.querySelectorAll('#bestSeg button');
+  let picked=null;               // the range Best part chose, while it is in use
+  let finding=0, ticket=0;       // the length being looked for
   function summary(){
     const ready=state.hasTrack && Number.isFinite(audio.duration) && audio.duration>0 && !audio.error;
     const {from,to}=recWindow();
@@ -220,11 +232,21 @@ export function initRecorder(){
     $('shortClip').disabled=!ready || audio.duration<=10;
     $('fullSong').setAttribute('aria-pressed',String(!state.recRange));
     $('shortClip').setAttribute('aria-pressed',String(state.recRange && Math.abs(to-from-10)<.001));
+    const inUse=ready && state.recRange && picked?.file===state.audioFile &&
+      state.recFrom===picked.from && state.recTo===picked.to;
+    bestButtons.forEach(b=>{
+      const length=+b.dataset.best, on=inUse && picked.length===length;
+      b.disabled=!ready || length>=audio.duration;
+      b.classList.toggle('on',on);
+      b.classList.toggle('busy',finding===length);
+      b.setAttribute('aria-pressed',String(on));
+    });
+    $('bestSeg').setAttribute('aria-busy',String(!!finding));
     $('exportPick').hidden=ready || !document.body.classList.contains('starting');
     $('exportSummary').textContent=!ready?'Add a playable song to export your video.'
       :!valid?'Choose an end time after the start.'
       :!canEncode?'MP4 encoding is unavailable here. '+(canRecord?'Use real-time recording below.':'Try a browser with WebCodecs.')
-      :[state.recRange?'Clip':'Full song',fmtTime(Math.ceil(to-from)),state.recFps+' fps','1080 × 1920'].join(' · ');
+      :[state.recRange?'Clip':'Full song',fmtTime(Math.ceil(to-from-.001)),state.recFps+' fps','1080 × 1920'].join(' · ');
   }
   for(const event of ['emptied','loadedmetadata','error','durationchange']) audio.addEventListener(event,summary);
   const dialog=$('exportDialog');
@@ -238,6 +260,7 @@ export function initRecorder(){
     bar.removeAttribute('value');
     dialog.querySelector('button').onclick=()=>controller.abort();
     dialog.oncancel=e=>{e.preventDefault(); controller.abort();};
+    forget();
     dialog.showModal();
     try{
       const {makeMP4}=await import('./mp4.js');
@@ -278,30 +301,75 @@ export function initRecorder(){
         : 'End must come after the start',w.to<=w.from);
     }else recStatus('');
   };
+  // A range chosen by hand, another track, a recording or an export overrules
+  // one still being looked for.
+  forget=()=>{
+    if(!finding) return;
+    finding=0; ticket++;
+    summary();
+    recStatus('');
+  };
+  audio.addEventListener('emptied',forget);
+  async function findBest(length){
+    const file=state.audioFile;
+    if(finding || rec || dialog.open || !file) return;
+    const mine=++ticket;
+    finding=length;
+    summary();
+    recStatus('Finding the best part…');
+    try{
+      const lines=songLines();
+      const {sections}=await prepareStructure(file,lines);
+      const plan=await prepareDirector(file);
+      if(mine!==ticket || file!==state.audioFile) return;
+      finding=0;
+      const best=pickHighlight({duration:audio.duration,sections,energy:plan.energy,lines,length});
+      picked={file,length,from:best.start,to:best.end};
+      state.recFrom=best.start;
+      state.recTo=best.end;
+      state.recRange=$('tRecRange').checked=true;
+      paintRange();
+      audio.currentTime=best.start;
+      recStatus(`Best part: ${best.label} · ${fmtTime(best.start)}–${fmtTime(best.end)}`);
+      changed();
+    }catch(error){
+      if(mine!==ticket || file!==state.audioFile) return;
+      finding=0;
+      summary();
+      console.warn('Best part',error);
+      recStatus('Couldn’t analyse this song. Set From and To by hand.',true);
+    }
+  }
+  bestButtons.forEach(b=>b.addEventListener('click',()=>findBest(+b.dataset.best)));
+
   $('fullSong').onclick=()=>{
     if(isRecording()) return;
+    forget();
     state.recRange=$('tRecRange').checked=false;
     paintRange();
   };
   $('shortClip').onclick=()=>{
     if(isRecording()) return;
+    forget();
     state.recFrom=Math.max(0,Math.floor(Math.min(audio.currentTime,audio.duration-10)));
     state.recTo=state.recFrom+10;
     state.recRange=$('tRecRange').checked=true;
     paintRange();
   };
   $('tRecRange').checked=state.recRange;
-  $('tRecRange').addEventListener('change',e=>{ state.recRange=e.target.checked; paintRange(); });
+  $('tRecRange').addEventListener('change',e=>{ forget(); state.recRange=e.target.checked; paintRange(); });
 
   // Typing a time is fiddly mid-flow, so each field can also take the playhead.
   document.querySelectorAll('#recRangeRow .rr-set').forEach(b=>{
     b.addEventListener('click',()=>{
+      forget();
       const t=audio.currentTime||0;
       if(b.dataset.t==='from') state.recFrom=t; else state.recTo=t;
       paintRange();
     });
   });
   const commit=(input,key)=>{
+    forget();
     const raw=input.value.trim();
     if(!raw && key==='recTo'){ state.recTo=0; paintRange(); return; }  // blank = to the end
     const t=parseTime(raw);

@@ -4,16 +4,21 @@ import { state } from './state.js';
 import { THEMES, DEPTH_MODES } from './config.js';
 import {prepareDirector} from './director.js';
 import { audio, loadFile } from './audio.js';
-import { applySettings, directorSchema } from './prefs.js';
+import { applySettings, validateSettings, currentPrefs, directorSchema } from './prefs.js';
 import { refreshArt } from './assets.js';
-import { buildSpokeColors, startRenderLoop } from './render.js';
+import { buildSpokeColors, startRenderLoop, resetRenderState } from './render.js';
 import { ingestLyricsText, lyr, estimateWordTimes, snapWordsToOnsets,
   wordsFullyTimed, outOfOrderRows } from './lyrics.js';
 import { getOnsets } from './onsets.js';
 import { initRecorder, startRecording } from './recorder.js';
 import { beginOffline } from './offline.js';
 
-function settings(patch){
+const defaultPrefs=structuredClone(currentPrefs());
+function settings(patch,{replace=false}={}){
+  // A candidate is a complete look relative to a fresh page. Partial calls
+  // remain available to tools/tests, but must not contaminate the next review.
+  validateSettings(patch);
+  if(replace) applySettings(structuredClone(defaultPrefs));
   applySettings(patch);
   THEMES.custom.bg=state.customBgColor;
   THEMES.custom.accents=[...state.customAccents];
@@ -177,19 +182,26 @@ window.pipeline={
       cover:coverData};
   },
   settings,
-  async preview(time,warmup=1.5){
+  async preview(time,warmup=state.mode==='wave'?9:1.5){
+    if(!Number.isFinite(time) || time<0 || time>=audio.duration ||
+       !Number.isFinite(warmup) || warmup<0) throw new Error('Invalid preview time or warmup');
     audio.pause();
     if(DEPTH_MODES.includes(state.mode)) await prepareDirector(state.audioFile);
     await seek(Math.max(0,time-warmup));
+    // Neither trails nor particles from another candidate belong to this still.
+    resetRenderState();
     await audio.play();
     await new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{ clearInterval(poll); reject(new Error('Preview timed out')); },10000);
+      const timer=setTimeout(()=>{
+        clearInterval(poll); audio.pause(); reject(new Error('Preview timed out'));
+      },(Math.min(warmup,time)+5)*1000);
       const poll=setInterval(()=>{
         if(audio.currentTime>=time || audio.ended){ clearInterval(poll); clearTimeout(timer); resolve(); }
       },10);
     });
     audio.pause();
-    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    // The loop skips some frames of a fast display.
+    await new Promise(resolve=>setTimeout(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)),50));
     return audio.currentTime;
   },
   async record({from=0,to=audio.duration,fps=30}){

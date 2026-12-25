@@ -16,11 +16,13 @@ import { audio, graph } from './audio.js';
 import { dyn, detectBeat, resetBeat } from './beat.js';
 import { spawnBurst, stepParticles, drawParticles, clearParticles } from './particles.js';
 import { getDisplay, lyr, resetLyricAnim } from './lyrics.js';
+import {createGate,moving,redraw} from './pace.js';
 import { clock, mulberry32, mediaTime, mediaPaused, wallMs, rand, analyser } from './clock.js';
 
 // Where the frame goes: the stage, or for the length of a renderView() call the
 // canvas of that view.
 let cv = $('cv'), ctx = cv.getContext('2d');
+cv.addEventListener('contextrestored',redraw);
 
 /* Set only inside renderView(). A view reads what the frame loop keeps from one
    frame to the next but never writes it, see there. */
@@ -103,11 +105,14 @@ function layout(lyricsOn){
                         playing; neither is true of a paused track.
      no track           synthetic idle motion, so the stage looks alive
                         before a file is dropped.
+     loaded, unheard    one pose of that idle motion, standing still: a project
+                        just opened, or the stage after an export.
 
    Each size keeps its own buffer, which is what makes "hold" possible at all
    (and incidentally stops the per-frame allocation). `held` tracks whether a
    buffer has ever been filled for real, so a track that's loaded but not yet
-   played still idles rather than showing a frame of zeroes. */
+   played gets the idle pose rather than a frame of zeroes. */
+const idleTime=()=>state.hasTrack ? 2 : wallMs()/1000;
 const specBufs=new Map(), waveBufs=new Map();
 function bufFor(bufs,n){
   let b=bufs.get(n);
@@ -123,18 +128,24 @@ audio.addEventListener('emptied',dropHeld);
 
 const playing = () => state.hasTrack && !mediaPaused();
 
-// A view of a paused track also holds the last frame, but may ask for a size
-// the stage never drew. All sizes sample the same curve, so stretch one of them.
-function viewBuf(bufs,n){
+// Paused, the last frame is also held by a view or by a mode switched to since,
+// which may ask for a size that was never drawn. All sizes sample the same
+// curve, so stretch one of them.
+function stretched(bufs,n){
   const out=new Float32Array(n);
   const from=bufs.get(n)?.held ? bufs.get(n) : [...bufs.values()].find(b=>b.held);
   if(from) for(let i=0;i<n;i++) out[i]=from.out[Math.round(i/(n-1)*(from.out.length-1))];
   return {out,held:!!from};
 }
+function bufNow(bufs,n){
+  if(view) return stretched(bufs,n);
+  const b=bufFor(bufs,n);
+  return b.held || !state.hasTrack || playing() ? b : Object.assign(b,stretched(bufs,n));
+}
 
 function getSpectrum(n){
   if(view?.spectrum) return view.spectrum(n);
-  const b=view?viewBuf(specBufs,n):bufFor(specBufs,n), out=b.out;
+  const b=bufNow(specBufs,n), out=b.out;
   const an=analyser();
   if(an && playing()){
     an.getByteFrequencyData(graph.freqData);
@@ -148,19 +159,20 @@ function getSpectrum(n){
     }
     b.held=true;
   }else if(!b.held || !state.hasTrack){
-    const t=wallMs()/1000;
+    const t=idleTime();
     for(let i=0;i<n;i++){
       const a=Math.sin(t*1.4+i*0.55)*0.5+0.5;
       const bb=Math.sin(t*0.53+i*0.21+1.7)*0.5+0.5;
       out[i]=(a*0.6+bb*0.4)*(1-(i/n)*0.55)*0.45+0.04;
     }
     b.held=false;
+    if(!state.hasTrack) moving();
   }
   return out;                     // paused on a loaded track: last live frame
 }
 function getWave(n){
   if(view?.wave) return view.wave(n);
-  const b=view?viewBuf(waveBufs,n):bufFor(waveBufs,n), out=b.out;
+  const b=bufNow(waveBufs,n), out=b.out;
   const an=analyser();
   if(an && playing()){
     an.getByteTimeDomainData(graph.timeData);
@@ -170,11 +182,12 @@ function getWave(n){
     }
     b.held=true;
   }else if(!b.held || !state.hasTrack){
-    const t=wallMs()/1000;
+    const t=idleTime();
     for(let i=0;i<n;i++){
       out[i]=Math.sin(i/n*Math.PI*6+t*2)*0.18*Math.sin(t*0.8+i*0.02);
     }
     b.held=false;
+    if(!state.hasTrack) moving();
   }
   return out;
 }
@@ -302,7 +315,7 @@ export const WAVE_COLS=270;
 export const WAVE_HOP=1000/30;          // columns per second, so ~9 s of history
 const wavePeak=new Float32Array(WAVE_COLS);
 const waveRms =new Float32Array(WAVE_COLS);
-let waveHead=0, waveLastPush=0;
+let waveHead=0, waveLastPush=0, wavePaused=false;
 
 function resetWave(){ wavePeak.fill(0); waveRms.fill(0); }
 // A seek would otherwise leave several seconds of the wrong audio on screen.
@@ -316,9 +329,11 @@ function pushWaveColumn(now){
   // the frozen last frame now, so pushing would smear that one column across
   // the whole view; before it returned the synthetic idle signal, which wrote
   // invented peaks into a history a seek is careful to clear. Resetting the
-  // clock stops a burst of catch-up columns on resume. With no track at all
-  // the idle signal keeps scrolling, which is the point of it.
-  if(state.hasTrack && mediaPaused()){ waveLastPush=now; return; }
+  // clock stops a burst of catch-up columns on resume; it's done then, because
+  // a paused picture that stands still isn't drawn. With no track at all the
+  // idle signal keeps scrolling, which is the point of it.
+  if(state.hasTrack && mediaPaused()){ wavePaused=true; return; }
+  if(wavePaused){ wavePaused=false; waveLastPush=now; }
   let due=Math.floor((now-waveLastPush)/WAVE_HOP);
   if(due<=0) return;
   // First frame, or a long stall: restart the clock rather than pushing
@@ -1195,7 +1210,20 @@ function grain(strength){
 
 /* ---------------- frame loop ---------------- */
 
-let lastGlow=-1;
+/* The light the stage casts on the page. The stylesheet could ease between two
+   values, but then the browser repaints that wide a shadow at the full rate of
+   the display, which cost more than drawing the picture. So the easing is done
+   here, a step per frame, and the shadow has a layer of its own. */
+let glow=.07, glowSet='';
+const glowBox=$('phone')??document.documentElement;
+if($('phone')) Object.assign(glowBox.style,{transition:'none',willChange:'transform'});
+function pageGlow(color,target){
+  glow+=(target-glow)*(1-Math.pow(0.82,dyn.step));
+  const value=withAlpha(color,(Math.round(glow*255)/255).toFixed(4));
+  if(value===glowSet) return;
+  glowSet=value;
+  glowBox.style.setProperty('--glow',value);
+}
 
 // The still backgrounds bake their bottom fade in at prerender time. Video
 // needs it drawn live, so the gradient is built once and reused rather than
@@ -1493,12 +1521,8 @@ function drawFrame(now,move){
   }
 
   if(view) return;
-  // page ambient glow synced to theme + beat (throttled; static faint in safe mode)
-  const gl = state.safe ? 0.05 : 0.09+(state.flash?dyn.flash*0.22:0);
-  if(Math.abs(gl-lastGlow)>0.02){
-    lastGlow=gl;
-    document.documentElement.style.setProperty('--glow', withAlpha(theme.accents[0],gl));
-  }
+  // synced to theme + beat, static and faint in safe mode
+  pageGlow(theme.accents[0], state.safe ? 0.05 : 0.09+(state.flash?dyn.flash*0.22:0));
 }
 
 /* Draws `patch` into another canvas, leaving the stage and everything carried
@@ -1590,7 +1614,7 @@ export function tickLive(now){
    every time, and live playback afterwards inherits no virtual clock. */
 export function resetRenderState(){
   lastFrame=0;
-  resetWave(); waveHead=0; waveLastPush=0;
+  resetWave(); waveHead=0; waveLastPush=0; wavePaused=false;
   dropHeld();
   resetBeat();
   clearParticles();
@@ -1599,13 +1623,14 @@ export function resetRenderState(){
   tiles={};
 }
 
-let rafId=0;
+let rafId=0, gate;
 function frame(now){
-  renderFrame(now);
+  if(gate(now)) renderFrame(now);
   rafId=requestAnimationFrame(frame);
 }
 
 export function startRenderLoop(){
+  gate=createGate({stage:true});       // a fresh one, so the first frame is drawn
   rafId=requestAnimationFrame(frame);
 }
 

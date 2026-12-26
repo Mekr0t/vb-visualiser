@@ -1,8 +1,43 @@
 import { state } from './state.js';
-import { $, isAudioFile } from './utils.js';
+import { $, isAudioFile, appleTouch, clamp } from './utils.js';
 import { refreshArt } from './assets.js';
 
 export const audio = new Audio();
+
+/* Until the first tap, iPhone and iPad load no more than the metadata. A seek
+   then, with no player behind it, never finishes: WebKit goes on reporting the
+   position asked for and only queues every later seek. So until there is data a
+   position is held here, and set once there is. */
+let held=null, hasData=false;
+if(appleTouch){
+  const native=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'currentTime');
+  // Below 'auto', a seek makes WebKit create the player without a tap.
+  audio.preload='metadata';
+  Object.defineProperty(audio,'currentTime',{configurable:true,
+    get:()=>held??native.get.call(audio),
+    set(time){
+      // readyState also drops to 1 during an ordinary seek, hence hasData.
+      if(hasData || audio.readyState!==1 || !Number.isFinite(+time)){
+        held=null;
+        native.set.call(audio,time);
+        return;
+      }
+      held=clamp(+time,0,audio.duration);
+      setTimeout(()=>audio.dispatchEvent(new Event('timeupdate')));   // repaints the timeline
+    }});
+  // Added before any of the app's own listeners, so these run first.
+  audio.addEventListener('loadedmetadata',()=>{
+    // Moves nothing; it is only there to get the player created.
+    if(audio.readyState===1) native.set.call(audio,native.get.call(audio));
+  });
+  audio.addEventListener('loadeddata',()=>{
+    hasData=true;
+    if(held===null) return;
+    const time=held;
+    held=null;
+    native.set.call(audio,time);
+  });
+}
 
 // Populated by ensureAudioGraph(); imported wherever analyser data is read.
 export const graph = {
@@ -87,6 +122,7 @@ export function loadFile(file, opts){
   const token = ++loadToken;
   if(currentURL) URL.revokeObjectURL(currentURL);
   currentURL = URL.createObjectURL(file);
+  held=null; hasData=false;     // one song's position is not the next one's
   audio.src = currentURL;
   state.hasTrack = true;
   state.fileName = file.name;

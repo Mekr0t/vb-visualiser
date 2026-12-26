@@ -2,13 +2,64 @@
 import unittest
 from contextlib import contextmanager
 
-from .test_browser import ROOT, load_sample, studio
+from .test_browser import RECORDS, ROOT, load_sample, studio
 
 NO_AAC = 'AudioEncoder.isConfigSupported=async config=>({supported:false,config})'
 BROKEN_AAC = "AudioEncoder.isConfigSupported=()=>Promise.reject(new TypeError('no'))"
 NO_60 = """const ask=VideoEncoder.isConfigSupported.bind(VideoEncoder);
     VideoEncoder.isConfigSupported=async c=>c.codec==='avc1.64002A'?{supported:false,config:c}:ask(c);"""
 WEBM_ONLY = "MediaRecorder.isTypeSupported=type=>type.startsWith('video/webm')"
+
+IPHONE = ('Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 '
+          '(KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1')
+
+# The part of iPhone WebKit that Chromium lacks, for audio elements. Nothing is
+# loaded past the metadata until a "player item" exists, made by play(), or by a
+# seek while preload is below auto (SEEK_CREATES). A seek to another time with no
+# item never ends: that time is reported for good and nothing moves again.
+# window.engine.position() is where the sound really is.
+IPHONE_AUDIO = """(()=>{
+  Object.defineProperty(navigator,'userAgent',{configurable:true,get:()=>AGENT});
+  const proto=HTMLMediaElement.prototype, of=name=>Object.getOwnPropertyDescriptor(proto,name);
+  const time=of('currentTime'), ready=of('readyState'), source=of('src'), play=proto.play;
+  const players=new WeakMap();
+  const player=el=>players.get(el)||players.set(el,{item:false,data:false,stuck:null}).get(el);
+  const sound=el=>el instanceof HTMLAudioElement;
+  const create=el=>{
+    const p=player(el);
+    if(p.item) return;
+    p.item=true;
+    // The data arrives later. Had Chromium got it by then, its events were swallowed.
+    setTimeout(()=>{
+      p.data=true;
+      if(ready.get.call(el)>=2) for(const type of ['loadeddata','canplay']) el.dispatchEvent(new Event(type));
+    },50);
+  };
+  const Native=window.Audio;
+  window.Audio=function(){
+    const el=new Native();
+    for(const type of ['loadeddata','canplay','canplaythrough'])
+      el.addEventListener(type,e=>{ if(!player(el).data) e.stopImmediatePropagation(); });
+    window.engine={position:()=>time.get.call(el),item:()=>player(el).item};
+    return el;
+  };
+  Object.defineProperty(proto,'src',{...source,set(url){ players.delete(this); source.set.call(this,url); }});
+  Object.defineProperty(proto,'readyState',{...ready,get(){
+    const state=ready.get.call(this);
+    return sound(this) && !player(this).data ? Math.min(state,1) : state;
+  }});
+  Object.defineProperty(proto,'currentTime',{...time,
+    get(){ return sound(this) && player(this).stuck!==null ? player(this).stuck : time.get.call(this); },
+    set(to){
+      if(!sound(this)) return time.set.call(this,to);
+      const p=player(this);
+      if(p.stuck!==null) return;
+      if(SEEK_CREATES && this.preload!=='auto' && ready.get.call(this)) create(this);
+      if(!p.item && ready.get.call(this) && to!==time.get.call(this)){ p.stuck=to; return; }
+      time.set.call(this,to);
+    }});
+  proto.play=function(){ if(sound(this)) create(this); return play.call(this); };
+})()"""
 
 LANDSCAPE = ((839, 412), (915, 412), (667, 375), (740, 360))
 
@@ -49,13 +100,97 @@ def touch(page, width, height):
         context.close()
 
 
+def iphone_audio(seek_creates):
+    return IPHONE_AUDIO.replace('AGENT', repr(IPHONE)).replace('SEEK_CREATES', str(seek_creates).lower())
+
+
+@contextmanager
+def refreshed(seek_creates):
+    """An iPhone with the sample left at 5 s, after a page refresh."""
+    with studio() as page:
+        page.add_init_script(iphone_audio(seek_creates))
+        page.reload()
+        load_sample(page, 5)
+        # Saved with that position, then the refresh.
+        for _ in range(100):
+            if [round(doc['current']['position'], 1) for doc in page.evaluate(RECORDS)] == [5]:
+                break
+            page.wait_for_timeout(100)
+        page.wait_for_selector('#saveState:has-text("Saved locally")', state='attached')
+        page.reload()
+        if 'project=' not in page.url:
+            page.click('#resumeProject')
+        page.wait_for_selector('#player.loaded')
+        page.wait_for_function("document.querySelector('#timeLabel').textContent.startsWith('0:05')")
+        yield page
+
+
+def position(page):
+    return page.evaluate('engine.position()')
+
+
+def scrub(page, seconds):
+    """Drags the timeline there, as a finger would: past other places on the way."""
+    page.evaluate("""async t=>{const {audio}=await import('./js/audio.js');
+        const seek=document.getElementById('seek');
+        for(const [type,at] of [['input',t-5],['change',t]]){
+          seek.value=at/audio.duration*seek.max;
+          seek.dispatchEvent(new Event(type,{bubbles:true}));
+        }}""", seconds)
+    page.wait_for_function(f"document.querySelector('#timeLabel').textContent.startsWith('0:{seconds:02}')")
+
+
 class DeviceTests(unittest.TestCase):
     def opened(self, page):
         return page.evaluate("document.querySelector('#otherWays').open")
 
+    def plays_from(self, page, seconds):
+        page.click('#playBtn')
+        page.wait_for_function('engine.position()>.3')
+        self.assertGreater(position(page), seconds - .1)
+        self.assertLess(position(page), seconds + 3)
+
+    def seeks_to(self, page, seconds, playing):
+        scrub(page, seconds)
+        # Soon: playing from somewhere earlier would get there in the end.
+        page.wait_for_function(f'engine.position()>{seconds}-.1 && engine.position()<{seconds}+{3 if playing else .1}',
+                               timeout=3000)
+
+    def test_iphone_timeline_after_a_refresh(self):
+        with refreshed(True) as page:
+            self.plays_from(page, 5)
+            self.seeks_to(page, 20, playing=True)
+            page.click('#playBtn')
+            self.seeks_to(page, 12, playing=False)
+            self.plays_from(page, 12)
+
+    def test_iphone_timeline_before_there_is_a_player(self):
+        """Should the seek not make one, the position waits for play."""
+        with refreshed(False) as page:
+            self.assertFalse(page.evaluate('engine.item()'))
+            scrub(page, 20)
+            scrub(page, 12)
+            self.plays_from(page, 12)
+            self.seeks_to(page, 25, playing=True)
+            page.click('#playBtn')
+            self.seeks_to(page, 8, playing=False)
+
+    def test_iphone_position_stays_with_its_song(self):
+        with refreshed(False) as page:
+            self.assertFalse(page.evaluate('engine.item()'))
+            page.set_input_files('#fileInput', ROOT / 'demo/track.wav')
+            page.wait_for_function('engine.item() && engine.position()>.3')
+            self.assertLess(position(page), 3)
+
+    def test_desktop_audio_is_untouched(self):
+        with studio() as page:
+            load_sample(page, 2)
+            self.assertEqual(page.evaluate("""async()=>{const {audio}=await import('./js/audio.js');
+                return [Object.hasOwn(audio,'currentTime'),audio.preload]}"""), [False, 'auto'])
+
     def test_iphone_can_pick_every_file(self):
         """Its Safari greys out songs when asked for audio, so it isn't asked."""
-        agents = {'iPhone': ('Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1', 5, None),
+        agents = {'iPhone': (IPHONE, 5, None),
                   'iPad': ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15', 5, None),
                   'Mac': ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15', 0, 'audio/*')}
         with studio() as page:

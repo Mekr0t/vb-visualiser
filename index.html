@@ -48,25 +48,12 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#0F1012">
 <!-- ============================================================
-     VB VISUALIZER — v2.0
+     VB VISUALIZER — v1.0
      Static browser app, now with synced lyrics. Still no backend:
      lyrics come from the LRCLIB public API (CORS-open) or from a
      local .lrc file / pasted text. Everything renders on a
      1080x1920 or 1920x1080 canvas so a screen recording of
      "Clean screen" mode is ready to upload.
-     ------------------------------------------------------------
-     v2.0 changes:
-       - Split single-file app into modules (js/*, css/*)
-       - Lyrics: LRCLIB auto-fetch on track load (/api/get with
-         title + artist + duration), search picker on miss
-       - LRC parser -> {time, text}; plainLyrics fallback with
-         evenly distributed (clearly approximate) timing
-       - 3-line canvas stack: active centered, prev/next ghosted,
-         slide-up transition on line change
-       - Sync offset slider (±2 s, in-memory only) + [ ] nudge keys
-       - Karaoke sweep toggle (line-based fill, not word-accurate)
-       - .lrc upload / paste fallback (drag a .lrc anywhere too)
-       - Visual modes shift up + shrink while lyrics are on screen
      ------------------------------------------------------------
      Requires a local server (ES modules don't run from file://):
        python -m http.server 8000   ->  http://localhost:8000

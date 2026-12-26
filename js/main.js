@@ -8,7 +8,7 @@ import {initCompare} from './compare.js';
 import {initTimeline} from './timeline.js';
 import { THEMES, MODES, LYRIC_FONTS, LYRIC_ANIMS, reduceMotion } from './config.js';
 import { state } from './state.js';
-import { $, loadImageFile, fmtTime, isAudioFile, isVideoFile } from './utils.js';
+import { $, loadImageFile, fmtTime, isAudioFile, isVideoFile, appleTouch } from './utils.js';
 import { video, videoReady, loadVideo, restoreVideo, setVideoRate, initVideoBg, onVideoStatus } from './videobg.js';
 import { audio, graph, ensureAudioGraph, loadFile, setStatus, syncMetaInputs } from './audio.js';
 import { buildCustomBg, refreshArt, reframeBackgrounds } from './assets.js';
@@ -51,9 +51,8 @@ let timeline, gallery, tiles, activeTool='style', estimating=false;
 const dz=$('dropzone'), fi=$('fileInput');
 /* Safari on iPhone and iPad reads audio/* as video/* (WebKit bug 242110) and
    greys out types it doesn't know, .lrc and .vbproject among them. There every
-   file can be picked, and whoever takes it says what is wrong with it. An iPad
-   passes for a Mac, but no Mac has a touch screen. */
-if(/iP(hone|ad|od)/.test(navigator.userAgent) || /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints>1)
+   file can be picked, and whoever takes it says what is wrong with it. */
+if(appleTouch)
   for(const id of ['fileInput','lrcInput','projectFile']) $(id).removeAttribute('accept');
 
 // The LRCLIB lookup needs the duration *and* the final title/artist, which

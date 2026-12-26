@@ -1,5 +1,9 @@
 export const $ = id => document.getElementById(id);
 
+// Safari on iPhone and iPad. An iPad passes for a Mac, but no Mac has a touch screen.
+export const appleTouch = /iP(hone|ad|od)/.test(navigator.userAgent) ||
+  /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints>1;
+
 export function hexToRgb(h){
   h = h.replace('#','');
   return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16)];

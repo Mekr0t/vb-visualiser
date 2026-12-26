@@ -93,6 +93,9 @@ export function setVideoRate(r){
 // a 6-second loop behind a 3-minute song has wrapped many times over.
 function syncToAudio(){
   if(!video.src || !isFinite(video.duration) || video.duration <= 0) return;
+  // A seek before there is data gets stuck on iPhone (see audio.js), and
+  // onloadeddata comes back here. A seek under way lowers readyState too.
+  if(video.readyState < 2 && !video.seeking) return;
   const t = (audio.currentTime || 0) % video.duration;
   if(Math.abs(video.currentTime - t) > 0.35) video.currentTime = t;
   if(state.videoBg && !audio.paused) video.play().catch(()=>{});

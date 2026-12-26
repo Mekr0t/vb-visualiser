@@ -1559,6 +1559,35 @@ group('Dynamic Director');
   }
   ok('each has its own pace',three[0].cuts.length<three[1].cuts.length,three.map(p=>p.cuts.length).join());
   {
+    const laid=list=>({duration:list.at(-1)[1],bpm:120,sections:list.map(([kind,end],i)=>({start:list[i-1]?.[1]??0,
+      end,kind,label:kind,power:kind==='verse'?.5:.8,group:kind==='verse'?1:2,vocal:null}))});
+    const still=duration=>({duration,energy:new Float32Array(duration*8),cuts:[],hits:[]});
+    const by=(structure,more)=>propose({plan:still(structure.duration),structure,lines:[],...more});
+    // Nothing but verse and chorus, four of each, too short for a second camera.
+    const swing=laid(Array.from({length:8},(_,i)=>[i%2?'chorus':'verse',(i+1)*11]));
+    for(const p of by(swing)){
+      const at=swing.sections.map(s=>lookAt(p,s.start+1)), verses=at.filter((_,i)=>!(i%2)), choruses=at.filter((_,i)=>i%2);
+      ok(p.id+': a third look breaks up verse and chorus',new Set([...verses,...choruses].map(c=>c.name)).size>2 &&
+        new Set(choruses.map(c=>c.name)).size===1 && verses[0].name===verses[1].name && verses[2].name!==verses[0].name &&
+        verses[3].name===verses[0].name,at.map(c=>c.name).join());
+    }
+    ok('and the same way every time',eq(by(swing),by(swing)));
+    // A chorus of 90 s, in two halves that look alike, and one of 30 s.
+    const endless=laid([['verse',20],['chorus',65],['chorus',110],['verse',140],['chorus',170],['verse',190]]);
+    for(const p of by(endless)){
+      const inside=(a,b)=>p.cuts.filter(c=>c.time>a+.1 && c.time<b-.1);
+      ok(p.id+': only an overlong chorus gets a second camera',inside(20,110).length===1 && !inside(140,170).length &&
+        inside(20,110)[0].name!==lookAt(p,21).name,p.cuts.map(c=>c.time+' '+c.name).join());
+    }
+    // No chorus found, as in a song that is loud all the way.
+    const flat=laid([['intro',8],['verse',119.5],['outro',150]]);
+    for(const p of by(flat)){
+      const times=[0,...p.cuts.map(c=>c.time),150];
+      ok(p.id+': a verse of two minutes does not stand still',times.every((t,i)=>!i || t-times[i-1]<=56) &&
+        p.cuts.every((c,i)=>c.name!==(p.cuts[i-1]??p.base).name),p.cuts.map(c=>c.time+' '+c.name).join());
+    }
+  }
+  {
     const timed=(rate,words=5)=>Array.from({length:20},(_,i)=>{ const time=13+i*4;
       const list=Array.from({length:words},(_,k)=>({time:time+k/rate,text:'word '}));
       return {time,end:Math.min(time+4,time+words/rate+.4),text:'word '.repeat(words).trim(),words:list}; });
@@ -2000,6 +2029,18 @@ group('several files at once — the queue and its settings');
   ok('a Director cannot set them',own.every(k=>!(k in P.directorSchema().properties)));
   if(keep===null) localStorage.removeItem(KEY); else localStorage.setItem(KEY,keep);
   for(const k of own) state[k]=was[k];
+}
+
+group('how long an export still takes');
+{
+  const {exportTime:say}=await import('./js/batch.js');
+  ok('only the figure to begin with',say(0,0)==='0%' && say(.5,1)==='50%' && say(.01,20)==='1%');
+  ok('minutes while there are some',say(.42,130)==='42% · about 3 min left',say(.42,130));
+  ok('seconds under a minute, in fives',say(.6,62)==='60% · about 40 s left',say(.6,62));
+  ok('a minute is not sixty seconds',say(.5,58)==='50% · about 1 min left',say(.5,58));
+  ok('never zero seconds',say(.99,60)==='99% · about 5 s left',say(.99,60));
+  ok('counts from where it started measuring',say(.6,10,.5)==='60% · about 40 s left',say(.6,10,.5));
+  ok('nothing left to say at the end',say(1,90)==='100%');
 }
 
 /* --------------------------------------------------------------- report */

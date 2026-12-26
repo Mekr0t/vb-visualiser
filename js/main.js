@@ -124,8 +124,7 @@ function handleTrackFile(f){
   }
   state.recFrom=state.recTo=0;
   state.recRange=false;
-  $('tRecRange').checked=false;
-  $('tRecRange').dispatchEvent(new Event('change'));
+  document.dispatchEvent(new Event('vb:range'));
   loadFile(f);
 }
 

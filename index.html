@@ -472,9 +472,13 @@
         </div>
       </div>
       <button id="exportPick" class="mini-btn" hidden>Choose audio</button>
-      <div class="sourceRow" id="rangeShortcuts">
-        <button id="fullSong" class="mini-btn">Full song</button>
-        <button id="shortClip" class="mini-btn" title="Select 10 seconds around the playhead">10s clip</button>
+      <div class="pickRow">
+        <span id="lengthLabel">Length</span>
+        <div class="seg" id="rangeShortcuts" role="group" aria-labelledby="lengthLabel">
+          <button type="button" id="fullSong" class="on" aria-pressed="true">Full song</button>
+          <button type="button" id="shortClip" aria-pressed="false" title="Select 10 seconds around the playhead">10s clip</button>
+          <button type="button" id="customRange" aria-pressed="false" title="Set the start and end yourself">Custom</button>
+        </div>
       </div>
       <div class="pickRow">
         <span id="bestLabel">Best part</span>
@@ -484,13 +488,6 @@
           <button type="button" data-best="60" aria-pressed="false" disabled>60 s</button>
         </div>
       </div>
-      <div class="seg" id="fpsSeg" role="group" aria-label="Frame rate">
-        <button data-fps="30" class="on">30 fps</button>
-        <button data-fps="60">60 fps</button>
-      </div>
-      <label class="toggle">Record a section only
-        <input type="checkbox" id="tRecRange" autocomplete="off"><span class="sw2"></span>
-      </label>
       <div id="recRangeRow" hidden>
         <div class="rr-row">
           <label for="recFrom">From</label>
@@ -501,6 +498,13 @@
           <label for="recTo">To</label>
           <input type="text" id="recTo" value="" placeholder="end" autocomplete="off">
           <button class="mini-btn rr-set" data-t="to" title="Use the current playhead">Set</button>
+        </div>
+      </div>
+      <div class="pickRow">
+        <span id="fpsLabel">Frame rate</span>
+        <div class="seg" id="fpsSeg" role="group" aria-labelledby="fpsLabel">
+          <button data-fps="30" class="on">30 fps</button>
+          <button data-fps="60">60 fps</button>
         </div>
       </div>
       <label class="toggle">Export several files
@@ -531,9 +535,6 @@
       <div id="recStatus" class="hint" role="status" aria-live="polite"></div>
       <ul id="exportFiles" aria-label="Exported files, save again" hidden></ul>
       <div class="hint">Rendered locally, frame by frame. Try a short clip first.</div>
-      <button id="recBtn">Record in real time</button>
-      <div class="hint" id="recFormatHint" hidden></div>
-      <div class="hint">Alternative for browsers without MP4 encoding. Keep this tab visible while recording.</div>
       <div class="pickRow">
         <span id="safeLabel">Safe zones</span>
         <div class="seg" id="safeSeg" role="group" aria-labelledby="safeLabel">
@@ -544,8 +545,16 @@
         </div>
       </div>
       <div class="hint" id="safeHint">Approximate areas the app’s own buttons and captions cover. A preview guide, never exported.</div>
+      <details class="fold" id="otherWays">
+      <summary>Other ways to record</summary>
+      <div class="sec-body">
+      <button id="recBtn">Record in real time</button>
+      <div class="hint" id="recFormatHint" hidden></div>
+      <div class="hint" id="recHint">Alternative for browsers without MP4 encoding. Keep this tab visible while recording.</div>
       <button id="cleanBtn" class="mini-btn" title="Hide everything but the picture (C)">Clean screen</button>
       <div class="hint">No controls at all, for an external screen recorder. Press Esc or tap to exit.</div>
+      </div>
+      </details>
       </div>
     </details>
 
@@ -624,8 +633,6 @@
             <select id="nextLook" aria-label="Style for new cut"></select>
             <button id="addCut" title="Start a new scene at the playhead">+ Cut</button>
             <button id="removeCut" title="Remove current cut" aria-label="Remove current cut">− Cut</button>
-            <button id="undoCut" aria-label="Undo" disabled>↶</button>
-            <button id="redoCut" aria-label="Redo" disabled>↷</button>
             <button id="zoomOut" aria-label="Zoom out">−</button>
             <button id="zoomIn" aria-label="Zoom in">+</button>
           </div>
@@ -752,6 +759,7 @@
 <dialog id="exportDialog">
   <strong aria-live="polite">Rendering MP4</strong>
   <progress max="1" aria-label="Export progress"></progress>
+  <div class="hint" id="exportTime"></div>
   <button class="mini-btn">Cancel</button>
 </dialog>
 <div id="lookMenu" role="menu" hidden>

@@ -124,6 +124,7 @@ class PerformanceTests(unittest.TestCase):
             # An export hands the stage back with nothing heard either.
             self.set(page, 'state', 'Object.assign(m.state,{recRange:true,recFrom:12,recTo:12.5})')
             with page.expect_download(timeout=60000) as saved:
+                page.wait_for_selector('#mp4Btn:enabled', state='attached')
                 page.evaluate("document.getElementById('mp4Btn').click()")
             self.assertTrue(saved.value.suggested_filename.endswith('.mp4'))
             page.wait_for_function("!document.getElementById('exportDialog').open")

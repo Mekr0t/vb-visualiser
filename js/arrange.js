@@ -149,41 +149,65 @@ export function propose({plan,structure,lines=[],round=0}){
     const theme=concept.themes[(round+Math.floor(round/turn))%concept.themes.length];
     const gap=Math.max(4,space*concept.spread), limit=Math.min(36,Math.floor(duration/(gap*1.52)));
     const part=s=>set[s.role]?s.role:'verse';
-    const levelOf=s=>{
-      const role=part(s), p=energy[role]??energy[s.role];
+    const levelOf=(s,role=part(s))=>{
+      const p=energy[role]??energy[s.role];
       if(s===finale) return 1;
       return clamp({calm:.32*p,verse:.22+.4*p,lift:.32+.42*p,peak:.72+.2*p}[role]);
     };
-    const scene=(s,look=set[part(s)])=>{
+    // `as` is the part whose look, level and type the section takes over.
+    const scene=(s,look=set[part(s)],as=part(s))=>{
       const name=lookName(look,theme);
-      return {name,style:sceneStyle(concept,name,theme,levelOf(s),sings[part(s)]??whole)};
+      return {name,style:sceneStyle(concept,name,theme,levelOf(s,as),sings[as]??sings[part(s)]??whole)};
     };
+    // A chorus or drop this long gets a second camera. Sections that follow one
+    // another look the same, so they count as one.
+    const long=concept.long*(lastPeak?1:.7), endless=Math.max(40,2*concept.long);
+    const overlong=new Map(), within=new Set();
+    for(let i=0;i<sections.length && !single;i++){
+      if(sections[i].role!=='peak') continue;
+      let j=i;
+      while(sections[j+1]?.role==='peak') j++;
+      if(sections[j].end-sections[i].start>endless){
+        overlong.set(sections[i],j);
+        for(let k=i+1;k<=j;k++) within.add(sections[k]);
+      }
+      i=j;
+    }
 
     // Whatever starts too early to be cut to is what the video opens with.
     const first=sections.findLast(s=>s.start<edge);
     const wanted=[];
     sections.forEach((s,i)=>{
-      if(s.start>=edge && s.start<=duration-edge){
+      if(s.start>=edge && s.start<=duration-edge && !within.has(s)){
         const before=sections[i-1];
         wanted.push({time:s.start,section:s,...scene(s),transition:concept.moves[part(s)],
           weight:s.role==='peak'?3:before.role==='peak'?2:1+Math.abs(s.power-before.power)});
       }
-      // A long stretch gets a second camera, on a strong hit. Only a song with
-      // nothing else to cut on gets more than one.
+      // A long stretch gets a second camera, on a strong hit. A song with
+      // nothing else to cut on gets more, and so does a minute and a half of one
+      // part, which is most likely several that sound alike.
       // Without a chorus or drop, that is where the concept's strongest look goes.
-      const length=s.end-s.start, next=sections[i+1], long=concept.long*(lastPeak?1:.7);
-      const other=set[!lastPeak?'peak':s.role==='lift'?'verse':'lift'];
-      // Never within a chorus or drop: it has to be the same each time it returns.
-      if((s.role==='calm' || s.role==='peak') && !single || length<long || next && set[part(next)]===other) return;
-      const parts=single?Math.min(12,Math.floor(length/long)+1):2;
+      const last=overlong.get(s)??i;
+      const length=sections[last].end-s.start, end=sections[last].end, next=sections[last+1];
+      let other=set[!lastPeak?'peak':s.role==='lift'?'verse':'lift'];
+      if(overlong.has(s))
+        other=[set.lift,set.verse,set.calm].find(look=>look && look!==set.peak && !(next && set[part(next)]===look))??other;
+      // Otherwise never within a chorus or drop: it has to be the same each time
+      // it returns.
+      else if((s.role==='calm' || s.role==='peak') && !single || length<long) return;
+      if(within.has(s) || next && set[part(next)]===other) return;
+      let parts=single?Math.min(12,Math.floor(length/long)+1)
+        :overlong.has(s)?2:clamp(Math.floor(length/Math.max(30,long)),2,4);
+      // Back on its own look at the end, it would run on into a part that shares it.
+      if(parts===3 && !single && next && set[part(next)]===set[part(s)]) parts=4;
       for(let k=1;k<parts;k++){
         const at=s.start+length*k/parts, reach=Math.min(length/parts*.35,8);
-        const hits=(plan.hits??[]).filter(t=>Math.abs(t-at)<=reach && t-s.start>=gap && s.end-t>=gap);
+        const hits=(plan.hits??[]).filter(t=>Math.abs(t-at)<=reach && t-s.start>=gap && end-t>=gap);
         const cost=t=>Math.abs(t-at)+(lines.some(l=>t>l.time+.1 && t<l.end-.1)?2.5:0);
         // Quiet passages have no strong hits: count whole bars instead.
         const bar=240/structure?.bpm, count=s.start+Math.round((at-s.start)/bar)*bar;
         const time=hits.sort((a,b)=>cost(a)-cost(b) || a-b)[0]??count;
-        if(!(time-s.start>=gap && s.end-time>=gap && time>=edge && time<=duration-edge)) continue;
+        if(!(time-s.start>=gap && end-time>=gap && time>=edge && time<=duration-edge)) continue;
         wanted.push({time,section:s,...scene(s,k%2?other:undefined),transition:concept.moves.extra,weight:.4});
       }
     });
@@ -201,6 +225,17 @@ export function propose({plan,structure,lines=[],round=0}){
       idle=chosen.find((c,i)=>c.name===(chosen[i-1]??base).name);
       if(idle) wanted.splice(wanted.indexOf(idle),1);
     }while(idle);
+    // Two looks taking turns all the way wear thin: every second time the other
+    // one comes back, it takes a look the song has no use for.
+    const peak=lookName(set.peak,theme), used=new Set([base,...chosen].map(c=>c.name));
+    if(chosen.length>=4 && used.size===2 && used.has(peak)){
+      const spare=['lift','calm'].filter(role=>set[role] && !used.has(lookName(set[role],theme)));
+      const returns=[base,...chosen].filter(c=>c.name!==peak).slice(1);
+      if(spare.length) returns.filter((c,i)=>i%2).forEach((cut,i)=>{
+        const role=spare[i%spare.length];
+        Object.assign(cut,scene(cut.section,set[role],role),{transition:concept.moves[role]});
+      });
+    }
     const cuts=chosen.map(({time,name,transition,style})=>({time,name,transition,style}));
     return {id:concept.id,name:concept.name,tagline:concept.tagline,base,cuts,highlight};
   });

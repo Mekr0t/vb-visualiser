@@ -7,7 +7,7 @@ import {prepareDirector} from './director.js';
 import {songLines} from './sections.js';
 import {pickHighlight} from './highlight.js';
 import {FORMATS} from './format.js';
-import {OUTPUTS,planBatch,runBatch} from './batch.js';
+import {OUTPUTS,planBatch,runBatch,exportTime} from './batch.js';
 
 /*
   In-browser export.
@@ -78,6 +78,21 @@ function liveVideo(canvas,fps){
     writer.close().catch(()=>{});
     track.stop();
   }};
+}
+
+/* Which frame rates an MP4 can be made at here. Both encoders existing says
+   little: Firefox has them and still can't encode AAC. */
+async function probeMP4(){
+  try{
+    const {videoConfig,audioConfig}=await import('./mp4.js');
+    const {W,H}=FORMATS.vertical;     // the wide one has as many pixels
+    const can=async(Encoder,config)=>{
+      try{ return (await Encoder.isConfigSupported(config)).supported; }catch{ return false; }
+    };
+    const [aac,at30,at60]=await Promise.all([can(AudioEncoder,audioConfig(48000,2)),
+      can(VideoEncoder,videoConfig(30,W,H)),can(VideoEncoder,videoConfig(60,W,H))]);
+    return {30:aac && at30, 60:aac && at60};
+  }catch{ return {30:false,60:false}; }
 }
 
 // The window this take covers. Falls back to the whole track.
@@ -209,6 +224,7 @@ export function startRecording(fps){
     catch(error){cleanup();recStatus(error.message,true);return;}
     startedAt=performance.now();
     audio.play().catch(()=>{if(isRecording()) stopRecording();});
+    $('otherWays').open=true;          // the way to stop it stays in sight
     $('recBtn').classList.add('recording');
     $('recBtn').textContent='Stop & save';
     document.dispatchEvent(new Event('vb:recording'));   // undo stands down meanwhile
@@ -235,10 +251,12 @@ export function startRecording(fps){
 export function initRecorder({changed=()=>{}}={}){
   const btn=$('recBtn');
   const canRecord=isSupported();
-  const canEncode=!!(globalThis.VideoEncoder && globalThis.AudioEncoder);
+  // Null until the browser has answered; nothing is offered or ruled out before.
+  let encodes=globalThis.VideoEncoder && globalThis.AudioEncoder ? null : {30:false,60:false};
   const bestButtons=document.querySelectorAll('#bestSeg button');
   let picked=null;               // the range Best part chose, while it is in use
   let finding=0, ticket=0;       // the length being looked for
+  let custom=false;              // Custom was the last length chosen
   function summary(){
     const {W,H}=FORMATS[state.format];
     const ready=state.hasTrack && Number.isFinite(audio.duration) && audio.duration>0 && !audio.error;
@@ -247,7 +265,7 @@ export function initRecorder({changed=()=>{}}={}){
     const multi=state.multiExport;
     const plan=planBatch(state,{duration:ready?audio.duration:0,range:{from,to}});
     const count=plan.filter(o=>o.valid).length;
-    $('mp4Btn').disabled=!(multi?count:valid) || !canEncode;
+    $('mp4Btn').disabled=!(multi?count:valid) || !encodes?.[state.recFps];
     $('mp4Btn').textContent=!multi?'Export MP4':count?`Export ${count} MP4${count>1?'s':''}`:'Export MP4s';
     $('multiRows').hidden=!multi;
     for(const o of plan) $(o.key+'Length').textContent=!ready?''
@@ -261,10 +279,17 @@ export function initRecorder({changed=()=>{}}={}){
     btn.disabled=!isRecording() && (!valid || !canRecord);
     $('fullSong').disabled=!ready;
     $('shortClip').disabled=!ready || audio.duration<=10;
-    $('fullSong').setAttribute('aria-pressed',String(!state.recRange));
-    $('shortClip').setAttribute('aria-pressed',String(state.recRange && Math.abs(to-from-10)<.001));
-    const inUse=ready && state.recRange && picked?.file===state.audioFile &&
+    $('customRange').disabled=!ready;
+    const inUse=ready && state.recRange && !custom && picked?.file===state.audioFile &&
       state.recFrom===picked.from && state.recTo===picked.to;
+    // One length is pressed: a range that is nothing else's is a custom one, and
+    // so is any other once Custom was chosen for it.
+    const clip=state.recRange && !custom && !inUse && Math.abs(to-from-10)<.001;
+    for(const [id,on] of [['fullSong',!state.recRange],['shortClip',clip],
+                          ['customRange',state.recRange && !inUse && !clip]]){
+      $(id).classList.toggle('on',on);
+      $(id).setAttribute('aria-pressed',String(on));
+    }
     bestButtons.forEach(b=>{
       const length=+b.dataset.best, on=inUse && picked.length===length;
       b.disabled=!ready || length>=audio.duration;
@@ -274,11 +299,14 @@ export function initRecorder({changed=()=>{}}={}){
     });
     $('bestSeg').setAttribute('aria-busy',String(!!finding));
     $('exportPick').hidden=ready || !document.body.classList.contains('starting');
-    const unavailable='MP4 encoding is unavailable here. '+(canRecord?'Use real-time recording below.':'Try a browser with WebCodecs.');
+    const lacks=encodes && !encodes[state.recFps];
+    const unavailable=encodes?.[30]
+      ? `MP4 at ${state.recFps} fps is unavailable here. Choose 30 fps.`
+      : 'MP4 encoding is unavailable here. '+(canRecord?'Use real-time recording below.':'Try a browser with WebCodecs.');
     $('exportSummary').textContent=!ready?'Add a playable song to export your video.'
-      :multi?(!canEncode?unavailable:planned(plan))
+      :multi?(lacks?unavailable:planned(plan))
       :!valid?'Choose an end time after the start.'
-      :!canEncode?unavailable
+      :lacks?unavailable
       :[state.recRange?'Clip':'Full song',length({from,to}),state.recFps+' fps',W+' × '+H].join(' · ');
   }
   const length=({from,to})=>fmtTime(Math.ceil(to-from-.001));
@@ -314,7 +342,7 @@ export function initRecorder({changed=()=>{}}={}){
 
   const dialog=$('exportDialog'), heading=dialog.querySelector('strong');
   $('mp4Btn').addEventListener('click',async()=>{
-    if(rec || dialog.open) return;
+    if(rec || dialog.open || !encodes?.[state.recFps]) return;
     // Read once: every file of a run belongs to the same choices.
     const range=recWindow(), multi=state.multiExport, fps=state.recFps, file=state.audioFile;
     if(!state.hasTrack || !Number.isFinite(audio.duration)) return recStatus('Load a track first',true);
@@ -332,11 +360,21 @@ export function initRecorder({changed=()=>{}}={}){
     forget();
     release();
     heading.textContent='Rendering MP4';
+    const time=$('exportTime');
+    time.textContent='';
+    let first=null, painted=-Infinity;
+    const progress=v=>{
+      bar.value=v;
+      const now=performance.now();
+      if(v>0) first??={v,at:now};
+      if(now-painted<1000 && v<1) return;    // more often would only flicker
+      painted=now;
+      time.textContent=exportTime(v,first?(now-first.at)/1000:0,first?.v);
+    };
     dialog.showModal();
     try{
       const {makeMP4}=await import('./mp4.js');
       const render=(span,progress)=>makeMP4(span,fps,signal,progress);
-      const progress=v=>{bar.value=v;};
       if(!multi){
         const blob=await render(range,progress);
         save(blob,'video/mp4');
@@ -363,6 +401,7 @@ export function initRecorder({changed=()=>{}}={}){
         recStatus(report||'Export cancelled',cancelled||failed.length>0);
       }
     }catch(error){
+      if(!signal.aborted) $('otherWays').open=true;     // where that recording is
       recStatus(signal.aborted?'Export cancelled':`MP4 failed: ${error.message} Try real-time recording.`,true);
     }finally{
       audio.removeEventListener('emptied',stop);
@@ -390,6 +429,17 @@ export function initRecorder({changed=()=>{}}={}){
   paintFps();                        // reflect a restored preference
 
   btn.addEventListener('click',()=>startRecording(state.recFps));
+
+  // Folded away unless it is the only way to a file.
+  const other=$('otherWays');
+  const settled=()=>{
+    if(!encodes[30] && !encodes[60]) other.open=true;
+    summary();
+  };
+  if(encodes) settled();
+  else probeMP4().then(found=>{ encodes=found; settled(); });
+  if(canRecord && extFor(bestMime())!=='mp4') $('recHint').append(' It saves a WebM file here, not MP4.');
+  other.querySelector('summary').addEventListener('click',e=>{ if(isRecording()) e.preventDefault(); });
 
   /* --- in / out points --- */
   const rangeRow=$('recRangeRow'), fromIn=$('recFrom'), toIn=$('recTo');
@@ -432,7 +482,8 @@ export function initRecorder({changed=()=>{}}={}){
       picked={file,length,from:best.start,to:best.end};
       state.recFrom=best.start;
       state.recTo=best.end;
-      state.recRange=$('tRecRange').checked=true;
+      state.recRange=true;
+      custom=false;
       paintRange();
       audio.currentTime=best.start;
       recStatus(`Best part: ${best.label} · ${fmtTime(best.start)}–${fmtTime(best.end)}`);
@@ -450,7 +501,7 @@ export function initRecorder({changed=()=>{}}={}){
   $('fullSong').onclick=()=>{
     if(isRecording()) return;
     forget();
-    state.recRange=$('tRecRange').checked=false;
+    state.recRange=custom=false;
     paintRange();
   };
   $('shortClip').onclick=()=>{
@@ -458,11 +509,18 @@ export function initRecorder({changed=()=>{}}={}){
     forget();
     state.recFrom=Math.max(0,Math.floor(Math.min(audio.currentTime,audio.duration-10)));
     state.recTo=state.recFrom+10;
-    state.recRange=$('tRecRange').checked=true;
+    state.recRange=true;
+    custom=false;
     paintRange();
   };
-  $('tRecRange').checked=state.recRange;
-  $('tRecRange').addEventListener('change',e=>{ forget(); state.recRange=e.target.checked; paintRange(); });
+  $('customRange').onclick=()=>{
+    if(isRecording()) return;
+    forget();
+    state.recRange=custom=true;
+    paintRange();
+  };
+  // Another song starts over, from outside this panel.
+  document.addEventListener('vb:range',()=>{ forget(); custom=false; paintRange(); });
 
   // Typing a time is fiddly mid-flow, so each field can also take the playhead.
   document.querySelectorAll('#recRangeRow .rr-set').forEach(b=>{

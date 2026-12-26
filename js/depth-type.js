@@ -1,4 +1,4 @@
-import {clamp,withAlpha,wrapFit,mixHex} from './utils.js';
+import {clamp,withAlpha,wrapReadable,inkReach,mixHex} from './utils.js';
 import {LYRIC_FONTS} from './config.js';
 import {W,G} from './format.js';
 
@@ -57,7 +57,7 @@ export function depthCue(disp){
 // A word follows an elliptical path in depth. Its back half is painted
 // before the sculpture, its near half over it, with perspective from z.
 export function depthPass(c,cue,back,opts){
-  const {font,accent,scale,cy,dy,format,motion,card,outline,turn,shadow=14}=opts;
+  const {font,accent,scale,cy,dy,format,motion,card,outline,turn,shadow=14,room=Infinity}=opts;
   if(back && (!motion || !cue.next)) return;
   const text=format(back?cue.next:cue.text);
   const side=back?-cue.direction:cue.direction;
@@ -119,9 +119,12 @@ export function depthPass(c,cue,back,opts){
   if(back || !cue.line) return;
   c.save();
   const body=LYRIC_FONTS.grotesk;
-  const fit=wrapFit(c,cue.line,G.text.maxW,body.active,body.stack,Math.min(62,50*scale),26,2);
-  c.font=body.active+' '+fit.px+'px '+body.stack;
+  const fit=wrapReadable(c,cue.line,G.text.maxW,body.active,body.stack,Math.min(62,50*scale),26,2,
+    G.text.readable);
   c.textAlign='center';
+  const reach=Math.max(...fit.rows.map(row=>inkReach(c,row)));
+  if(reach>room) fit.px*=room/reach;
+  c.font=body.active+' '+fit.px+'px '+body.stack;
   c.fillStyle='#fff';
   c.shadowColor='#000';
   c.shadowBlur=shadow;

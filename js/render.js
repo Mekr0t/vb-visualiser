@@ -10,7 +10,7 @@ import { sculpture } from './sculpture.js';
 import { optics } from './optics.js';
 import {depthScene} from './depth.js';
 import { currentShot, depthMotion } from './director.js';
-import { $, hexToRgb, mixHex, withAlpha, rr, ellip, wrapFit, squeeze, fmtTime, easeOut, clamp, drawImageFramed } from './utils.js';
+import { $, hexToRgb, mixHex, withAlpha, rr, ellip, wrapFit, wrapReadable, inkReach, squeeze, fmtTime, easeOut, clamp, drawImageFramed } from './utils.js';
 import { coverFrame, vidFrame, fitted } from './assets.js';
 import { video, videoReady } from './videobg.js';
 import { audio, graph } from './audio.js';
@@ -500,6 +500,35 @@ function lyricCase(t){
   return u.length===t.length ? u : t;
 }
 
+// The size below which a long line takes another row. A condensed face reads
+// smaller than its pixels, which is what its `scale` makes up for.
+const readable=font=>G.text.readable*(font.scale||1);
+
+/* Lyric ink stays G.edge inside the sides of the frame. What it is drawn under
+   enlarges it about the middle: the beat zoom the whole picture, the camera of
+   the Director the lyrics. drawFrame() sets both. */
+let beatZoom=1, cameraZoom=1;
+// The room from the middle to that line, for something drawn at scale `k`.
+const lyricRoom=(k=1)=>(W/2-G.edge)/(beatZoom*cameraZoom*k);
+// Half the width of the dark stroke of outlineText().
+const outlineReach=px=>state.lyrOutline>1 ? px*.08*state.lyrOutline/100 : 0;
+// Shrinks a wrapFit() result of which a row would cross that line. `grow` is how
+// much an effect enlarges each word about its own middle.
+function keepInside(fit,weight,family,grow=1){
+  ctx.font=`${weight} ${fit.px}px ${family}`;
+  const reach=Math.max(...fit.rows.map(row=>{
+    const words=row.split(' ');
+    const end=grow>1 ? Math.max(ctx.measureText(words[0]).width,ctx.measureText(words.at(-1)).width) : 0;
+    return inkReach(ctx,row)+(grow-1)*end/2+outlineReach(fit.px);
+  }));
+  const room=lyricRoom();
+  if(reach>room){
+    fit.px*=room/reach;
+    ctx.font=`${weight} ${fit.px}px ${family}`;
+  }
+  return fit;
+}
+
 // Dark stroke behind the glyphs. Not decoration: the album-art background can
 // be bright, and the beat flash deliberately punches through the dimming —
 // which is exactly the moment plain white text would disappear.
@@ -608,6 +637,8 @@ function drawSilk({cy,k=1},c){
   const t=(state.hasTrack?mediaTime():wallMs()/1000)*(reduceMotion?0.12:0.65);
   const a=THEMES[state.theme].accents;
   const {beyond,glow:reach}=G.silk, margin=OW*beyond/96;
+  // Out to where the glow has faded, which the camera can show.
+  const left=Math.min(OX-margin,W*.5-reach), top=Math.min(OY,cy-reach);
   const amp=(180+155*spectrum[2]+(reduceMotion?0:80*dyn.pulse))*k;
   c.save();
   c.globalCompositeOperation='screen';
@@ -615,7 +646,7 @@ function drawSilk({cy,k=1},c){
   glow.addColorStop(0,withAlpha(a[2],.32));
   glow.addColorStop(1,withAlpha(a[2],0));
   c.fillStyle=glow;
-  c.fillRect(OX-margin,OY,OW+2*margin,OH);
+  c.fillRect(left,top,W-2*left,Math.max(OY+OH,cy+reach)-top);
   const ink=c.createLinearGradient(0,cy-190,W,cy+190);
   a.forEach((v,i)=>ink.addColorStop(i/2,v));
   c.strokeStyle=ink;
@@ -678,6 +709,14 @@ function kineticLyrics(disp,font,s,hi,y,maxW){
     ctx.font=`${font.active} ${px}px ${font.stack}`;
     return px;
   };
+  // `lean` is what a slant and a fixed offset add to the reach of the ink.
+  const inside=(text,px,lean=0,offset=0)=>{
+    const room=lyricRoom(G.display.k), reach=inkReach(ctx,text)+outlineReach(px)+lean*px+offset;
+    if(reach<=room) return px;
+    px*=(room-offset)/(reach-offset);
+    ctx.font=`${font.active} ${px}px ${font.stack}`;
+    return px;
+  };
   const mid=Math.min(y,G.display.kinetic(state.card));
   ctx.save();
   ctx.translate(540,mid);
@@ -695,7 +734,7 @@ function kineticLyrics(disp,font,s,hi,y,maxW){
       const alpha=clamp(2-Math.abs(d),0,1)*(.52+.48*focus);
       if(!alpha) continue;
       const text=lyricCase(words[i].text.trim());
-      const px=place(text,height*(.43+.82*focus));
+      const px=inside(text,place(text,height*(.43+.82*focus)));
       ctx.save();
       ctx.globalAlpha=alpha;
       paintWord(text,0,d*height,px,1,0,1,focus>.5?hi:'#FFFFFF');
@@ -716,10 +755,11 @@ function kineticLyrics(disp,font,s,hi,y,maxW){
     const direction=group%2?-1:1;
     ctx.rotate(-.045*direction*motion);
     ctx.transform(1,0,-.08,1,0,0);
-    const heroPx=place(hero,Math.min(220,195*s));
+    const heroPx=inside(hero,place(hero,Math.min(220,195*s)),.06,12);
     const rise=Math.max(0,ctx.measureText(hero).actualBoundingBoxAscent-95);
     if(head){
-      const fit=wrapFit(ctx,head,maxW-128,font.active,font.stack,Math.min(100,87*s),24,2);
+      const fit=wrapReadable(ctx,head,maxW-128,font.active,font.stack,Math.min(100,87*s),24,2,
+        readable(font)/G.display.k);
       const width=Math.max(...fit.rows.map(row=>ctx.measureText(row).width));
       if(width>maxW-128) fit.px*= (maxW-128)/width;
       ctx.font=`${font.active} ${fit.px}px ${font.stack}`;
@@ -788,7 +828,7 @@ function coverTitle(cue,cy,accent){
   ink.addColorStop(0,withAlpha(accent,.96));
   ink.addColorStop(1,withAlpha(accent,.2));
   ctx.fillStyle=ink;
-  ctx.fillText(title,0,0,G.display.titleW);
+  ctx.fillText(title,0,0,Math.min(G.display.titleW,2*((W/2-G.edge)/beatZoom-34*move)));
   ctx.restore();
 }
 
@@ -799,7 +839,10 @@ function spatialFront(cue,font,s,hi,y,maxW){
   const text=lyricCase(cue.hero);
   const size=Math.min(250,(orbit?204:156)*s);
   ctx.font=`${orbit?'':'italic '}${font.active} ${size}px ${font.stack}`;
-  const px=size*Math.min(1,maxW/Math.max(1,ctx.measureText(text).width));
+  let px=size*Math.min(1,maxW/Math.max(1,ctx.measureText(text).width));
+  ctx.font=`${orbit?'':'italic '}${font.active} ${px}px ${font.stack}`;
+  const reach=inkReach(ctx,text)+outlineReach(px)+.05*px, room=lyricRoom(G.display.k);
+  if(reach>room) px*=room/reach;
   ctx.textBaseline='middle';
   const lowest=G.display.spatial(state.card);
   let baseline=Math.min(y,lowest);
@@ -807,9 +850,11 @@ function spatialFront(cue,font,s,hi,y,maxW){
     const body=LYRIC_FONTS.grotesk;
     ctx.font=`${orbit?'':'italic '}${font.active} ${px}px ${font.stack}`;
     const ascent=Math.max(px*.54,ctx.measureText(text).actualBoundingBoxAscent);
-    const fit=wrapFit(ctx,cue.caption,maxW-32,body.active,body.stack,Math.min(78,66*s),24,2);
+    const fit=wrapReadable(ctx,cue.caption,maxW-32,body.active,body.stack,Math.min(78,66*s),24,2,
+      G.text.readable/G.display.k);
     const widest=Math.max(...fit.rows.map(row=>ctx.measureText(row).width));
-    if(widest>maxW) fit.px*=maxW/widest;
+    const most=Math.min(maxW,2*(lyricRoom(G.display.k)-outlineReach(fit.px)));
+    if(widest>most) fit.px*=most/widest;
     ctx.font=`${body.active} ${fit.px}px ${body.stack}`;
     // Reserve room for accents on the large word and descenders on the
     // lead-in. Lower a two-line caption as a unit to clear the sculpture.
@@ -866,7 +911,8 @@ function drawLyrics(disp,cue){
   ctx.save();
   if(artAnimations.includes(animKey)){
     lettering();
-    artLyrics(ctx,animKey,disp,font,s,hi,1370+steps*7,lyricCase,!reduceMotion&&!state.safe);
+    artLyrics(ctx,animKey,disp,font,s,hi,1370+steps*7,lyricCase,!reduceMotion&&!state.safe,
+      lyricRoom(G.display.k));
     ctx.restore();
     return;
   }
@@ -901,6 +947,7 @@ function drawLyrics(disp,cue){
     if(text){
       const fit=wrapFit(ctx,lyricCase(text),maxW,font.active,FAMILY,Math.min(phrase.max,phrase.size*s),28,phrase.rows);
       if(G.squeeze) squeeze(ctx,fit,maxW,font.active,FAMILY);
+      keepInside(fit,font.active,FAMILY);
       const lift=reduceMotion?0:(1-easeOut(p))*36;
       const mid=Math.min(yActive,phrase.floor(state.card)-fit.rows.length*fit.px*.56);
       fit.rows.forEach((row,i)=>{
@@ -923,6 +970,7 @@ function drawLyrics(disp,cue){
       if(glyph){
         const fit=wrapFit(ctx,glyph,maxW,font.active,FAMILY,G.text.word*s,44*s,1);
         if(G.squeeze) squeeze(ctx,fit,maxW,font.active,FAMILY);
+        keepInside(fit,font.active,FAMILY,1.16);
         const p=clamp((disp.t-cur.time)/0.22,0,1);
         paintWord(fit.rows[0], W/2, Math.min(yActive,floor(state.card)-fit.px*.3), fit.px, 1+0.16*Math.sin(p*Math.PI), 0, 1, hi);
       }
@@ -934,9 +982,11 @@ function drawLyrics(disp,cue){
   // Lay the active line out first: how tall it turns out to be decides where
   // the ghosts sit, so a three-row line pushes them out instead of colliding.
   const act = disp.active
-    ? wrapFit(ctx,lyricCase(disp.active),maxW,font.active,FAMILY,54*s,30*s,maxRows)
+    ? wrapReadable(ctx,lyricCase(disp.active),maxW,font.active,FAMILY,54*s,30*s,maxRows,readable(font))
     : null;
   if(act && G.squeeze) squeeze(ctx,act,maxW,font.active,FAMILY);
+  // How far the word effects enlarge a word at their peak.
+  if(act) keepInside(act,font.active,FAMILY,wordFxOk ? {pop:1.2,spotlight:1.07}[animKey]??1 : 1);
   const activeFont = act ? `${font.active} ${act.px}px ${FAMILY}` : null;
   const lineH = act ? act.px*1.26 : 0;
   const spread = act ? ((act.rows.length-1)/2)*lineH : 0;
@@ -949,7 +999,8 @@ function drawLyrics(disp,cue){
 
   // previous line (ghosted) — shrinks to fit instead of cutting the line short
   if(disp.prev){
-    const prev=wrapFit(ctx,lyricCase(disp.prev),maxW,font.ghost,FAMILY,ghostPx,20*s,1);
+    const prev=keepInside(wrapFit(ctx,lyricCase(disp.prev),maxW,font.ghost,FAMILY,ghostPx,20*s,1),
+      font.ghost,FAMILY);
     outlineText(prev.rows[0], W/2, yPrev, prev.px);
     ctx.fillStyle='rgba(255,255,255,0.30)';
     ctx.fillText(prev.rows[0], W/2, yPrev);
@@ -1024,7 +1075,8 @@ function drawLyrics(disp,cue){
 
   // next line (ghosted) — shrinks to fit instead of cutting the line short
   if(disp.next){
-    const next=wrapFit(ctx,lyricCase(disp.next),maxW,font.ghost,FAMILY,ghostPx,20*s,1);
+    const next=keepInside(wrapFit(ctx,lyricCase(disp.next),maxW,font.ghost,FAMILY,ghostPx,20*s,1),
+      font.ghost,FAMILY);
     outlineText(next.rows[0], W/2, yNext, next.px);
     ctx.fillStyle='rgba(255,255,255,0.30)';
     ctx.fillText(next.rows[0], W/2, yNext);
@@ -1438,8 +1490,9 @@ function drawFrame(now,move){
 
   // Beat zoom punches the whole frame. Only ever scales up — going below 1
   // would pull the canvas edges inside the overscan and expose them.
+  beatZoom=cameraZoom=1;
   if(fx && state.fxZoom>0 && dyn.pulse>0.01){
-    const z=1+dyn.pulse*(state.fxZoom/100)*G.zoom;
+    const z=beatZoom=1+dyn.pulse*(state.fxZoom/100)*G.zoom;
     ctx.translate(W/2,H/2); ctx.scale(z,z); ctx.translate(-W/2,-H/2);
   }
 
@@ -1548,12 +1601,12 @@ function drawFrame(now,move){
     ctx.translate(-dx,-dy); // cancel the screen-shake offset — lyrics stay put
     if(camera){
       const pivot=G.text.base+(state.lyrPos-50)*G.text.step;
-      const zoom=1+.06*(1-camera.power)+.04*camera.impact;
+      const zoom=cameraZoom=1+.06*(1-camera.power)+.04*camera.impact;
       ctx.translate(W/2,pivot-camera.lift*G.text.lift);
       ctx.scale(zoom,zoom);
       ctx.translate(-W/2,-pivot);
     }
-    if(depth) depthPass(ctx,depth,false,typeOptions);
+    if(depth) depthPass(ctx,depth,false,{...typeOptions,room:lyricRoom()});
     else drawLyrics(disp,cue);
     ctx.restore();
   }

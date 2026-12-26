@@ -74,7 +74,7 @@ palette extractor handles that, `captureStream()` then throws and the recorder
 
 ## Tests
 
-Open `test.html` on the same server: 581 assertions, no framework, no install,
+Open `test.html` on the same server: 598 assertions, no framework, no install,
 no network. Test audio is synthesised in the page, so it runs offline, and the
 tab title carries the result so you don't have to read the page to know.
 
@@ -96,7 +96,15 @@ synthesised clicks: parsing including malformed files, the audio check, falling
 back to another record, races with edits and track changes, and the search list.
 
 `python -m unittest pipeline.test_performance` checks when the live app draws
-and when it rests.
+and when it rests, `pipeline.test_export` the exported file itself, and
+`pipeline.test_devices` phone layouts and browsers that can't encode MP4. Set
+`PIPELINE_BROWSER_CHANNEL=msedge` (or `chrome`) to use an installed browser.
+
+**GitHub Actions** (`.github/workflows/tests.yml`) runs everything for each pull
+request and each push to `main`, on Windows with Edge: exports need an H.264 and
+an AAC encoder, and browsers on Linux have no AAC. `.github/ci_tests.py` finds the
+tests by itself and spreads those that need a browser over five machines. A test
+that is skipped or missing fails the run.
 
 Not covered, deliberately: the real LRCLIB, and the DOM wiring in `main.js`.
 
@@ -249,7 +257,8 @@ used last, like the rest of the look. The wide picture has a layout of its own:
 visual above, longer lyric lines in the lower third, the song card in the lower
 left corner, and full-width bars, waves and landscapes. Lyrics stay clear of the
 card at every size and height. Uploaded backgrounds are cropped anew for each
-format, so check their framing after switching. Style cards and the animation
+format, so check their framing after switching. A word too wide for the picture
+shrinks to fit, and a very long line takes more rows rather than tiny letters. Style cards and the animation
 and transition tiles always show the vertical picture; Smart Create, Compare,
 hover previews and project pictures show the project's own. The format can't
 change during a recording or an export, and the Python pipeline makes vertical
@@ -258,10 +267,19 @@ video only.
 **Export MP4** — WebCodecs encodes each frame at 30 or 60 fps.
 The browser combines H.264 video and AAC audio locally using the bundled
 `mp4-muxer` 5.2.2 (MIT, see `js/vendor/mp4-muxer.LICENSE`). Use localhost
-or HTTPS and a browser with both encoders. Output is held in memory until
-download, so use section export for long tracks. **Record in real time**
+or HTTPS and a browser with both encoders; the panel says so where one is missing.
+Where only 60 fps can't be encoded, choose 30 fps.
+The dialog shows how far it is and about how long is left. You can switch to
+another tab meanwhile, but keep the browser open and the computer awake. A full
+song is fine: five minutes at 60 fps made a 414 MB file in under eight minutes on
+a laptop-class GPU (Radeon 780M), with about 1.1 GB in all browser processes at
+the end. Heavy WebGL styles take up to about 1.6 GB for the first minute or two.
+Memory for the finished file is freed once it is saved, or after several files
+with the next export or song.
+
+**Other ways to record**, folded away below, holds two more. **Record in real time**
 uses MediaRecorder instead (MP4 or WebM). Keep the tab visible for live
-recording. **Clean screen** (in Export, or C) hides everything but the
+recording. **Clean screen** (also C) hides everything but the
 picture for an external recorder.
 
 **Export several files** (a switch above the button, off by default) makes the
@@ -358,7 +376,8 @@ uses the original line-timed demo.
 
 The compact player offers **Add lyrics** or **Play first line**. In Export,
 **10s clip** selects ten seconds starting at the playhead's whole second,
-moving the start back if necessary to fit. Select **Full song** for the
+moving the start back if necessary to fit. **Custom** lets you type From and To
+or take them from the playhead. Select **Full song** for the
 complete track. Loading a new track clears the previous export range.
 
 **Best part** (15, 30 or 60 s) sets the range to the most interesting stretch of
@@ -396,12 +415,30 @@ move, tap or tab to them. Space plays, ← and → skip 5 s, Escape or F leaves.
 Where the browser has no full screen (iPhone), the player fills the page. It
 also works before a song is loaded.
 
-**Clean screen** (C, or the button in Export) is for recording the screen with
+**Clean screen** (C, or Export → Other ways to record) is for recording the screen with
 another program: the picture and nothing else, no controls at all. Click it or
 press Escape to exit.
 
 Double-click a slider or its value, or press Delete on it, to put it back to
 the value the app starts with. That is one undo step.
+
+## Browsers
+
+| | App | Export MP4 | Record in real time |
+|---|---|---|---|
+| Edge, Chrome (desktop) | yes | yes | MP4 or WebM |
+| Firefox | yes | no, it can't encode AAC | WebM |
+| Safari 26, iPhone, Android | not tested on real devices | needs WebCodecs with AAC | depends on the browser |
+
+Tested with Edge 159, Chromium 149 and Firefox 157 on Windows. Phone layouts
+are checked by emulation only. Held sideways, a phone shows the picture and the
+panel side by side. To try a real phone, open the deployed site
+(encoders need HTTPS), then: play the sample, turn the phone on its side, open
+every panel, export a 10s clip and play the file from the gallery.
+
+On a weak computer Galaxy, Bars and Shatter are the first to drop frames while
+playing. **Safe mode** (Adjust → Beat reactions) helps. An export draws frame by
+frame outside real time, so it only takes longer and loses nothing.
 
 ## Preset gallery
 
@@ -444,7 +481,9 @@ frames that follow the slider.
 
 Scenes follow the song's sections: intro, verse, pre-chorus, chorus, drop,
 bridge, break and outro. A section that returns gets the same look again, and
-the chorus hits harder than the verse. These labels are estimates from
+the chorus hits harder than the verse. A song with little but verse and chorus
+lets every second return of the verse take another look, and a part that goes on
+for very long gets extra cuts. These labels are estimates from
 loudness, tone colour, harmony and repeated words; there is no model behind
 them. Synced lyrics help a lot, so load them first if you can. Lyrics that
 arrive while the dialog is open (from LRCLIB, say) update the three edits.
@@ -474,7 +513,7 @@ inside a cut replaces its preset. Manual controls adjust the base style.
 Click a block to jump to its start. Drag a cut or lyric line to retime it.
 Word timestamps move with their line. Focus a block and press left or right
 to nudge it by 50 ms, or hold Shift for 500 ms. Zoom with the timeline buttons.
-The timeline's undo buttons are the same as the ones in the top bar. Cuts are
+Cuts are
 stored locally for each track in this browser.
 
 New cuts use **Auto** transitions. Click a scene block and open **Style**
@@ -556,7 +595,7 @@ js/fft.js           FFT shared by the audio check, sections and offline renderin
 js/vendor/          js-yaml 4.1.0 (MIT), loaded only to read LRCLIB word timings
 js/editor.js        Tap-to-time lyrics editor (modal UI)
 js/recorder.js      Canvas + audio capture to MP4/WebM (MediaRecorder)
-js/batch.js         Several files in one export: what to make and the queue
+js/batch.js         Several files in one export: what to make, the queue, time left
 js/render.js        Frame loop, visual modes, lyrics stack, overlays
 js/preview.js       Previews and A/B views drawn by the same renderer
 js/hover.js         One preview animator, lazy stills and their fonts

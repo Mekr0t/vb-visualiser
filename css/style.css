@@ -372,7 +372,8 @@ input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:3
 
 #exportDialog{margin:auto;padding:24px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--text)}
 #exportDialog::backdrop{background:#0009}
-#exportDialog progress{display:block;width:min(280px,70vw);margin:18px 0;accent-color:var(--accent)}
+#exportDialog progress{display:block;width:min(280px,70vw);margin:18px 0 8px;accent-color:var(--accent)}
+#exportTime{min-height:1.45em;margin-bottom:14px;font-variant-numeric:tabular-nums}
 #mp4Btn,#recBtn{
   width:100%;
   background:var(--accent);
@@ -400,7 +401,6 @@ input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:3
 }
 #recStatus{min-height:14px}
 #recStatus.warn{color:var(--accent)}
-#fpsSeg button{min-height:34px;font-size:12px}
 .pickRow{display:flex;flex-direction:column;gap:5px}
 .pickRow>span{font-size:11px;color:var(--dim)}
 .pickRow .seg button{min-width:0;min-height:34px;font-size:12px}
@@ -807,7 +807,7 @@ body:not(.clean) #phone{height:min(100dvh - 134px,calc((100vw - var(--panel-w) -
 #nextLook{padding:0 6px;max-width:145px}
 #cutTools button{padding:0 8px;white-space:nowrap}
 #cutTools #addCut{color:var(--accent-ink);background:var(--accent)}
-#cutTools #undoCut,#cutTools #redoCut,#cutTools #zoomIn,#cutTools #zoomOut{font-size:17px}
+#cutTools #zoomIn,#cutTools #zoomOut{font-size:17px}
 #cutTools button:disabled{opacity:.36;cursor:default}
 #cutTools button:hover:not(:disabled),#nextLook:hover{border-color:var(--accent)}
 #player.loaded{width:min(100%,1080px);padding:10px 14px 6px;background:var(--panel);border:1px solid var(--line);border-radius:14px}
@@ -974,9 +974,7 @@ body.starting:not(.clean) #stage #phone{height:min(100dvh - 82px,calc((100vw - v
 #player.expanded #nextSteps:not(:has(#replaceSample:not([hidden]))){display:none}
 #player.expanded:has(#replaceSample:not([hidden])) #editHint{display:none}
 #exportSummary{font-size:12px;line-height:1.5;color:var(--soft);white-space:pre-line}
-#rangeShortcuts button{font-size:12px}
-#rangeShortcuts [aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
-#mp4Btn:disabled,#rangeShortcuts button:disabled{opacity:.44;cursor:not-allowed}
+#mp4Btn:disabled{opacity:.44;cursor:not-allowed}
 #exportPick:not([hidden])~*{display:none}
 @container(max-width:250px){
   #welcome:not([hidden]){padding:20cqw 5cqw 4cqw}

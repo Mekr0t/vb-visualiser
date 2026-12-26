@@ -19,11 +19,16 @@ export const OVERSCAN=80;
 /* `visual(lyricsOn)`  centre height of each mode, with its sizes. `k` scales a
                        scene drawn for the vertical frame.
    `bars`              columns of the Bars mode; the names below likewise.
-   `silk`, `horizon`   how far these two reach past the vertical drawing, enough
-                       for the camera to pull back without showing their ends.
+   `silk`, `horizon`   how far these two reach past the frame or their drawing,
+                       enough for the camera to pull back without showing their
+                       ends.
+   `edge`              lyric ink stays this far inside the sides of the frame: a
+                       word too wide for that shrinks, see render.js.
    `flash`, `zoom`, `shake`  radius of the beat flash, strength of the two punches.
    `text`              the lyric stack: baseline at lyrPos 50, pixels per step of
-                       lyrPos, widest line, and the lowest its ink may reach.
+                       lyrPos, widest line, and the lowest its ink may reach. A
+                       long line takes more rows rather than shrink below
+                       `readable`, in pixels of the frame.
    `display`           the lettering of the big animations, drawn around
                        (540,1370) of the vertical frame and mapped by lettering()
                        in render.js. All its numbers are in those coordinates.
@@ -54,9 +59,9 @@ const vertical={
     type :{cy:790, size:215, band:430},
   },
   bars:56,
-  silk:{beyond:0, glow:740}, horizon:{half:780, sky:670, top:-800, bottom:700},
-  flash:1200, zoom:.14, shake:1,
-  text:{base:1370, step:7, maxW:880, floor:()=>Infinity, slide:46, lift:1, word:150,
+  silk:{beyond:48, glow:740}, horizon:{half:1280, sky:670, top:-800, bottom:700},
+  flash:1200, zoom:.14, shake:1, edge:32,
+  text:{base:1370, step:7, maxW:880, readable:40, floor:()=>Infinity, slide:46, lift:1, word:150,
     phrase:{size:108, max:154, rows:3, floor:card=>card?1570:1840}},
   display:{k:1, maxW:880, solo:834, pair:772,
     kinetic:card=>card?1310:1580, spatial:card=>card?1390:1630,
@@ -75,7 +80,7 @@ const K=.72;
 const floor=card=>1370+(FLOOR(card)-770)/K;      // the same in lettering coordinates
 const wide={
   // A single word longer than the line shrinks to it. The vertical frame lets it
-  // run on, and its look is not to change.
+  // run past the line, as far as `edge`.
   name:'wide', squeeze:true, label:'16:9', W:1920, H:1080,
   visual:lyricsOn=>lyricsOn ? {
     horizon:{cy:455, k:1},press:{cy:330, k:.68},mercury:{cy:330, k:.63},helix:{cy:315, k:.50},
@@ -101,11 +106,11 @@ const wide={
     type :{cy:500, size:330, band:560},
   },
   bars:96,
-  silk:{beyond:40, glow:1100}, horizon:{half:1900, sky:1000, top:-1150, bottom:950},
+  silk:{beyond:44, glow:1100}, horizon:{half:1900, sky:1000, top:-1150, bottom:950},
   // The same shove towards the sides as in the vertical frame, and no more, or
   // the card and the watermark would leave the picture.
-  flash:1400, zoom:.075, shake:.6,
-  text:{base:770, step:5, maxW:1440, floor:FLOOR, slide:24, lift:.5, word:118,
+  flash:1400, zoom:.075, shake:.6, edge:32,
+  text:{base:770, step:5, maxW:1440, readable:30, floor:FLOOR, slide:24, lift:.5, word:118,
     phrase:{size:84, max:120, rows:2, floor:FLOOR}},
   display:{k:K, maxW:1440/K, solo:1300/K, pair:1040/K,
     kinetic:card=>floor(card)-205, spatial:card=>floor(card)-185,

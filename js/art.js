@@ -1,4 +1,4 @@
-import {mixHex,withAlpha,clamp,wrapFit,squeeze} from './utils.js';
+import {mixHex,withAlpha,clamp,wrapReadable,squeeze,inkReach} from './utils.js';
 import {sculpture} from './sculpture.js';
 import {LYRIC_FONTS} from './config.js';
 import {G} from './format.js';
@@ -19,7 +19,8 @@ function horizon(c,t,bass,air,ink){
   sky.addColorStop(0,withAlpha(ink,.85));
   sky.addColorStop(.38,withAlpha(ink,.26));
   sky.addColorStop(1,withAlpha(ink,0));
-  c.fillStyle=sky; c.fillRect(-reach-50,top,2*reach+100,bottom-top);
+  // Past where the glow has faded, also with the sun at its furthest.
+  c.fillStyle=sky; c.fillRect(-reach-120,top,2*reach+240,bottom-top);
   disc(c,sunX,sunY,136+12*bass,'#fff5dc');
   for(let ridge=0;ridge<5;ridge++){
     c.beginPath(); c.moveTo(-half,106);
@@ -121,7 +122,8 @@ export function artScene(c,mode,colors,cy,t,bass,air,text){
 }
 
 export const artAnimations=['stills','stamp','mirror','offset'];
-export function artLyrics(c,anim,disp,font,s,ink,y,format,motion){
+// `room` is how far from the middle the ink may reach, in the coordinates here.
+export function artLyrics(c,anim,disp,font,s,ink,y,format,motion,room){
   if(!disp.active) return;
   const words=disp.plain?[]:timedWords(disp.words||[]);
   const i=words.findLastIndex(w=>w.time<=disp.t);
@@ -133,12 +135,35 @@ export function artLyrics(c,anim,disp,font,s,ink,y,format,motion){
   const first=pair?Math.floor(i/2)*2:i;
   const text=still||!words.length?disp.active:words.slice(first,first+(pair?2:1)).map(w=>w.text).join(' ');
   const maxW=stamp||pair?G.display.pair:G.display.solo;
-  const fit=wrapFit(c,format(text),maxW,font.active,font.stack,
-    Math.min(256,(still?84:pair?125:191)*s),30,3);
+  const fit=wrapReadable(c,format(text),maxW,font.active,font.stack,
+    Math.min(256,(still?84:pair?125:191)*s),30,3,
+    G.text.readable*(font.scale||1)/G.display.k);      // a condensed face reads small
   if(G.squeeze) squeeze(c,fit,maxW,font.active,font.stack);
-  const px=Math.min(fit.px,424/(fit.rows.length*1.28));
+  let px=Math.min(fit.px,424/(fit.rows.length*1.28));
   c.font=font.active+' '+px+'px '+font.stack;
   c.textBaseline='middle'; c.textAlign='center';
+  // The widest the drawing gets, at the height of its punch. `fixed` is the part
+  // that doesn't shrink with the type.
+  let reach, fixed=0;
+  if(stamp){
+    // The box behind the words, tilted and enlarged.
+    const tilt=2*(i%2===0?.065:.042), m=fit.rows.map(row=>c.measureText(row));
+    const tall=(fit.rows.length-1)*px*.64+px*.09+
+      Math.max(...m.map(b=>b.actualBoundingBoxAscent+b.actualBoundingBoxDescent))/2;
+    fixed=1.065*24*Math.cos(tilt);
+    reach=1.065*(Math.cos(tilt)*(Math.max(...m.map(b=>b.width))/2+24)+Math.sin(tilt)*tall);
+  }else{
+    const ink=Math.max(...fit.rows.map(row=>inkReach(c,row)));
+    if(pair) fixed=55;                                       // the shift and its outline
+    // The mirrored type leans, the further the taller its letters.
+    const lean=mirror ? 1+.12*Math.max(...fit.rows.map(row=>{ const b=c.measureText(row);
+      return Math.max(b.actualBoundingBoxAscent,b.actualBoundingBoxDescent); })) : 0;
+    reach=ink+fixed+lean;
+  }
+  if(reach>room){
+    px*=(room-fixed)/(reach-fixed);
+    c.font=font.active+' '+px+'px '+font.stack;
+  }
   const lowest=G.display.artMax(state.card,fit.rows.length*px*.64+(stamp?px*.1:pair?px*.39:0));
   const mid=clamp(y-(stamp?68:mirror?42:still?65:0),G.display.artMin,lowest);
   c.translate(540,mid);

@@ -69,6 +69,22 @@ export function wrapFit(c,text,maxW,weight,family,startPx,minPx,maxRows){
   return {rows:[ellip(c,text,maxW)], px:minPx};
 }
 
+// wrapFit() that gives a long text more rows, up to three, rather than settle on
+// a size below `readable`. Text that reaches it in maxRows is fitted as before.
+export function wrapReadable(c,text,maxW,weight,family,startPx,minPx,maxRows,readable){
+  const floor=Math.min(readable,startPx);
+  let fit=wrapFit(c,text,maxW,weight,family,startPx,minPx,maxRows);
+  for(let rows=maxRows+1; fit.px<floor && rows<=maxRows+3; rows++)
+    fit=wrapFit(c,text,maxW,weight,family,startPx,minPx,rows);
+  return fit;
+}
+
+// How far centred text reaches to the side of its anchor. textAlign must be set.
+export function inkReach(c,text){
+  const m=c.measureText(text);
+  return Math.max(m.actualBoundingBoxLeft,m.actualBoundingBoxRight);
+}
+
 // wrapFit() accepts a lone word that is too wide. This shrinks what it settled
 // on, `fit`, until the widest row is no more than maxW.
 export function squeeze(c,fit,maxW,weight,family){

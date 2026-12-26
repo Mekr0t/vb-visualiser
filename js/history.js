@@ -309,18 +309,16 @@ export const redo=()=>move(true);
 const mac=/Mac|iP(hone|ad|od)/.test(navigator.platform);
 function show(){
   const off=blocked();
-  for(const [ids,stack,word,keys] of [
-    [['undoBtn','undoCut'],done,'Undo',mac?'⌘Z':'Ctrl+Z'],
-    [['redoBtn','redoCut'],undone,'Redo',mac?'⇧⌘Z':'Ctrl+Shift+Z']
+  for(const [id,stack,word,keys] of [
+    ['undoBtn',done,'Undo',mac?'⌘Z':'Ctrl+Z'],
+    ['redoBtn',undone,'Redo',mac?'⇧⌘Z':'Ctrl+Shift+Z']
   ]){
     const step=stack.at(-1), label=step?word+' '+step.name:word;
-    for(const id of ids){
-      const button=$(id);
-      if(!button) continue;
-      button.disabled=off || !step;
-      button.title=label+'  '+keys;
-      button.setAttribute('aria-label',label);
-    }
+    const button=$(id);
+    if(!button) continue;
+    button.disabled=off || !step;
+    button.title=label+'  '+keys;
+    button.setAttribute('aria-label',label);
   }
   const note=done.at(-1)?.note;
   if(!$('smartUndo')) return;
@@ -362,8 +360,8 @@ export function initHistory(options){
     e.preventDefault();
     move(key==='y' || e.shiftKey);
   });
-  for(const id of ['undoBtn','undoCut','smartUndo']) $(id).onclick=undo;
-  for(const id of ['redoBtn','redoCut']) $(id).onclick=redo;
+  for(const id of ['undoBtn','smartUndo']) $(id).onclick=undo;
+  $('redoBtn').onclick=redo;
 
   onLyricsEdit((name,change,step)=>step===undefined?edit(name,change):amendLyrics(step,name,change));
   onLyricsChange(auto=>{

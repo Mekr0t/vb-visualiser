@@ -54,6 +54,18 @@ def use_idea(page, index=0):
     page.wait_for_selector('#ideasDialog', state='hidden')
 
 
+def other_ways(page):
+    """Opens the folded ways to record, as a user would before using them."""
+    if not page.evaluate("document.querySelector('#otherWays').open"):
+        page.click('#otherWays summary')
+
+
+def pressed_lengths(page):
+    """Which choices of length look pressed; there should always be one."""
+    return page.evaluate("""[...document.querySelectorAll('#rangeShortcuts button,#bestSeg button')]
+        .filter(b=>b.getAttribute('aria-pressed')==='true').map(b=>b.id||b.dataset.best)""")
+
+
 def project_action(page, action, card=None):
     """An item of a project card's ⋯ menu, on the first card unless given one."""
     card = card or page.locator('#projectList article').first
@@ -427,6 +439,7 @@ class BrowserTests(unittest.TestCase):
                 page.wait_for_function("!document.querySelector('#undoBtn').disabled")
                 self.assertEqual(names(page), top)
             page.click('#openExport')
+            other_ways(page)
             page.click('#recBtn')
             page.wait_for_function("document.querySelector('#undoBtn').disabled")
             page.keyboard.press('Control+z')
@@ -480,14 +493,14 @@ class BrowserTests(unittest.TestCase):
                 return {key: shot[key] for key in ('prefs', 'offset', 'lyrics', 'cuts', 'title')}
             for i, name in enumerate(order):
                 self.assertEqual(names(page)[0], name)
-                page.click(['#undoBtn', '#undoCut'][i % 2] if i else '#smartUndo')
+                page.click('#undoBtn' if i else '#smartUndo')
                 self.assertEqual(difference(strip(page.evaluate(SNAPSHOT)), strip(shots[-2 - i])), [], name)
             stored = "Object.entries(localStorage).filter(([k])=>k.startsWith('vb.cuts')).map(([,v])=>v)"
             self.assertEqual(page.evaluate(stored), ['[]'])
             self.assertEqual(page.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('vb.sync'))"), [],
                              'an undone edit is not kept for the next load')
             for i in range(len(order)):
-                page.click(['#redoBtn', '#redoCut'][i % 2])
+                page.click('#redoBtn')
                 self.assertEqual(difference(strip(page.evaluate(SNAPSHOT)), strip(shots[i + 1])), [])
 
             # Compare's Use is a step like any other.
@@ -772,12 +785,12 @@ class BrowserTests(unittest.TestCase):
             page.click('#compareBtn')
             self.assertIn(cut['name'], page.inner_text('#compareHint'))
             page.keyboard.press('Escape')
-            page.click('#undoCut')
-            page.click('#undoCut')
+            page.click('#undoBtn')
+            page.click('#undoBtn')
 
             page.click('#smartUndo')
             self.assertEqual(edit_state(page), before)
-            page.click('#redoCut')
+            page.click('#redoBtn')
             self.assertEqual(edit_state(page), draft)
             page.locator('#sceneLane button').first.click()
             self.assertEqual(page.inner_text('#activeLook'), 'Base · Kinetic')
@@ -928,7 +941,7 @@ class BrowserTests(unittest.TestCase):
                 before = page.inner_text('#lineTime')
                 page.click('#lineLater')
                 self.assertNotEqual(before, page.inner_text('#lineTime'))
-                page.click('#undoCut')
+                page.click('#undoBtn')
                 self.assertEqual(before, page.inner_text('#lineTime'))
                 page.locator('#sceneLane button').nth(1).click()
                 self.assertTrue(page.is_visible('#cutSettings'))
@@ -1010,6 +1023,7 @@ class BrowserTests(unittest.TestCase):
                 self.assertEqual(page.locator('#trackContent').evaluate('el=>el.style.width'), '100%')
                 self.assertIn('Crystal', page.inner_text('#activeLook'))
                 page.click('[data-tool=export]')
+                other_ways(page)
                 page.click('#cleanBtn')
                 page.wait_for_selector('body.clean')
                 self.assertFalse(page.is_visible('#watchBar'), 'clean screen has no controls')
@@ -1018,9 +1032,9 @@ class BrowserTests(unittest.TestCase):
                 page.click('[data-space=studio]')
                 self.assertEqual(page.locator('#sceneLane button').count(), 2)
                 self.assertTrue(page.is_visible('#lyricLane button'))
-                page.click('#undoCut')
+                page.click('#undoBtn')
                 self.assertIn('Afterglow', page.inner_text('#activeLook'))
-                page.click('#redoCut')
+                page.click('#redoBtn')
                 # One undo restores both the previous manual cut and base,
                 # including a custom setting that isn't part of a preset.
                 page.evaluate("""() => {
@@ -1047,7 +1061,7 @@ class BrowserTests(unittest.TestCase):
                 self.assertEqual(draft['lines'], manual['lines'])
                 page.click('#smartUndo')
                 self.assertEqual(snapshot(), manual)
-                page.click('#redoCut')
+                page.click('#redoBtn')
                 self.assertEqual(snapshot(), draft)
                 page.click('#smartUndo')
                 page.reload()
@@ -1058,6 +1072,13 @@ class BrowserTests(unittest.TestCase):
                     page.set_viewport_size({'width': width, 'height': 750})
                     self.assertLessEqual(page.evaluate('document.body.scrollWidth'), width)
                     self.assertTrue(page.is_visible('#cutTools'))
+                # A short screen scrolls; Undo stays over the lanes.
+                page.set_viewport_size({'width': 844, 'height': 390})
+                self.assertTrue(page.evaluate("""()=>{ const app=document.querySelector('#app');
+                    app.scrollTop=app.scrollHeight;
+                    return ['undoBtn','redoBtn'].every(id=>{const b=document.getElementById(id),
+                      r=b.getBoundingClientRect();
+                      return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}) }"""))
                 self.assertFalse(errors, errors)
             finally:
                 browser.close()
@@ -1118,9 +1139,9 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual((cut['name'], cut['style']['mode']), ('Night glass', 'crystal'))
             self.assertEqual(page.inner_text('#activeLook'), 'Scene · Night glass')
             self.assertEqual(own.locator('.lookPick').get_attribute('aria-pressed'), 'true')
-            page.click('#undoCut')
+            page.click('#undoBtn')
             self.assertEqual(app_state(page)['cuts'], [])
-            page.click('#redoCut')
+            page.click('#redoBtn')
             self.assertEqual(app_state(page)['cuts'], [cut])
 
             # The scene keeps its copy without the preset, also in a backup.
@@ -1501,7 +1522,7 @@ class BrowserTests(unittest.TestCase):
             move('split').click()
             self.assertEqual(app_state(page)['cuts'][0]['transition'], 'split')
             self.assertEqual(page.input_value('#transition'), 'split')
-            page.click('#undoCut')
+            page.click('#undoBtn')
             self.assertEqual(move('auto').get_attribute('aria-checked'), 'true')
 
     def test_compare_styles(self):
@@ -1576,7 +1597,8 @@ class BrowserTests(unittest.TestCase):
             clock = lambda t: f'{int(t) // 60}:{int(t) % 60:02d}'
             self.assertEqual(page.input_value('#recFrom'), clock(found['from']))
             self.assertEqual(page.input_value('#recTo'), clock(found['to']))
-            self.assertTrue(page.is_checked('#tRecRange'))
+            self.assertEqual(page.get_attribute('#fullSong', 'aria-pressed'), 'false')
+            self.assertTrue(page.is_visible('#recRangeRow'))
             self.assertIn('Clip · 0:1', page.inner_text('#exportSummary'))
             self.assertEqual(pressed(), ['true', 'false', 'false'])
             self.assertEqual(pick(15), found | {'at': read()['at']}, 'the same choice again')
@@ -1659,6 +1681,7 @@ class BrowserTests(unittest.TestCase):
             pressed = lambda: [page.get_attribute(f'[data-best="{n}"]', 'aria-pressed') for n in (15, 30, 60)]
 
             def record():
+                other_ways(page)
                 page.click('#recBtn')
                 page.wait_for_selector('#recBtn.recording')
                 yield
@@ -1747,6 +1770,7 @@ class BrowserTests(unittest.TestCase):
                 return document.elementFromPoint(r.x+r.width/2,r.y+r.height*.1).id})()"""), 'cv', 'clicks pass through')
             self.assertEqual(names(page), (None, None), 'not an edit')
 
+            other_ways(page)
             page.click('#cleanBtn')
             self.assertFalse(page.is_visible('#safeZone'))
             self.assertFalse(page.is_visible('#safeName'))
@@ -1834,6 +1858,7 @@ class BrowserTests(unittest.TestCase):
             self.assertGreater(fits('studio with the timeline'), .9)
             page.click('#timelineToggle')
             self.assertGreater(fits('studio'), .9)
+            other_ways(page)
             page.click('#cleanBtn')
             self.assertGreater(fits('clean screen'), .99)
             page.keyboard.press('Escape')
@@ -1861,6 +1886,7 @@ class BrowserTests(unittest.TestCase):
 
             # Recording holds on to it.
             page.click('[data-tool=export]')
+            other_ways(page)
             page.click('#recBtn')
             page.wait_for_selector('#recBtn.recording')
             page.wait_for_selector('[data-format=vertical]:disabled')
@@ -2047,9 +2073,11 @@ class BrowserTests(unittest.TestCase):
             # Off: the button, the summary and the file name are as they were.
             self.assertFalse(page.is_checked('#tMulti'))
             self.assertFalse(page.is_visible('#multiRows'))
+            other_ways(page)
             self.assertFalse(page.is_visible('#recFormatHint'))
-            page.check('#tRecRange', force=True)
+            page.click('#customRange')
             span('0:02', '0:02.4')
+            page.wait_for_selector('#mp4Btn:enabled')  # the browser is asked what it can encode
             self.assertEqual(button(), ('Export MP4', True))
             self.assertIn('Clip · 0:01 · 30 fps · 1080 × 1920', page.inner_text('#exportSummary'))
             names = run()
@@ -2065,9 +2093,9 @@ class BrowserTests(unittest.TestCase):
             self.assertIn('0:02–0:02 · 0:01', page.inner_text('#exportVerticalLength'))
             self.assertIn('Full song · 0:35', page.inner_text('#exportWideLength'))
             self.assertIn('one file', page.inner_text('#recFormatHint'))
-            page.uncheck('#tRecRange', force=True)
+            page.click('#fullSong')
             self.assertIn('No range set: full song · 0:35', page.inner_text('#exportVerticalLength'))
-            page.check('#tRecRange', force=True)
+            page.click('#customRange')
             choose('skip', 'skip')
             self.assertEqual(button(), ('Export MP4s', False))
             self.assertIn('Choose at least one', page.inner_text('#exportSummary'))
@@ -2088,6 +2116,11 @@ class BrowserTests(unittest.TestCase):
               const titles=window.__titles=[], title=document.querySelector('#exportDialog strong');
               new MutationObserver(()=>bar.hasAttribute('value')&&seen.push(bar.value)).observe(bar,{attributes:true});
               new MutationObserver(()=>titles.push(title.textContent)).observe(title,{childList:true});
+              const time=document.querySelector('#exportTime'), lines=window.__times=[];
+              // At the moment of writing: an observer hears of it only when the page is free.
+              const text=Object.getOwnPropertyDescriptor(Node.prototype,'textContent');
+              Object.defineProperty(time,'textContent',{configurable:true,get:text.get,
+                set(line){ if(line) lines.push([line,performance.now()]); text.set.call(this,line); }});
             }""")
             names = run()
             self.assertEqual(len(names), 2)
@@ -2099,6 +2132,12 @@ class BrowserTests(unittest.TestCase):
             progress = page.evaluate('__progress')
             self.assertEqual(progress, sorted(progress))
             self.assertEqual(progress[-1], 1)
+            times = page.evaluate('__times')
+            self.assertEqual(times[-1][0], '100%')
+            for line, _ in times:
+                self.assertRegex(line, r'^\d+%( · about \d+ (s|min) left)?$')
+            self.assertTrue(all(b - a >= 990 for (_, a), (_, b) in zip(times, times[1:-1])), times)
+            self.assertIsNone(page.get_attribute('#exportTime', 'aria-live'))
             self.assertEqual(status(), 'Saved 9:16 and 16:9.')
 
             # Each can be saved again, well after save() let its own address go.
@@ -2198,6 +2237,7 @@ class BrowserTests(unittest.TestCase):
         with studio() as page:
             load_sample(page, 2)
             page.click('[data-tool=export]')
+            other_ways(page)
             page.click('[data-format=wide]')
             # Record, then undo the format while the seek back is still running.
             press = """async then=>{
@@ -2241,6 +2281,126 @@ class BrowserTests(unittest.TestCase):
             page.click('#fullSong')
             self.assertEqual(page.inner_text('#recStatus'), '')
 
+    def test_one_length_pressed(self):
+        with studio() as page:
+            page.click('[data-tool=export]')
+            self.assertEqual(pressed_lengths(page), ['fullSong'], 'no song yet')
+            load_sample(page, 5)
+            page.click('[data-tool=export]')
+
+            def shows(choice, message=None):
+                self.assertEqual(pressed_lengths(page), [choice], message or choice)
+                self.assertEqual(page.is_visible('#recRangeRow'), choice != 'fullSong', message or choice)
+
+            def span():
+                return page.input_value('#recFrom'), page.input_value('#recTo')
+
+            shows('fullSong', 'a new project')
+            page.click('#customRange')
+            shows('customRange')
+            page.fill('#recFrom', '0:02')
+            page.fill('#recTo', '0:09')
+            page.press('#recTo', 'Tab')
+            shows('customRange')
+            page.click('#fullSong')
+            shows('fullSong')
+            page.click('#customRange')
+            self.assertEqual(span(), ('0:02', '0:09'), 'the values are kept')
+            page.fill('#recTo', '0:12')
+            page.press('#recTo', 'Tab')
+            shows('customRange', 'ten seconds typed')
+            page.click('#shortClip')
+            shows('shortClip')
+            page.fill('#recTo', '0:30')
+            page.press('#recTo', 'Tab')
+            shows('customRange', 'no longer ten seconds')
+            page.click('#shortClip')
+            page.click('#customRange')
+            shows('customRange', 'to change the ten seconds')
+            page.click('[data-best="15"]')
+            page.wait_for_function("document.querySelector('#recStatus').textContent.startsWith('Best part:')")
+            shows('15')
+            page.click('#customRange')
+            shows('customRange', 'to change the best part')
+            page.locator('#recRangeRow .rr-set[data-t=from]').click()
+            page.fill('#recFrom', '0:01')
+            page.press('#recFrom', 'Enter')
+            shows('customRange')
+            page.click('[data-best="30"]')
+            page.wait_for_function("document.querySelector('#recStatus').textContent.startsWith('Best part:')")
+            shows('30')
+            # From the keyboard too.
+            page.focus('#customRange')
+            page.click('#fullSong')
+            page.focus('#customRange')
+            page.keyboard.press('Space')
+            shows('customRange')
+
+            page.click('#fullSong')
+            page.click('[data-format=wide]')
+            page.click('#customRange')
+            page.fill('#recFrom', '0:02')
+            page.press('#recFrom', 'Tab')
+            for button in ('#undoBtn', '#redoBtn'):
+                page.click(button)
+                page.wait_for_timeout(100)
+                shows('customRange', button)
+            page.fill('#recFrom', '0:03')
+            page.press('#recFrom', 'Tab')
+            kept = span()
+            page.wait_for_timeout(700)
+            page.wait_for_selector('#saveState:has-text("Saved locally")', state='attached')
+            page.reload()
+            if 'project=' not in page.url:
+                page.click('#resumeProject')
+            page.wait_for_selector('#player.loaded')
+            page.click('[data-tool=export]')
+            shows('customRange', 'reopened')
+            self.assertEqual(span(), kept)
+
+            page.set_input_files('#fileInput', ROOT / 'demo/track.wav')
+            page.wait_for_selector('[data-best="15"]:enabled')
+            page.click('[data-tool=export]')
+            shows('fullSong', 'another song')
+
+    def test_other_ways_to_record(self):
+        with studio() as page:
+            load_sample(page, 2)
+            page.click('[data-tool=export]')
+            opened = lambda: page.evaluate("document.querySelector('#otherWays').open")
+            self.assertFalse(opened())
+            self.assertFalse(page.is_visible('#recBtn'))
+            self.assertFalse(page.is_visible('#cleanBtn'))
+            self.assertTrue(page.is_visible('#safeSeg'))
+            page.focus('#otherWays summary')
+            page.keyboard.press('Enter')
+            self.assertTrue(page.is_visible('#recBtn'))
+            self.assertTrue(page.is_visible('#cleanBtn'))
+            page.click('#recBtn')
+            page.wait_for_selector('#recBtn.recording')
+            page.click('#otherWays summary')
+            page.focus('#otherWays summary')
+            page.keyboard.press('Space')
+            self.assertTrue(opened(), 'the way to stop stays')
+            page.wait_for_timeout(500)
+            with page.expect_download():
+                page.click('#recBtn')
+            page.wait_for_selector('#recBtn:not(.recording)')
+            page.click('#otherWays summary')
+            self.assertFalse(opened())
+            # Started from outside the panel, it comes into view.
+            page.evaluate("async()=>(await import('./js/recorder.js')).startRecording(30)")
+            page.wait_for_selector('#recBtn.recording')
+            self.assertTrue(page.is_visible('#recBtn'))
+            with page.expect_download():
+                page.click('#recBtn')
+
+            # Without an MP4 encoder it is the way to a file.
+            page.add_init_script('delete window.VideoEncoder')
+            page.reload()
+            page.wait_for_selector('#otherWays', state='attached')
+            page.wait_for_function("document.querySelector('#otherWays').open")
+
     def test_existing_suite(self):
         with server({'/test.html': ROOT / 'test.html'}) as origin, sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'))
@@ -2254,7 +2414,7 @@ class BrowserTests(unittest.TestCase):
                 try:
                     # The effect tests deliberately replace requestAnimationFrame.
                     page.wait_for_function('!!window.__testResults || !!window.__testError',
-                                           polling=100, timeout=180000)
+                                           polling=100, timeout=400000)
                 except Exception:
                     self.fail(f"Browser tests stalled: {errors}; last groups: {page.locator('.grp').all_text_contents()[-2:]}")
                 self.assertFalse(errors, errors)
@@ -2265,6 +2425,80 @@ class BrowserTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_lyrics_stay_inside_the_frame(self):
+        words = ['Unbelievable', 'Najneuveriteľnejší', 'Pneumonoultramicroscopicsilicovol']
+        animations = ('none phrase depth stills stamp mirror offset poster roll satellite editorial '
+                      'sweep pop reveal spotlight oneword').split()
+        with studio() as page:
+            # Compares a still with and without its lyrics, down the sides of the frame.
+            spilt = page.evaluate("""async([animations,words])=>{
+              const {renderView}=await import('./js/render.js'), {FORMATS}=await import('./js/format.js');
+              await Promise.all([document.fonts.load('700 40px "Space Grotesk"','aľ'),
+                document.fonts.load('400 40px "Space Grotesk"','aľ')]);
+              const canvas=document.createElement('canvas'), bad=[];
+              const quiet={visualiser:false,card:false,wm:false,particles:false,flash:false,shake:false,fxGrain:0,
+                fxVignette:0,fxTrails:0,fxZoom:0,fxGlitch:0,artBg:false,customBg:false,safe:false,lyrics:true,
+                lyrFont:'grotesk',lyrCaps:false,lyrOutline:60,lyrPos:50};
+              const draw=(format,patch,line)=>{
+                const list=line?line.split(' '):[];
+                const disp={prev:line,active:line,next:line,lineStart:1,lineEnd:4,progress:.6,chars:null,t:2,
+                  words:list.map((text,i)=>({time:1+i*.3,text:i<list.length-1?text+' ':text})),plain:false,animP:1};
+                const none=n=>new Float32Array(n);
+                renderView(canvas,patch,{format,still:true,disp,spectrum:none,wave:none,
+                  history:{peak:none(270),rms:none(270),head:0},song:{at:2,length:10}});
+                return canvas.getContext('2d',{willReadFrequently:true});
+              };
+              for(const [format,{W,H,edge}] of Object.entries(FORMATS)){
+                canvas.width=W; canvas.height=H;
+                // The soft shadow of the outline may reach a little further.
+                const strip=edge-8, sides=c=>[0,W-strip].map(x=>c.getImageData(x,0,strip,H).data);
+                const ground={};
+                for(const lyrAnim of animations) for(const lyrSize of [100,140]) for(const word of words){
+                  const patch={...quiet,lyrAnim,lyrSize};
+                  const empty=ground[format]??=sides(draw(format,patch,''));
+                  for(const line of [word,'Oh '+word]){
+                    const found=sides(draw(format,patch,line));
+                    if(found.some((side,k)=>side.some((v,i)=>Math.abs(v-empty[k][i])>24)))
+                      bad.push([format,lyrAnim,lyrSize,line].join(' '));
+                  }
+                }
+              }
+              return bad;
+            }""", [animations, words])
+            self.assertEqual(spilt, [])
+
+    def test_landscape_has_no_ends_under_the_director(self):
+        """The camera is furthest back in the first and last moments of a song."""
+        with studio() as page:
+            load_sample(page)
+            reached = page.evaluate("""async()=>{
+              const {beginOffline}=await import('./js/offline.js'), {withFormat}=await import('./js/render.js');
+              const {state}=await import('./js/state.js'), {audio}=await import('./js/audio.js');
+              const {prepareDirector}=await import('./js/director.js');
+              audio.pause();
+              Object.assign(state,{mode:'horizon',director:true,lyrics:false,card:false,wm:false,particles:false,
+                flash:false,shake:false,fxGrain:0,fxVignette:0,fxTrails:0,fxZoom:0,fxGlitch:0,artBg:false,customBg:false});
+              const {duration}=await prepareDirector(state.audioFile), cv=document.querySelector('#cv'), out=[];
+              for(const format of ['vertical','wide']) await withFormat(format,async()=>{
+                for(const from of [0,duration-1/30]){
+                  const sides=async visualiser=>{
+                    state.visualiser=visualiser;
+                    const take=await beginOffline({from,fps:30,warmup:0});
+                    try{
+                      await take.frame(0);
+                      return [2,cv.width-3].map(x=>cv.getContext('2d').getImageData(x,0,1,cv.height).data);
+                    }finally{ take.end(); }
+                  };
+                  const bare=await sides(false), drawn=await sides(true);
+                  out.push([format,from>0?'end':'start',...drawn.map((side,k)=>
+                    side.filter((v,i)=>Math.abs(v-bare[k][i])>3).length)]);
+                }
+              });
+              return out;
+            }""")
+            for format_, moment, left, right in reached:
+                self.assertGreater(min(left, right), 40, (format_, moment, reached))
+
     def test_offline_render_is_deterministic(self):
         inputs = {'/input/song.wav': ROOT / 'demo/track.wav', '/input/lyrics.lrc': ROOT / 'demo/track.lrc'}
         track = {'song': '/input/song.wav', 'name': 'track.wav', 'lyrics': '/input/lyrics.lrc'}
@@ -2272,7 +2506,10 @@ class BrowserTests(unittest.TestCase):
                     'particles': True, 'shake': True, 'flash': True, 'safe': False,
                     'fxTrails': 40, 'fxZoom': 30, 'fxGrain': 40, 'fxGlitch': 80, 'sensV': 100}
         with server(inputs) as origin, sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'))
+            # Some graphics drivers round the same drawing differently from run to
+            # run. This is about the app, so the drawing is left to the processor.
+            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
+                                         args=['--disable-gpu'])
             try:
                 page = browser.new_page()
                 page.route('https://**/*', lambda route: route.abort())

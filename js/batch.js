@@ -12,6 +12,16 @@ export const OUTPUTS=[
 ];
 export const CHOICES=['range','full','skip'];
 
+/* "42% · about 3 min left". `elapsed` seconds took `progress` up from `start`.
+   A guess from the first moments would jump about, so it waits for some. */
+export function exportTime(progress,elapsed,start=0){
+  const done=`${Math.floor(progress*100)}%`, gained=progress-start;
+  if(!(elapsed>=3 && gained>=.02 && progress<1)) return done;
+  const left=elapsed*(1-progress)/gained;
+  const seconds=Math.max(5,Math.round(left/5)*5);
+  return `${done} · about ${seconds<60?seconds+' s':Math.round(left/60)+' min'} left`;
+}
+
 // Every output with its stretch of the song. `range` is the one selected in the
 // panel, which without From and To is the whole song.
 export function planBatch(choices,{duration,range}){

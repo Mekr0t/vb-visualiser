@@ -49,6 +49,9 @@ export const presets=new Map(looks.map(look=>{
 // it follows whatever the user has set for them.
 export const STYLE_KEYS=[...new Set([...presets.values()].flatMap(Object.keys)),
   'typeSource','shakeIntensity','customAccents','customBgColor'];
+// The lettering. A change in the Lyrics panel goes to the whole video.
+export const LYRIC_KEYS=STYLE_KEYS.filter(key=>key.startsWith('lyr'));
+export const lyricControl=key=>({lyrCaps:'tLyrCaps',lyrThemeColor:'tLyrThemeColor'})[key]??key;
 export function captureCurrentStyle(){
   return structuredClone(Object.fromEntries(STYLE_KEYS.map(key=>[key,state[key]])));
 }
@@ -61,8 +64,17 @@ export function validStyle(raw){
   catch{ return null; }
 }
 // A cut made from the user's own preset carries the style itself, so projects
-// and exports don't depend on the preset library.
-export const cutStyle=cut=>cut.style??presets.get(cut.name);
+// and exports don't depend on the preset library. One named after a built-in
+// keeps only the lettering changed since, beside the name, so that everything
+// else still follows that preset and the user's settings.
+export const cutStyle=cut=>cut.style??(cut.lyr?{...presets.get(cut.name),...cut.lyr}:presets.get(cut.name));
+export const withLettering=(cut,patch)=>cut.style
+  ? {...cut,style:{...cut.style,...patch}} : {...cut,lyr:{...cut.lyr,...patch}};
+function validLettering(raw){
+  const patch=Object.fromEntries(LYRIC_KEYS.filter(key=>raw && Object.hasOwn(raw,key)).map(key=>[key,raw[key]]));
+  try{ return Object.keys(patch).length ? validateSettings(patch) : null; }
+  catch{ return null; }
+}
 
 export const sequence={file:null,cuts:[]};
 export const transitions=new Map([
@@ -84,7 +96,8 @@ export function validCuts(raw,duration){
     const style=own?validStyle(cut.style):null;
     if(own ? !style||typeof name!=='string'||!name.trim()||name.length>40 : !presets.has(name)) continue;
     const transition=transitions.has(cut.transition)?cut.transition:'cut';
-    cuts.push(own?{time,name,transition,style}:{time,name,transition});
+    const lyr=own?null:validLettering(cut.lyr);
+    cuts.push({time,name,transition,...(own && {style}),...(lyr && {lyr})});
   }
   return cuts;
 }

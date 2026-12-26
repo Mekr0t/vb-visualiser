@@ -18,7 +18,7 @@ import {state} from './state.js';
 import {currentPrefs} from './prefs.js';
 import {audio} from './audio.js';
 import {video} from './videobg.js';
-import {sequence} from './looks.js';
+import {sequence,LYRIC_KEYS,lyricControl} from './looks.js';
 import {clock} from './clock.js';
 import {isExporting} from './recorder.js';
 import {lyr,onLyricsChange,onLyricsEdit,rebuildTimed,saveSync,discardSync} from './lyrics.js';
@@ -245,11 +245,16 @@ function observe(e){
   const now=capture(), keys=changed(seen,now);
   const typed=e.type==='keydown';
   if(keys.length){
-    const id=(typed?'key':'')+keys;
-    if(burst?.id===id && burst.target===(typed?null:e.target)) Object.assign(burst.step.after,pick(now,keys));
-    else{
+    // A lettering control changes the base and the cuts, one of which may
+    // already have the value it is passing: its drag is still one step.
+    const look=LYRIC_KEYS.find(key=>lyricControl(key)===e.target.id);
+    const id=(typed?'key':'')+(look??keys);
+    if(burst?.id===id && burst.target===(typed?null:e.target)){
+      for(const key of keys) if(!(key in burst.step.before)) burst.step.before[key]=seen[key];
+      Object.assign(burst.step.after,pick(now,keys));
+    }else{
       close();
-      const step={name:NAMES[keys[0]]??'Edit',before:pick(seen,keys),after:pick(now,keys),status:[status(),status()]};
+      const step={name:NAMES[look??keys[0]]??'Edit',before:pick(seen,keys),after:pick(now,keys),status:[status(),status()]};
       push(step);
       burst={step,id,target:typed?null:e.target,timer:0};
     }

@@ -1,4 +1,4 @@
-import {looks,presets,lookValues,captureCurrentStyle,cutStyle} from './looks.js';
+import {looks,presets,lookValues,captureCurrentStyle,cutStyle,LYRIC_KEYS,lyricControl} from './looks.js';
 import {initIdeas} from './ideas.js';
 import {initSections} from './sections.js';
 import {getStyle,library} from './library.js';
@@ -45,6 +45,7 @@ buildSpokeColors();
    an event, can't leave the two apart, and again after every undo and redo. */
 const painters=[];
 const control=paint=>{ painters.push(paint); paint(); };
+let timeline, gallery, tiles, activeTool='style', estimating=false;
 
 /* ---------------- file picking ---------------- */
 const dz=$('dropzone'), fi=$('fileInput');
@@ -487,24 +488,25 @@ Object.entries(LYRIC_ANIMS).forEach(([key,a])=>{
 // The word-based effects can't run without per-word timings, so say so rather
 // than letting someone pick one and see nothing change.
 function paintAnimHint(){
-  const a=LYRIC_ANIMS[state.lyrAnim]||LYRIC_ANIMS.none;
+  const anim=visibleStyle().lyrAnim;
+  const a=LYRIC_ANIMS[anim]||LYRIC_ANIMS.none;
   const haveWords=lyr.lines.some(l=>wordsFullyTimed(l));
   const est=countEstimated();
   $('quickTiming').hidden=!lyr.loaded || lyr.plain || haveWords ||
-    !['poster','roll','phrase','satellite','editorial','depth','stamp','mirror','offset'].includes(state.lyrAnim);
-  $('lyrAnimHint').textContent = state.lyrAnim==='depth'
+    !(a.word || ['poster','roll','phrase','satellite','editorial','depth','stamp','mirror','offset'].includes(anim));
+  $('lyrAnimHint').textContent = anim==='depth'
     ? 'Across all cuts. Add word timings for 3D words. Syllables are estimated unless timestamped inside a word.'
-    : state.lyrAnim==='satellite'
+    : anim==='satellite'
     ? 'Knot and Alloy wrap the line in 3D. Estimate word timings for a solo word in front.'
-    : state.lyrAnim==='stills'
+    : anim==='stills'
     ? 'Full lines fade in over the landscape. Word timings pulse the divider.'
-    : ['poster','roll','editorial','stamp','mirror','offset'].includes(state.lyrAnim)
+    : ['poster','roll','editorial','stamp','mirror','offset'].includes(anim)
     ? (haveWords?'Moves with timed words. Lines without word timings enter as a block.'
        :'Estimate word timings below for individual moves. Otherwise whole lines animate.')
-    : state.lyrAnim==='phrase'
+    : anim==='phrase'
     ? 'Shows short phrases with word timings. Otherwise shows one full line.'
     : !a.word
-    ? (state.lyrAnim==='sweep'
+    ? (anim==='sweep'
         ? 'Fills each line as it plays — follows word timings when the line has them.'
         : 'The active line is drawn plain.')
     : haveWords
@@ -514,14 +516,12 @@ function paintAnimHint(){
   $('lyrAnimHint').classList.toggle('warn', !!a.word && !haveWords);
   // Estimation needs real line timings to divide up; there's nothing honest
   // to do with lyrics whose line timing was itself approximated.
+  if(estimating) return;      // the button says what it is doing
   const btn=$('lyrEstimateBtn');
   btn.disabled = !lyr.loaded || lyr.plain;
   btn.textContent = est ? 'Re-estimate word timings' : 'Estimate word timings';
 }
-control(()=>{ lyrAnimSel.value=state.lyrAnim; });
-lyrAnimSel.addEventListener('change',e=>{ state.lyrAnim=e.target.value; paintAnimHint(); });
 onLyricsChange(paintAnimHint);
-control(paintAnimHint);
 
 function paintOffset(){
   $('lyrOff').value=lyr.offsetMs;
@@ -534,7 +534,6 @@ control(paintOffset);
 // what the singer actually did. The second pass wins on held notes and tempo
 // changes but can be misled by ad-libs and hard melisma, so which passes run
 // is a choice rather than a fixed pipeline.
-let estimating=false;
 function paintEstMode(){
   document.querySelectorAll('#estModeSeg button')
     .forEach(b=>b.classList.toggle('on',b.dataset.mode===state.estimateMode));
@@ -655,26 +654,52 @@ Object.entries(LYRIC_FONTS).forEach(([key,f])=>{
   o.style.fontFamily=f.stack;   // preview the face in the dropdown itself
   lyrFontSel.appendChild(o);
 });
-control(()=>{ lyrFontSel.value=state.lyrFont; });
-lyrFontSel.addEventListener('change',e=>state.lyrFont=e.target.value);
 
-const lyrColor=$('lyrColor'), lyrThemeColor=$('tLyrThemeColor');
-// The swatch is meaningless while the theme is driving the colour, so grey it
-// out rather than letting it show a value that isn't being used.
-function syncColorEnabled(){ lyrColor.disabled=state.lyrThemeColor; }
-control(()=>{
-  lyrColor.value=state.lyrColor;
-  lyrThemeColor.checked=state.lyrThemeColor;
-  syncColorEnabled();
-});
-lyrColor.addEventListener('input',e=>state.lyrColor=e.target.value);
-lyrThemeColor.addEventListener('change',e=>{
-  state.lyrThemeColor=e.target.checked;
-  syncColorEnabled();
-});
+/* The lettering controls show the scene at the playhead, and a change to one
+   goes to the base and every scene. A style card is for one place only, and
+   drives the same controls: see applyStyle(). */
+let applying=false, held=null;
+addEventListener('pointerdown',e=>held=e.target,true);
+for(const type of ['pointerup','pointercancel']) addEventListener(type,()=>held=null,true);
+// Browsers without :open can only tell that it has focus.
+const opened=el=>{ try{ return el.matches(':open'); }catch{ return el===document.activeElement; } };
+// `force`: also those in use. `clicked`: a checkbox that hasn't reported yet.
+function paintLettering(force,clicked){
+  const style=visibleStyle();
+  for(const key of LYRIC_KEYS){
+    const el=$(lyricControl(key));
+    // Not under the user's hand: a slider being dragged, an open list or picker.
+    const busy=el===held || el.matches('select,[type=color]') && opened(el);
+    if(el!==clicked && (force || !busy)){
+      if(el.type==='checkbox') el.checked=style[key];
+      else el.value=style[key];
+    }
+    if(el.type==='range') $(key+'Val').textContent=el.value+'%';
+  }
+  // The swatch is meaningless while the theme is driving the colour, so grey it
+  // out rather than letting it show a value that isn't being used.
+  $('lyrColor').disabled=style.lyrThemeColor;
+  const font=LYRIC_FONTS[style.lyrFont];
+  $('sumLyrStyle').textContent=`${font?font.label:''} · ${style.lyrSize}%`;
+  paintAnimHint();
+}
+for(const key of LYRIC_KEYS){
+  const el=$(lyricControl(key));
+  el.addEventListener(el.type==='range'||el.type==='color'?'input':'change',()=>{
+    const value=el.type==='checkbox'?el.checked:el.type==='range'?+el.value:el.value;
+    const patch={[key]:value};
+    // A colour picked by hand is to be seen, also where the theme chose it.
+    if(key==='lyrColor' && !applying) patch.lyrThemeColor=false;
+    Object.assign(state,patch);
+    if(!applying) timeline?.letter(patch);
+    paintLettering();
+  });
+  // Whatever it missed while it was open.
+  if(el.matches('select,[type=color]')) el.addEventListener('blur',()=>paintLettering());
+}
+control(()=>paintLettering(true));
 
-[['lyrSize'],['lyrPos'],['lyrOutline'],
- ['fxTrails'],['fxZoom'],['fxGlitch'],['fxVignette'],['fxGrain'],
+[['fxTrails'],['fxZoom'],['fxGlitch'],['fxVignette'],['fxGrain'],
  ['sens','sensV'],['bgDark','bgDarkness'],['shakeInt','shakeIntensity','shakeVal']]
 .forEach(([id,key=id,valId=id+'Val'])=>{
   const paint=()=>{
@@ -687,7 +712,7 @@ lyrThemeColor.addEventListener('change',e=>{
 
 /* ---------------- layer toggles ---------------- */
 for(const [id,key] of Object.entries({tFlash:'flash',tParticles:'particles',tShake:'shake',tCard:'card',
-  tArtBg:'artBg',tWm:'wm',tSafe:'safe',tLyrCaps:'lyrCaps'})){
+  tArtBg:'artBg',tWm:'wm',tSafe:'safe'})){
   control(()=>{ $(id).checked=state[key]; });
   $(id).addEventListener('change',e=>{ state[key]=e.target.checked; });
 }
@@ -1000,8 +1025,6 @@ sections.forEach(d=>{
 // hides information. Only for the ones where the answer isn't obvious from
 // the canvas at a glance.
 function paintSectionSummaries(){
-  const f=LYRIC_FONTS[state.lyrFont];
-  $('sumLyrStyle').textContent=`${f?f.label:''} · ${state.lyrSize}%`;
   const t=THEMES[state.theme];
   const mode=state.mode==='eclipse'?'Black Hole':state.mode.charAt(0).toUpperCase()+state.mode.slice(1);
   $('sumVisuals').textContent=`${state.visualiser?mode:'Off'} · ${t?t.label:''}`;
@@ -1088,12 +1111,14 @@ function applyLook(look){
 function applyStyle(mode,theme,values){
   setMode(mode);
   setTheme(theme);
+  applying=true;
   for(const [id,value] of Object.entries(values)){
     const el=$(id);
     if(el.type==='checkbox') el.checked=value;
     else el.value=value;
     el.dispatchEvent(new Event(el.type==='range'||el.type==='color'?'input':'change',{bubbles:true}));
   }
+  applying=false;
   paintLook();
 }
 function setDirector(on){
@@ -1119,16 +1144,18 @@ function applyIdea(file,idea,director){
 const ideas=initIdeas({ready:()=>metaReady,apply:applyIdea});
 $('smartCreate').onclick=()=>ideas.open();
 const sectionLane=initSections();
-let timeline, gallery, tiles;
-function paintLook(){
+// `event` is a click or key press, or the scene at the playhead.
+function paintLook(event){
   const cut=timeline?.current();
   const automatic=smartStart && !$('startPanel').hidden;
   const name=gallery?.paint(cut,automatic) ?? 'Custom';
   const idea=drafted.size && drafted.get(JSON.stringify(captureCurrentStyle()));
   $('activeLook').textContent=automatic?'Automatic selection':cut?'Scene · '+cut.name:'Base · '+(idea||name);
   $('baseNotice').hidden=!cut;
-  $('baseNotice').textContent=cut?cut.name+' is active. Manual style controls affect the base only.':'';
+  $('baseNotice').textContent=!cut?'':cut.name+' is active. '+(activeTool==='lyrics'
+    ?'Changes here apply to all scenes.':'Manual style controls affect the base only.');
   $('styleHelp').textContent=cut?'Choosing a style replaces this scene.':'';
+  paintLettering(false,event?.type==='click' && event.target);
   tiles?.refresh();
 }
 // What the viewer sees: the base style, with the active scene's over it.
@@ -1178,13 +1205,12 @@ const tools=[...document.querySelectorAll('button[data-tool]')];
 const titles={style:'Styles',track:'Audio',lyrics:'Lyrics',edit:'Adjust',export:'Export'};
 document.querySelector('[data-tool=track]').hidden=DEMO.enabled;
 document.querySelector('[data-lane=track]').disabled=DEMO.enabled;
-let activeTool='style';
 function showTool(key){
   activeTool=key;
   $('console').dataset.toolPanel=key;
   $('toolTitle').textContent=titles[key];
   $('backToStyle').hidden=key==='style';
-  if(key==='style') paintLook();
+  paintLook();
   for(const b of tools) b.setAttribute('aria-pressed',String(b.dataset.tool===key));
   for(const d of sections) d.classList.toggle('inactive',!groups[key].includes(d.id.slice(4)));
   $('looks').hidden=key!=='style';

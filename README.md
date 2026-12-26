@@ -177,7 +177,8 @@ reflections with serif film titles. Rough Print uses torn edges, halftone
 dots and stamped words. Liquid Chrome pairs a deforming silver ring with
 reflective lettering. Type Helix wraps the active line around a spiral,
 with offset pairs of words in front. Without lyrics the helix uses bars.
-Choose each scene separately under Adjust and its text under Lyrics → Animation.
+Each scene takes its visual from its style card; **Lyrics → Animation** changes
+the text of the whole video.
 
 **Depth type** — Choose the style card for a neon Alloy scene, or select
 **Lyrics → Animation → Depth type** to keep your current visual. When set
@@ -508,7 +509,13 @@ one section.
 Choose a base style, seek on the waveform, choose a style or one of your
 presets in the timeline and click **+ Cut**. That style stays
 active until the next cut, including in MP4 exports. Clicking a style card
-inside a cut replaces its preset. Manual controls adjust the base style.
+inside a cut replaces its preset, lettering included. The controls under
+**Adjust** change the base style only.
+
+The lyric controls (animation, font, size, height, outline, colour, theme
+accent and ALL CAPS) show the scene at the playhead. A change to one of them
+applies to the whole video, the base style and every scene, and leaves their
+other settings alone.
 
 Click a block to jump to its start. Drag a cut or lyric line to retime it.
 Word timestamps move with their line. Focus a block and press left or right

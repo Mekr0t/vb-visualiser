@@ -53,8 +53,8 @@ function tileGroup(select,name,size,draw,style){
     button.dataset.value=key;
     const still=lazyStill(canvas,()=>style(key),()=>draw(canvas,key,null));
     hoverable(button,{frame:time=>draw(canvas,key,time),hide:()=>still.draw()});
+    // Also when already chosen: the scene on screen shows it, others may not.
     button.onclick=()=>{
-      if(select.value===key) return;
       select.value=key;
       select.dispatchEvent(new Event('change',{bubbles:true}));
       sync();

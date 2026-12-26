@@ -122,6 +122,15 @@ def watching(page):
     return tuple(page.evaluate("[document.body.classList.contains('watch'),!!document.fullscreenElement]"))
 
 
+# The stage as an export would draw it, a few frames into `t`.
+STAGE_FRAME = """async t=>{
+  const {beginOffline}=await import('./js/offline.js');
+  const take=await beginOffline({from:t,fps:30});
+  try{ for(let i=0;i<=6;i++) await take.frame(i); return document.querySelector('#cv').toDataURL(); }
+  finally{ take.end(); }
+}"""
+
+
 # The whole style, custom colours included, with the director and the cuts.
 def edit_state(page):
     return page.evaluate("""async()=>{
@@ -2458,6 +2467,202 @@ class BrowserTests(unittest.TestCase):
                 print(f"Browser suite: {result['pass']} passing")
             finally:
                 browser.close()
+
+    def test_lyrics_controls_change_every_scene(self):
+        with studio() as page:
+            load_sample(page, 0)
+            page.click('#timelineToggle')
+            page.evaluate("async()=>{(await import('./js/lyrics.js')).estimateWordTimes()}")
+            page.click('#smartCreate')
+            use_idea(page, 1)
+            page.click('button[data-tool=lyrics]')
+            page.click('#sec-lyrstyle summary')
+
+            def everything():
+                return page.evaluate("""async()=>{
+                  const {captureCurrentStyle,sequence,cutStyle,LYRIC_KEYS}=await import('./js/looks.js');
+                  const lettering=style=>Object.fromEntries(LYRIC_KEYS.map(k=>[k,style[k]]));
+                  return {base:lettering(captureCurrentStyle()),cuts:sequence.cuts,
+                    scenes:sequence.cuts.map(c=>lettering(cutStyle(c)))};
+                }""")
+
+            def shown():
+                return page.evaluate("""()=>({lyrAnim:lyrAnim.value,lyrFont:lyrFont.value,lyrSize:+lyrSize.value,
+                  lyrCaps:tLyrCaps.checked,
+                  tile:document.querySelector('[aria-label="Lyric animation"] [aria-checked=true]').dataset.value})""")
+
+            def seek(t):
+                """Up to 5 s for the panel to follow. If it doesn't, the check after this says how."""
+                page.evaluate("""async t=>{
+                  const {audio}=await import('./js/audio.js'), {state}=await import('./js/state.js');
+                  const {sequence,activeCut,cutStyle}=await import('./js/looks.js');
+                  audio.currentTime=t;
+                  const cut=state.lyrAnim==='depth'?null:activeCut(sequence.cuts,t), style=cut?cutStyle(cut):state;
+                  for(let i=0;i<100;i++){
+                    await new Promise(r=>setTimeout(r,50));
+                    if(!audio.seeking && lyrAnim.value===style.lyrAnim && lyrFont.value===style.lyrFont &&
+                      +lyrSize.value===style.lyrSize && tLyrThemeColor.checked===style.lyrThemeColor) break;
+                  }
+                }""", t)
+                page.wait_for_timeout(100)
+
+            def tile(anim):
+                page.click(f'[aria-label="Lyric animation"] [data-value={anim}]')
+
+            def size(*values):
+                """A drag: several input events on the slider."""
+                page.evaluate("""values=>{for(const v of values){
+                  lyrSize.value=v; lyrSize.dispatchEvent(new Event('input',{bubbles:true}));}}""", list(values))
+
+            def assert_everywhere(key, value):
+                now = everything()
+                self.assertEqual([s[key] for s in [now['base'], *now['scenes']]],
+                                 [value] * (len(now['scenes']) + 1), key)
+
+            made = everything()
+            self.assertGreaterEqual(len(made['cuts']), 2)
+            # In the first scene and the second, on a sung word.
+            first, second = 6.6, 22.2
+            self.assertLess(made['cuts'][0]['time'], first)
+            self.assertLess(made['cuts'][1]['time'], second)
+
+            # The controls follow the playhead, which is not an edit.
+            steps = names(page)
+            for t, style in ((first, made['scenes'][0]), (second, made['scenes'][1]), (1, made['base']),
+                             (first, made['scenes'][0])):
+                seek(t)
+                self.assertEqual(shown(), {'lyrAnim': style['lyrAnim'], 'tile': style['lyrAnim'],
+                                           **{k: style[k] for k in ('lyrFont', 'lyrSize', 'lyrCaps')}})
+            self.assertEqual(names(page), steps)
+            self.assertIn('apply to all scenes', page.inner_text('#baseNotice'))
+
+            before, picture = edit_state(page), page.evaluate(STAGE_FRAME, first)
+            tile('oneword')
+            assert_everywhere('lyrAnim', 'oneword')
+            self.assertEqual(names(page)[0], 'Lyric animation')
+            self.assertNotEqual(page.evaluate(STAGE_FRAME, first), picture)
+            now = everything()
+            for cut, old in zip(now['cuts'], made['cuts']):
+                self.assertEqual({**cut['style'], 'lyrAnim': None}, {**old['style'], 'lyrAnim': None})
+
+            picture = page.evaluate(STAGE_FRAME, first)
+            font = 'system' if shown()['lyrFont'] != 'system' else 'serif'
+            page.select_option('#lyrFont', font)
+            assert_everywhere('lyrFont', font)
+            self.assertNotEqual(page.evaluate(STAGE_FRAME, first), picture)
+
+            # One drag is one step, also when it starts on the base's value.
+            picture, sized = page.evaluate(STAGE_FRAME, first), edit_state(page)
+            size(made['base']['lyrSize'], 130, 134)
+            assert_everywhere('lyrSize', 134)
+            self.assertEqual(page.inner_text('#lyrSizeVal'), '134%')
+            self.assertNotEqual(page.evaluate(STAGE_FRAME, first), picture)
+            changed = edit_state(page)
+            page.click('#undoBtn')
+            self.assertEqual(edit_state(page), sized)
+            page.click('#redoBtn')
+            self.assertEqual(edit_state(page), changed)
+            for _ in range(3):
+                page.click('#undoBtn')
+            self.assertEqual(edit_state(page), before)
+            self.assertEqual(shown()['lyrFont'], made['scenes'][0]['lyrFont'])
+            for _ in range(3):
+                page.click('#redoBtn')
+            self.assertEqual(edit_state(page), changed)
+
+            # Focused but closed, the font list still follows the scene.
+            page.click('button[data-tool=style]')
+            seek(second)
+            page.get_by_role('button', name='Crystal', exact=True).click()
+            page.click('button[data-tool=lyrics]')
+            seek(first)
+            page.focus('#lyrFont')
+            seek(second)
+            self.assertEqual(shown()['lyrFont'], 'serif')
+
+            # A picked colour shows in every scene, also where the theme had chosen it.
+            page.wait_for_timeout(100)
+            page.evaluate("document.activeElement.blur()")
+            seek(first)
+            page.click('label:has(#tLyrThemeColor)')
+            page.click('button[data-tool=style]')
+            seek(second)
+            page.get_by_role('button', name='Molten', exact=True).click()
+            page.click('button[data-tool=lyrics]')
+            seek(first)
+            mixed = edit_state(page)
+            self.assertEqual([s['lyrThemeColor'] for s in everything()['scenes'][:2]], [False, True])
+            page.evaluate("""()=>{lyrColor.value='#12ff34';
+                lyrColor.dispatchEvent(new Event('input',{bubbles:true}));}""")
+            assert_everywhere('lyrColor', '#12ff34')
+            assert_everywhere('lyrThemeColor', False)
+            page.click('#undoBtn')
+            self.assertEqual(edit_state(page), mixed)
+            for _ in range(3):
+                page.click('#undoBtn')
+            self.assertEqual(edit_state(page), changed)
+
+            # A style card stays in its scene, lettering included.
+            page.click('button[data-tool=style]')
+            seek(second)
+            page.get_by_role('button', name='Crystal', exact=True).click()
+            carded = everything()
+            self.assertEqual(carded['scenes'][1]['lyrAnim'], 'editorial')
+            self.assertEqual((carded['base'], carded['cuts'][0]), (now['base'] | {'lyrFont': font, 'lyrSize': 134},
+                                                                  changed['cuts'][0]))
+            # The scene shows it already; the click still reaches the others.
+            page.click('button[data-tool=lyrics]')
+            self.assertEqual(shown()['tile'], 'editorial')
+            tile('editorial')
+            assert_everywhere('lyrAnim', 'editorial')
+
+            # Depth type on the base keeps the base's lettering, and leaving it shows everywhere.
+            tile('depth')
+            assert_everywhere('lyrAnim', 'depth')
+            self.assertEqual(shown()['lyrFont'], everything()['base']['lyrFont'])
+            picture = page.evaluate(STAGE_FRAME, second)
+            tile('pop')
+            assert_everywhere('lyrAnim', 'pop')
+            self.assertNotEqual(page.evaluate(STAGE_FRAME, second), picture)
+
+            # A scene added from a built-in preset has only a name, one from an own preset a copy.
+            page.click('button[data-tool=style]')
+            seek(1)
+            page.click('#saveLook')
+            page.fill('#saveName', 'Mine')
+            page.keyboard.press('Enter')
+            for t, preset in ((12, 'Silk'), (27, 'Mine')):
+                seek(t)
+                page.select_option('#nextLook', label=preset)
+                page.click('#addCut')
+            page.click('button[data-tool=lyrics]')
+            seek(13)
+            self.assertEqual(shown()['lyrFont'], 'grotesk')
+            mixed, caps = everything(), not shown()['lyrCaps']
+            page.click('label:has(#tLyrCaps)')
+            assert_everywhere('lyrCaps', caps)
+            after = everything()
+            silk = next(c for c in after['cuts'] if c['name'] == 'Silk')
+            self.assertEqual(silk['lyr'], {'lyrCaps': caps})
+            self.assertNotIn('style', silk)
+            page.click('button[data-tool=style]')
+            self.assertEqual(page.inner_text('#activeLook'), 'Scene · Silk')
+            self.assertEqual(page.get_by_role('button', name='Silk', exact=True).get_attribute('aria-pressed'), 'true')
+            page.click('#undoBtn')
+            self.assertEqual(everything(), mixed)
+            page.click('#redoBtn')
+            self.assertEqual(everything(), after)
+            # A block dragged after that takes the new lettering with it.
+            page.locator('#sceneLane button', has_text='Silk').press('ArrowRight')
+            self.assertEqual([c.get('lyr') for c in everything()['cuts'] if c['name'] == 'Silk'], [silk['lyr']])
+            after = everything()
+
+            page.wait_for_selector('#saveState:has-text("Saved locally")')
+            page.wait_for_timeout(1000)
+            page.reload()
+            page.click('#resumeProject')
+            page.wait_for_selector('#sceneLane button:nth-child(5)', state='attached')
+            self.assertEqual(everything(), after)
 
     def test_lyrics_stay_inside_the_frame(self):
         words = ['Unbelievable', 'Najneuveriteľnejší', 'Pneumonoultramicroscopicsilicovol']

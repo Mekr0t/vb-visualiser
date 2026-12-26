@@ -2,7 +2,7 @@ import {$,clamp,fmtTime} from './utils.js';
 import {audio} from './audio.js';
 import {state} from './state.js';
 import {lyr,onLyricsChange,setLineTime,saveSync,syncKey} from './lyrics.js';
-import {sequence,activeCut,looks,validCuts,transitions} from './looks.js';
+import {sequence,activeCut,looks,validCuts,transitions,trackCuts,withLettering} from './looks.js';
 import {library,getStyle,onLibraryChange} from './library.js';
 import {nearestHit} from './director.js';
 import {edit} from './history.js';
@@ -95,6 +95,17 @@ export function initTimeline(refreshStyle,showTool){
     const next={time:cut.time,name,transition:cut.transition,...(style && {style})};
     if(JSON.stringify(next)!==JSON.stringify(cut)) editCuts('Change scene',sequence.cuts.map(c=>c===cut?next:c));
     return true;
+  }
+  // Lettering changed by hand, for every scene. Not a step of its own: it is
+  // part of the change to the control, see history.js.
+  function letter(patch){
+    const cuts=trackCuts(state.audioFile);
+    if(!duration || !cuts.length) return;
+    const next=cuts.map(cut=>withLettering(cut,patch));
+    if(JSON.stringify(next)===JSON.stringify(cuts)) return;
+    sequence.cuts=next;
+    saveCuts();
+    update(true);
   }
   $('transition').onchange=e=>{
     const cut=current();
@@ -230,7 +241,8 @@ export function initTimeline(refreshStyle,showTool){
       const end=cuts[i+1]?.time??duration;
       block(scenes,cut.name,cut.time,end,[(cuts[i-1]?.time??0)+.1,end-.1],time=>{
         tell(cut.name+' starts at '+timeText(time));
-        editCuts('Move cut',cuts.map(c=>c===cut?{...cut,time}:c));
+        // By time: the cut may have new lettering since the lane was drawn.
+        editCuts('Move cut',sequence.cuts.map(c=>c.time===cut.time?{...c,time}:c));
       });
       if(cut.transition!=='cut') scenes.lastElementChild.title+=' · '+transitions.get(cut.transition);
     });
@@ -294,6 +306,6 @@ export function initTimeline(refreshStyle,showTool){
     tell(HELP);
     draw();
   }
-  return {replace,current,applyDraft,restored,busy:()=>moving,
+  return {replace,current,applyDraft,letter,restored,busy:()=>moving,
     fit(){if(duration && zoom!==1) magnify(0);}};
 }

@@ -19,7 +19,7 @@ export const MODES = ['bars','orbit','ring','wave','type','silk','knot','alloy',
 // Active-line animations. `word:true` means it needs per-word timings and
 // quietly falls back to a plain line on a line that doesn't have them.
 export const LYRIC_ANIMS = {
-  none     : {label:'None',           word:false},
+  none     : {label:'Simple lines',   word:false},
   phrase   : {label:'Phrase focus',   word:false},
   depth    : {label:'Depth type',     word:false},
   stills   : {label:'Film titles',    word:false},

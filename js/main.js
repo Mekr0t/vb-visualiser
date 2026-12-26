@@ -508,7 +508,7 @@ function paintAnimHint(){
     : !a.word
     ? (anim==='sweep'
         ? 'Fills each line as it plays — follows word timings when the line has them.'
-        : 'The active line is drawn plain.')
+        : 'Lyrics without animation. To hide them, turn off Show lyrics above.')
     : haveWords
       ? (est ? `Driven by word timings — ${est} line${est===1?'':'s'} estimated.`
              : 'Driven by word timings.')

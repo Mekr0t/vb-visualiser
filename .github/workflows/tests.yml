@@ -43,7 +43,7 @@ jobs:
       - run: python -m pip install -r pipeline/requirements.txt
       - name: JavaScript tests
         run: |
-          $tests = @(Get-ChildItem pipeline/test_*.mjs)
+          $tests = @(Get-ChildItem tests/test_*.mjs)
           if (-not $tests) { throw 'No JavaScript tests found' }
           foreach ($test in $tests) {
             node $test.FullName

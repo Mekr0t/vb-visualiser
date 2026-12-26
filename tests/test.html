@@ -1,0 +1,2055 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VB Visualizer — smoke tests</title>
+<!-- ============================================================
+     Smoke tests. Open http://localhost:8000/tests/test.html — no build,
+     no framework, no network, nothing to install.
+
+     These cover the invariants that aren't obvious from reading the
+     code and that quietly break everything downstream when violated:
+     word segments rejoining to exactly the drawn text, line times
+     staying ordered while lyric order never re-sorts, prefs refusing
+     malformed storage, estimates never overwriting hand-tapped work,
+     and the framing/pan maths.
+
+     Deliberately NOT covered: anything needing requestAnimationFrame
+     (a hidden tab pauses it), the real LRCLIB (fetch is faked), or a
+     real audio file. Test audio is synthesised here so the suite runs
+     offline.
+     ============================================================ -->
+<style>
+  :root{color-scheme:dark}
+  body{
+    margin:0;padding:28px;
+    background:#0d0e12;color:#e8e6e1;
+    font:14px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;
+  }
+  h1{font-size:16px;letter-spacing:.12em;text-transform:uppercase;color:#9aa0a6;margin:0 0 18px}
+  #summary{
+    position:sticky;top:0;
+    background:#0d0e12;padding:12px 0 16px;margin-bottom:8px;
+    border-bottom:1px solid #24262e;font-size:18px;font-weight:700;
+  }
+  .ok{color:#5ad1a5}
+  .bad{color:#ff6b6b}
+  .grp{margin:20px 0 6px;color:#d9a44a;font-weight:700;letter-spacing:.08em}
+  .t{display:flex;gap:10px;padding:2px 0;align-items:baseline}
+  .t .mark{width:14px;flex-shrink:0}
+  .t .name{flex:1;min-width:0}
+  .t .why{color:#9aa0a6;font-size:12.5px}
+  .t.fail{background:rgba(255,107,107,.10);border-radius:4px;padding:3px 6px;margin:2px -6px}
+  .stub{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+</style>
+</head>
+<body>
+
+<!-- Several modules resolve DOM nodes when their functions run. These stand in
+     for the real console so the modules can be imported in isolation. -->
+<div class="stub" aria-hidden="true">
+  <canvas id="cv" width="1080" height="1920"></canvas>
+  <div id="status"></div><div id="filename"></div>
+  <input id="titleInput"><input id="artistInput">
+  <div id="lyrStatus"></div>
+  <div id="lyrModal" hidden><input id="lyrModalQuery"><div id="lyrModalStatus"></div><div id="lyrModalResults"></div></div>
+</div>
+
+<h1>VB Visualizer — smoke tests</h1>
+<div id="summary">running…</div>
+<div id="out"></div>
+
+<script type="module">
+import * as U   from '../js/core/utils.js';
+import * as L   from '../js/lyrics/lyrics.js';
+import * as P   from '../js/core/prefs.js';
+import * as PAL from '../js/render/palette.js';
+import * as ON  from '../js/audio/onsets.js';
+import { state } from '../js/core/state.js';
+import { audio } from '../js/audio/audio.js';
+import { THEMES, LYRIC_FONTS, LYRIC_ANIMS, MODES } from '../js/core/config.js';
+
+const out=document.getElementById('out');
+let pass=0, fail=0;
+
+function group(name){
+  const d=document.createElement('div');
+  d.className='grp'; d.textContent=name;
+  out.appendChild(d);
+}
+function ok(name, cond, why=''){
+  const good=!!cond;
+  good?pass++:fail++;
+  const d=document.createElement('div');
+  d.className='t'+(good?'':' fail');
+  d.innerHTML=`<span class="mark ${good?'ok':'bad'}">${good?'✓':'✕'}</span>`+
+              `<span class="name"></span><span class="why"></span>`;
+  d.querySelector('.name').textContent=name;
+  d.querySelector('.why').textContent=good?'':String(why);
+  out.appendChild(d);
+}
+const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const near=(a,b,tol=0.001)=>Math.abs(a-b)<=tol;
+
+/* Drives lyrics timing without a real media element. */
+let clock=0;
+Object.defineProperty(audio,'currentTime',{configurable:true,get:()=>clock});
+const at=t=>{ clock=t; return L.getDisplay(); };
+
+/* ---------------------------------------------------------------- utils */
+group('utils — time parsing');
+ok('m:ss', U.parseTime('1:25')===85, U.parseTime('1:25'));
+ok('bare seconds under a minute', U.parseTime('45')===45, U.parseTime('45'));
+ok('bare seconds over a minute behave the same', U.parseTime('85')===85, U.parseTime('85'));
+ok('fractions', U.parseTime('1:25.5')===85.5, U.parseTime('1:25.5'));
+ok('rejects seconds >59 with a colon', U.parseTime('1:75')===null, U.parseTime('1:75'));
+ok('rejects a one-digit seconds field', U.parseTime('2:5')===null, U.parseTime('2:5'));
+ok('rejects junk', U.parseTime('abc')===null && U.parseTime('')===null);
+
+group('utils — file routing');
+const f=(n,t)=>new File([''],n,{type:t});
+ok('mp3 is audio, not video',
+   U.isAudioFile(f('a.mp3','audio/mpeg')) && !U.isVideoFile(f('a.mp3','audio/mpeg')));
+ok('mp4 is video', U.isVideoFile(f('a.mp4','video/mp4')));
+ok('video/webm routes to video', U.isVideoFile(f('a.webm','video/webm')));
+ok('audio/webm does NOT route to video', !U.isVideoFile(f('a.webm','audio/webm')));
+ok('extension decides only when MIME is absent', U.isVideoFile(f('a.webm','')));
+ok('m4a with no MIME still reads as audio', U.isAudioFile(f('a.m4a','')));
+
+group('utils — image framing');
+{
+  const src=document.createElement('canvas'); src.width=400; src.height=100;
+  const s=src.getContext('2d');
+  s.fillStyle='#222'; s.fillRect(0,0,400,100);
+  s.fillStyle='#f00'; s.fillRect(0,0,40,100);       // left marker
+  s.fillStyle='#0f0'; s.fillRect(360,0,40,100);     // right marker
+  const img=new Image();
+  await new Promise(r=>{img.onload=r;img.src=src.toDataURL();});
+
+  const probe=frame=>{
+    const c=document.createElement('canvas'); c.width=100; c.height=200;
+    const x=c.getContext('2d');
+    x.fillStyle='#000'; x.fillRect(0,0,100,200);
+    U.drawImageFramed(x,img,0,0,100,200,frame);
+    const px=(a,b)=>{const d=x.getImageData(a,b,1,1).data;return `${d[0]},${d[1]},${d[2]}`;};
+    return {mid:px(50,100), top:px(50,4), bot:px(50,196), left:px(3,100), right:px(97,100)};
+  };
+  ok('pan right reveals the right edge', probe({fit:'cover',ox:1}).mid==='0,255,0');
+  ok('pan left reveals the left edge',  probe({fit:'cover',ox:-1}).mid==='255,0,0');
+  ok('centred shows the middle',        probe({fit:'cover'}).mid==='34,34,34');
+  const con=probe({fit:'contain'});
+  ok('contain letterboxes', con.top==='0,0,0' && con.bot==='0,0,0');
+  ok('contain shows the whole width', con.left==='255,0,0' && con.right==='0,255,0');
+  ok('zoom crops further', probe({fit:'contain',zoom:2}).left!=='255,0,0');
+  // A <video> reports its size on videoWidth/videoHeight and leaves .width at
+  // 0, so an unloaded one measures zero. That must be skipped rather than
+  // drawn — otherwise it paints over whatever background was already working.
+  // (The loaded path is exercised by the app itself; a real decoded clip is
+  // more than a smoke test should carry.)
+  const empty=document.createElement('canvas'); empty.width=0; empty.height=0;
+  let threw=null;
+  const target=document.createElement('canvas').getContext('2d');
+  try{ U.drawImageFramed(target,empty,0,0,10,10,null); }catch(e){ threw=e.name; }
+  ok('a zero-sized source is skipped, not drawn', threw===null, threw);
+}
+
+group('utils — text fitting');
+{
+  const cx=document.createElement('canvas').getContext('2d');
+  const long='OH YOU THINK I AM DIFFICULT I WILL SHOW YOU HOW MY TEETH FEEL';
+  const one=U.wrapFit(cx,long,880,700,'sans-serif',54,30,1);
+  const two=U.wrapFit(cx,long,880,700,'sans-serif',54,30,2);
+  ok('more rows allows a larger font', two.px>one.px, `${one.px} vs ${two.px}`);
+  ok('every row fits the width',
+     two.rows.every(r=>{cx.font=`700 ${two.px}px sans-serif`;return cx.measureText(r).width<=881;}));
+}
+
+/* --------------------------------------------------------------- lyrics */
+group('lyrics — parsing');
+ok('meta tags are skipped', eq(L.parseLRC('[ar:X]\n[ti:Y]\n[00:12.00]hi').map(l=>l.text),['hi']));
+ok('minutes past 99 parse', L.parseLRC('[100:05.00]late')[0].time===6005);
+ok('[offset:+ms] shifts earlier', L.parseLRC('[offset:+500]\n[00:10.00]x')[0].time===9.5);
+ok('[offset:-ms] shifts later',  L.parseLRC('[offset:-250]\n[00:10.00]x')[0].time===10.25);
+ok('word tags never reach the drawn text',
+   L.parseLRC('[00:10.00]<00:10.00>Hey <00:10.50>you')[0].text==='Hey you');
+{
+  const l=L.parseLRC('[00:10.00]<00:10.00>Hey <00:10.50>you')[0];
+  ok('word tags become timings', eq(l.words.map(w=>w.time),[10,10.5]));
+  ok('word segments rejoin to EXACTLY the drawn text',
+     l.words.map(w=>w.text).join('')===l.text, l.words.map(w=>w.text).join('|'));
+}
+ok('a line reused at several timestamps gets no word timings',
+   L.parseLRC('[00:10.00][01:10.00]<00:10.00>chorus').every(l=>l.words===null));
+
+group('lyrics — word splitting');
+for(const s of ['Hey there you','One  double  spaced',"Don't stop—believe it",'single'])
+  ok(`splitWords rejoins: "${s}"`, L.splitWords(s).map(w=>w.text).join('')===s);
+ok('empty line yields no words', L.splitWords('').length===0);
+
+group('lyrics — syllables');
+for(const [w,n] of [['the',1],['hello',2],['incredible',4],['table',2],['little',2],
+                    ['beautiful',3],['celebration',4],['a',1],['你好世界',4]])
+  ok(`syllables("${w}") = ${n}`, L.syllables(w)===n, L.syllables(w));
+
+group('lyrics — display');
+state.hasTrack=true; state.lyrics=true;
+{
+  L.ingestLyricsText('[00:10.00]<00:10.00>Hey <00:12.00>there\n[00:14.00]next','t');
+  const chars=[10,11,12,13].map(t=>at(t).chars);
+  ok('sweep advances per word, not linearly', eq(chars.map(c=>+c.toFixed(2)),[0,2,4,6.5]), chars);
+  ok('display exposes word segments', !!at(11).words);
+}
+{
+  L.ingestLyricsText('[00:10.00]sing\n[00:14.00]\n[00:30.00]more','t');
+  const d=at(20);
+  ok('a blank timestamped line clears the stack to just what is coming',
+     d.active==='' && d.prev==='' && d.next==='more');
+}
+{
+  L.ingestLyricsText('[00:10.00]a\n[00:20.00]last','t');
+  ok('the last line shows during its hold', at(25).active==='last');
+  ok('the last line retires after it', at(40).active==='');
+}
+{
+  L.ingestLyricsText('[00:10.00]one two\n[00:20.00]x','t');
+  L.clearTimes(); L.ensureWords(0); L.setWordTime(0,0,10);
+  ok('a half-timed line falls back instead of half-sweeping', at(11).chars===null);
+}
+{
+  L.ingestLyricsText('just\nplain','pasted');
+  ok('pasted lyrics are flagged as approximated', at(60).plain===true);
+}
+
+group('lyrics — editing invariants');
+{
+  L.ingestLyricsText('[00:10.00]first\n[00:20.00]second','t');
+  L.setLineTime(1,2);                       // try to move it before line 0
+  ok('a line cannot start before the line above it', L.lyr.lines[1].time>=L.lyr.lines[0].time);
+  ok('lyric order is never re-sorted', eq(L.lyr.lines.map(l=>l.text),['first','second']));
+}
+{
+  L.ingestLyricsText('[00:08.00]one two three\n[00:20.00]x','t');
+  L.ensureWords(0);
+  L.setWordTime(0,0,6);                     // tap earlier than the line's start
+  ok('tapping the first word moves its line back with it',
+     near(L.lyr.lines[0].time,6) && near(L.lyr.lines[0].words[0].time,6),
+     `${L.lyr.lines[0].time} / ${L.lyr.lines[0].words[0].time}`);
+  L.setWordTime(0,1,5.5);                   // try to put word 1 before word 0
+  ok('a word cannot precede the word before it',
+     L.lyr.lines[0].words[1].time>=L.lyr.lines[0].words[0].time);
+}
+{
+  L.ingestLyricsText('[00:10.00]<00:10.00>Hey <00:12.00>there\n[00:20.00]x','t');
+  L.setLineTime(0,10.5);                    // nudge +500 ms
+  ok('nudging a line carries its word timings, not drops them',
+     eq(L.lyr.lines[0].words.map(w=>+w.time.toFixed(2)),[10.5,12.5]),
+     L.lyr.lines[0].words.map(w=>w.time));
+}
+{
+  L.ingestLyricsText('[00:10.00]<00:10.00>Hey <00:12.00>there\n[00:20.00]x','t');
+  L.setLineText(0,'Hey there friend');
+  ok('editing text invalidates stale word segments', L.lyr.lines[0].words===null);
+  ok('ensureWords re-splits to match the new text',
+     L.ensureWords(0).map(w=>w.text).join('')===L.lyr.lines[0].text);
+}
+
+group('lyrics — estimation');
+{
+  L.ingestLyricsText('[00:10.00]I see incredible celebration\n[00:20.00]next','t');
+  const n=L.estimateWordTimes();
+  const w=L.lyr.lines[0].words;
+  const dur=i=>(i+1<w.length?w[i+1].time:20)-w[i].time;
+  ok('estimation fills the lines', n>0);
+  ok('longer words get more of the window', dur(2)>dur(0), `${dur(0)} vs ${dur(2)}`);
+  ok('words stay inside the line window', w.every(x=>x.time>=10 && x.time<20));
+  ok('word times are ordered', w.every((x,i)=>i===0||x.time>=w[i-1].time));
+  ok('estimated lines are flagged for checking', L.lyr.lines[0].wordsEst===true);
+}
+{
+  L.ingestLyricsText('[00:10.00]go\n[01:00.00]much later','t');
+  L.estimateWordTimes();
+  ok('a short line before a long gap is not smeared across it',
+     L.lyr.lines[0].words[0].time<12, L.lyr.lines[0].words[0].time);
+}
+{
+  L.ingestLyricsText('[00:10.00]<00:10.00>Hey <00:13.00>there\n[00:20.00]next','t');
+  const before=JSON.stringify(L.lyr.lines[0].words);
+  L.estimateWordTimes();
+  ok('real word timings are never overwritten',
+     JSON.stringify(L.lyr.lines[0].words)===before);
+}
+{
+  L.ingestLyricsText('plain\nlyrics','pasted');
+  ok('estimation refuses when the LINE timing was itself a guess',
+     L.estimateWordTimes()===0);
+}
+ok('snapping is a safe no-op with no onsets',
+   L.snapWordsToOnsets(null)===0 && L.snapWordsToOnsets({times:[],strength:[]})===0);
+
+group('lyrics — .lrc round trip');
+{
+  state.title='T'; state.artist='A';
+  L.ingestLyricsText('[00:10.00]<00:10.00>Hey <00:11.25>there\n[00:20.00]Run now','t');
+  L.ensureWords(1); L.setWordTime(1,0,20);          // line 1 only half timed
+  const lrc=L.toLRC();
+  const back=L.parseLRC(lrc);
+  ok('line times survive the round trip', near(back[0].time,10) && near(back[1].time,20));
+  ok('word times survive the round trip',
+     eq(back[0].words.map(w=>+w.time.toFixed(2)),[10,11.25]));
+  ok('a half-timed line exports plain, never invented word tags', back[1].words===null);
+}
+
+/* ---------------------------------------------------------------- prefs */
+group('prefs — persistence and validation');
+{
+  const KEY='vb.prefs.v1';
+  const keep=localStorage.getItem(KEY);
+  state.lyrSize=125; P.savePrefs(); state.lyrSize=100; P.loadPrefs();
+  ok('a value round trips', state.lyrSize===125, state.lyrSize);
+
+  const good={mode:state.mode,theme:state.theme,lyrFont:state.lyrFont,
+              lyrColor:state.lyrColor,sensV:state.sensV,lyrAnim:state.lyrAnim,
+              estimateMode:state.estimateMode,openSections:state.openSections.slice()};
+  const attacks={
+    'unknown theme':{theme:'chartreuse'},
+    'unknown mode':{mode:'hypercube'},
+    'unknown font':{lyrFont:'comic'},
+    'unknown animation':{lyrAnim:'explode'},
+    'unknown estimate mode':{estimateMode:'psychic'},
+    'malformed colour':{lyrColor:'red; drop table'},
+    'out-of-range number':{sensV:99999},
+    'wrong types':{flash:'yes',wmText:42},
+    'openSections not an array':{openSections:'nope'},
+    'not an object':'"a string"',
+    'malformed JSON':'{{{',
+  };
+  for(const [label,data] of Object.entries(attacks)){
+    Object.assign(state,good); state.openSections=good.openSections.slice();
+    localStorage.setItem(KEY, typeof data==='string'?data:JSON.stringify(data));
+    let threw=null;
+    try{ P.loadPrefs(); }catch(e){ threw=e.message; }
+    const unchanged = state.theme===good.theme && state.mode===good.mode &&
+      state.lyrFont===good.lyrFont && state.lyrColor===good.lyrColor &&
+      state.sensV===good.sensV && state.lyrAnim===good.lyrAnim &&
+      state.estimateMode===good.estimateMode && Array.isArray(state.openSections);
+    ok(`rejects ${label}`, !threw && unchanged, threw||'value leaked through');
+  }
+  // a valid partial save still applies
+  Object.assign(state,good);
+  localStorage.setItem(KEY,JSON.stringify({theme:'ember',lyrSize:120}));
+  P.loadPrefs();
+  ok('a partial save applies its valid keys', state.theme==='ember' && state.lyrSize===120);
+  // the old karaoke-sweep checkbox migrates to the animation picker
+  Object.assign(state,good); state.lyrAnim='none';
+  localStorage.setItem(KEY,JSON.stringify({sweep:true}));
+  P.loadPrefs();
+  ok('legacy sweep flag migrates to lyrAnim', state.lyrAnim==='sweep', state.lyrAnim);
+
+  if(keep===null) localStorage.removeItem(KEY); else localStorage.setItem(KEY,keep);
+  Object.assign(state,good);
+}
+
+group('config — every referenced key exists');
+ok('modes are all real', MODES.every(m=>typeof m==='string'));
+ok('themes include auto and custom', 'auto' in THEMES && 'custom' in THEMES);
+ok('every theme has a bg and three accents',
+   Object.values(THEMES).every(t=>/^#[0-9a-f]{6}$/i.test(t.bg) && t.accents.length===3));
+ok('every lyric font declares its weights',
+   Object.values(LYRIC_FONTS).every(f=>f.stack && f.active && f.ghost));
+ok('word-based animations are marked as such',
+   LYRIC_ANIMS.pop.word===true && LYRIC_ANIMS.sweep.word===false);
+
+/* -------------------------------------------------------------- palette */
+group('palette — extracted themes stay usable');
+{
+  const lum=h=>{const n=parseInt(h.slice(1),16);
+    return ((n>>16&255)*0.299+(n>>8&255)*0.587+(n&255)*0.114)/255;};
+  const sat=h=>{const n=parseInt(h.slice(1),16),r=n>>16&255,g=n>>8&255,b=n&255;
+    const mx=Math.max(r,g,b),mn=Math.min(r,g,b);return mx?(mx-mn)/mx:0;};
+  const art=async draw=>{
+    const c=document.createElement('canvas'); c.width=c.height=200;
+    draw(c.getContext('2d'));
+    const i=new Image(); await new Promise(r=>{i.onload=r;i.src=c.toDataURL();});
+    return PAL.extractPalette(i);
+  };
+  const vivid=await art(x=>{x.fillStyle='#0a0a12';x.fillRect(0,0,200,200);
+    x.fillStyle='#e8264f';x.fillRect(10,10,120,120);
+    x.fillStyle='#22d3a7';x.fillRect(80,90,110,100);});
+  const mono=await art(x=>{const g=x.createLinearGradient(0,0,200,200);
+    g.addColorStop(0,'#111');g.addColorStop(1,'#eee');x.fillStyle=g;x.fillRect(0,0,200,200);});
+  ok('a vivid cover keeps its saturation', sat(vivid.accents[0])>=0.5, vivid.accents);
+  ok('accents clear the dark-stage brightness floor',
+     vivid.accents.every(a=>lum(a)>0.26), vivid.accents.map(a=>lum(a).toFixed(2)));
+  ok('background is genuinely dark', lum(vivid.bg)<0.12, vivid.bg);
+  ok('a greyscale cover invents no colour',
+     mono.mono===true && mono.accents.every(a=>sat(a)===0), mono.accents);
+  ok('greys spread far enough apart to read',
+     lum(mono.accents[0])-lum(mono.accents[2])>0.25);
+}
+
+/* --------------------------------------------------------------- onsets */
+group('onsets — detection on synthesised audio');
+{
+  // 900 Hz bursts sit inside the 300–4000 Hz analysis band
+  const wav=(hits,{bass=false,melisma=null}={})=>{
+    const sr=22050,dur=12,n=sr*dur,pcm=new Float32Array(n);
+    for(const h of hits){
+      const s=Math.floor(h*sr),len=Math.floor(0.28*sr);
+      for(let i=0;i<len&&s+i<n;i++)
+        pcm[s+i]+=Math.sin(2*Math.PI*900*i/sr)*Math.exp(-i/(sr*0.05))*0.8;
+    }
+    if(melisma){                       // one sustained vowel, inflected N times
+      const [from,to,bumps]=melisma;
+      const a=Math.floor(from*sr),b=Math.floor(to*sr);
+      for(let i=a;i<b;i++){
+        const p=(i-a)/(b-a); let amp=0.55;
+        for(let k=0;k<bumps;k++) amp+=0.32*Math.exp(-Math.pow((p-(k+0.5)/bumps)/0.045,2));
+        pcm[i]+=Math.sin(2*Math.PI*900*(i-a)/sr)*amp*0.8;
+      }
+    }
+    if(bass) for(let i=0;i<n;i++) pcm[i]+=Math.sin(2*Math.PI*60*i/sr)*0.25;
+    const buf=new ArrayBuffer(44+n*2),dv=new DataView(buf);
+    const wr=(o,s)=>{for(let i=0;i<s.length;i++)dv.setUint8(o+i,s.charCodeAt(i));};
+    wr(0,'RIFF');dv.setUint32(4,36+n*2,true);wr(8,'WAVEfmt ');
+    dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);
+    dv.setUint32(24,sr,true);dv.setUint32(28,sr*2,true);dv.setUint16(32,2,true);
+    dv.setUint16(34,16,true);wr(36,'data');dv.setUint32(40,n*2,true);
+    for(let i=0;i<n;i++) dv.setInt16(44+i*2,Math.max(-1,Math.min(1,pcm[i]))*22000,true);
+    return new File([buf],'t.wav',{type:'audio/wav'});
+  };
+  const hits=[0.5,0.8,1.1,1.4,3.0,5.5,5.7,5.9,6.1,6.3,9.0];
+  const check=async(label,file)=>{
+    ON.clearOnsetCache();
+    const on=await ON.getOnsets(file);
+    const errs=hits.map(h=>Math.min(...[...on.times].map(t=>Math.abs(t-h))));
+    const spurious=[...on.times].filter(t=>!hits.some(h=>Math.abs(t-h)<0.08)).length;
+    ok(`${label}: every onset found`, errs.every(e=>e<0.08), `worst ${Math.round(Math.max(...errs)*1000)} ms`);
+    ok(`${label}: no false positives`, spurious===0, `${spurious} spurious`);
+  };
+  await check('sparse vocal', wav(hits));
+  await check('over heavy bass', wav(hits,{bass:true}));
+
+  // melisma: a sustained vowel inflected five times is ONE articulation
+  ON.clearOnsetCache();
+  const mel=await ON.getOnsets(wav([3.4],{melisma:[0.5,2.6,5]}));
+  ok('melisma inflections are not counted as new words',
+     mel.times.length===2, `${mel.times.length} onsets, expected 2`);
+
+  // and the assignment that consumes them
+  state.hasTrack=true;
+  L.ingestLyricsText('[00:00.40]wow yeah\n[00:06.00]end','t');
+  L.estimateWordTimes();
+  L.snapWordsToOnsets(mel);
+  const w=L.lyr.lines[0].words;
+  ok('the word after a melisma is not dragged into it',
+     Math.abs(w[1].time-3.4)<0.15, `yeah at ${w[1].time.toFixed(2)}, expected ~3.4`);
+  ok('assigned word times stay ordered', w.every((x,i)=>i===0||x.time>=w[i-1].time));
+}
+
+/* -------------------------------------------------------------- effects */
+group('effects — post pass');
+{
+  // The frame loop is driven by hand rather than by rAF: a hidden tab throttles
+  // timers to a couple of frames a second, which is far too coarse to observe
+  // anything that accumulates.
+  const R=await import('../js/render/render.js');
+  {
+    const {splitWords}=await import('../js/lyrics/lyrics.js');
+    const words=splitWords('this track is a placeholder').map(({text},time)=>({text,time}));
+    ok('poster puts the emphasis on track',R.posterGroup(words,1).end===2);
+    ok('poster keeps the rest together',R.posterGroup(words,2).first===2);
+    ok('four words split into two pairs',R.posterGroup(words.slice(0,4),3).first===2);
+    ok('poster supports whole-line fallback',R.posterGroup([],-1).end===0);
+    const disp={active:'this track is a placeholder',words,lineStart:0,t:1.5};
+    ok('satellite shows the current word',R.spatialCue(disp,'satellite').hero==='track');
+    const cover=R.spatialCue({...disp,t:3.1},'editorial');
+    ok('cover keeps context before the accent',cover.caption==='is a' && cover.hero==='placeholder' && !cover.accent);
+    ok('cover highlights on the word timestamp',R.spatialCue({...disp,t:4},'editorial').accent);
+    ok('silence hides both layers',R.spatialCue({...disp,active:''},'satellite')===null);
+    ok('no early words',R.spatialCue({...disp,t:-1},'editorial')===null);
+    ok('line-only sync keeps all words',R.spatialCue({...disp,words:null},'satellite').caption==='this track is a');
+    const {depthCue}=await import('../js/render/depth-type.js');
+    const timed={active:'pomaly zmyje',lineStart:1,lineEnd:4,words:[
+      {time:1,text:'po'},{time:1.2,text:'ma'},{time:1.7,text:'ly '},{time:2,text:'zmyje'}]};
+    const sample=t=>depthCue({...timed,t});
+    ok('depth waits for the first onset',sample(.9)===null);
+    ok('syllable tags preserve the whole word',sample(1.3).text==='pomaly' && sample(1.3).next==='zmyje');
+    ok('syllable accents follow exact timestamps',sample(1.19).limit===2 &&
+      sample(1.2).onset===2 && sample(1.2).pulse===1 && sample(1.7).onset===4);
+    ok('rear word crosses to front on cue',sample(1.999).approach>.98 &&
+      sample(2).text==='zmyje' && sample(2).enter===1 && !sample(2).next);
+    ok('estimated syllables stay inside the word',sample(2.81).onset===3);
+    ok('seeking restores syllable position',sample(1.35).onset===2);
+    ok('no invented word timings on plain lines',!depthCue({...disp,plain:true}) &&
+      !depthCue({...disp,words:null}));
+  }
+  let pending=null;
+  const realRAF=window.requestAnimationFrame;
+  window.requestAnimationFrame=cb=>{ pending=cb; return 1; };
+  R.startRenderLoop();
+  const step=n=>{ const t0=performance.now();
+    for(let i=0;i<n;i++){ const cb=pending; pending=null; if(!cb) return; cb(t0+i*16); } };
+
+  const cv=document.getElementById('cv'), cctx=cv.getContext('2d');
+  const px=(x,y)=>{const d=cctx.getImageData(x,y,1,1).data;return d[0]+d[1]+d[2];};
+  const ink=(x,y,w,h,thr=60)=>{const d=cctx.getImageData(x,y,w,h).data;let n=0;
+    for(let i=0;i<d.length;i+=4) if(Math.max(d[i],d[i+1],d[i+2])>thr)n++;return n;};
+  const variance=()=>{const d=cctx.getImageData(60,1500,180,50).data;
+    let s=0,ss=0,n=0; for(let i=0;i<d.length;i+=4){s+=d[i];ss+=d[i]*d[i];n++;}
+    return ss/n-(s/n)**2;};
+
+  const keep={...state};
+  Object.assign(state,{hasTrack:true,lyrics:false,card:false,wm:false,particles:false,
+    flash:false,mode:'bars',safe:false,visualiser:true,theme:'studio',
+    fxTrails:0,fxZoom:0,fxGlitch:0,fxVignette:0,fxGrain:0,customBg:false,artBg:false});
+
+  /* The idle visuals are a function of performance.now(), which barely moves
+     inside a synchronous step loop — so the same shape gets drawn over itself
+     and anything that depends on the picture changing (trails especially) has
+     nothing to accumulate. Stub the analyser with a signal that advances on
+     every read, which makes the whole group deterministic instead of dependent
+     on how much wall-clock time happened to pass. */
+  const { graph } = await import('../js/audio/audio.js');
+  const realAnalyser=graph.analyser, realTime=graph.timeData, realFreq=graph.freqData;
+  const pausedDesc=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'paused');
+  let phase=0;
+  graph.analyser={
+    getByteTimeDomainData(a){ phase+=0.35;
+      for(let i=0;i<a.length;i++) a[i]=128+Math.round(100*Math.sin(i/7+phase)); },
+    getByteFrequencyData(a){ phase+=0.35;
+      for(let i=0;i<a.length;i++) a[i]=110+Math.round(90*Math.sin(i/23+phase)); }
+  };
+  graph.timeData=new Uint8Array(2048);
+  graph.freqData=new Uint8Array(1024);
+  Object.defineProperty(audio,'paused',{configurable:true,get:()=>false});
+
+  // The stub signal advances every frame, so a single snapshot of the visual
+  // is a moving target. Average across frames for anything comparing amounts.
+  // Sample a modest window — readbacks are the expensive part of this suite.
+  const VIS=[300,560,420,320];
+  const visInk=(thr=60)=>ink(VIS[0],VIS[1],VIS[2],VIS[3],thr);
+  for(const mode of ['eclipse','crystal','galaxy','tunnel','shatter','horizon','press','mercury','helix']){
+    ok(mode+' is a selectable mode',MODES.includes(mode));
+    state.mode=mode;
+    step(1);
+    ok(mode+' draws a visible subject',ink(80,450,920,880,70)>3000);
+    if(mode==='eclipse') ok('black hole has a dark core',px(540,890)<18);
+  }
+  state.mode='bars';
+  const avgInk=(frames=6)=>{ let s=0;
+    for(let i=0;i<frames;i++){ step(1); s+=visInk(); }
+    return s/frames; };
+
+  step(15);
+  const baseCorner=px(14,14), baseInk=avgInk(), baseVar=variance();
+
+  state.fxVignette=100; step(4);
+  ok('vignette darkens the corners', px(14,14)<baseCorner, `${baseCorner} → ${px(14,14)}`);
+  ok('vignette leaves the centre alone', Math.abs(px(540,960)-baseCorner)<10);
+  state.fxVignette=0; step(4);
+  ok('vignette is reversible', Math.abs(px(14,14)-baseCorner)<6);
+
+  // grey noise under 'overlay' is ~a no-op on a near-black stage; this guards
+  // against regressing to that
+  state.fxGrain=100; step(4);
+  ok('grain is visible against a dark background', variance()>baseVar+2, variance().toFixed(1));
+  state.fxGrain=0; step(4);
+  ok('grain is reversible', variance()<baseVar+2);
+
+  state.fxTrails=95; step(40);
+  const trailed=avgInk();
+  ok('trails accumulate the visual', trailed>baseInk*1.1,
+     `${Math.round(baseInk)} → ${Math.round(trailed)}`);
+  state.fxTrails=0; step(20);
+  const back=avgInk();
+  ok('trails clear when switched off', Math.abs(back-baseInk)<baseInk*0.15,
+     `${Math.round(baseInk)} vs ${Math.round(back)}`);
+
+  // Multiplicative alpha decay in 8 bits has a floor — round(a*(1-x)) stops
+  // moving once a < 0.5/x — so a plain fade leaves a permanent haze wherever
+  // the visual has been, and the layer is never transparent again. Stop
+  // drawing into it and it must genuinely reach nothing.
+  state.fxTrails=95; step(40);
+  state.visualiser=false; step(220);
+  ok('trails decay to nothing, not to a permanent haze',
+     visInk(20)===0, `${visInk(20)} px of residue`);
+  state.visualiser=true; state.fxTrails=0; step(10);
+
+  // Trails echo the visual layer only. With the visualiser off nothing enters
+  // the trail buffer, so switching trails on must leave a lyrics-only frame
+  // essentially untouched — if the lyrics were being routed through the buffer
+  // they'd smear and the ink would climb.
+  {
+    const Ly=await import('../js/lyrics/lyrics.js');
+    clock=12; state.lyrics=true; state.visualiser=false; state.lyrOutline=0;
+    state.fxTrails=0;
+    Ly.ingestLyricsText('[00:10.00]sharp lyric text here\n[00:40.00]x','t');
+    await new Promise(r=>setTimeout(r,320));   // the line fades in over 260 ms
+    step(4);
+    const lyricInk=()=>ink(120,1150,840,420,50);
+    const sharp=lyricInk();
+    ok('the lyric is actually on screen to test against', sharp>500, `${sharp} px`);
+    state.fxTrails=95; step(40);
+    const withTrails=lyricInk();
+    ok('trails leave the lyrics untouched',
+       Math.abs(withTrails-sharp) < sharp*0.10, `${sharp} → ${withTrails}`);
+    state.fxTrails=0;
+    state.visualiser=true; state.lyrics=false; step(6);
+  }
+
+  // Grain is off for the corner assertions: at full strength it randomly lifts
+  // individual pixels, which makes a single-pixel probe flaky.
+  state.fxVignette=100; state.fxGrain=100; state.safe=true; step(6);
+  ok('safe mode disables the whole post pass',
+     px(14,14)===baseCorner && variance()<baseVar+2, `corner ${px(14,14)}`);
+  state.fxGrain=0; state.safe=false; step(6);
+  ok('leaving safe mode restores it', px(14,14)<baseCorner, `corner ${px(14,14)}`);
+
+  /* ---- scrolling waveform ---- */
+  group('visualiser — scrolling waveform');
+  {
+    // A monotonic fake clock, like real rAF timestamps. The waveform's column
+    // pusher reads the frame time, so history fills without wall-clock waiting.
+    let t=performance.now();
+    const tick=n=>{ for(let i=0;i<n;i++){ t+=16;
+      const cb=pending; pending=null; if(!cb) return; cb(t); } };
+    const tickAt=(n,ms)=>{ for(let i=0;i<n;i++){ t+=ms;
+      const cb=pending; pending=null; if(!cb) return; cb(t); } };
+
+    ok('wave is a selectable mode', MODES.includes('wave'));
+    Object.assign(state,{mode:'wave',visualiser:true,lyrics:false,card:false,wm:false,
+      particles:false,flash:false,safe:false,
+      fxTrails:0,fxZoom:0,fxGlitch:0,fxVignette:0,fxGrain:0});
+    tick(700);
+
+    const centre=ink(60,775,900,90), upper=ink(60,320,900,90), lower=ink(60,1300,900,90);
+    ok('draws a horizontal band, not a centred shape',
+       centre>0 && upper<centre*0.4 && lower<centre*0.4, `${upper}/${centre}/${lower}`);
+    const cols=[0,1,2,3,4].map(i=>ink(70+i*185,775,180,90));
+    ok('spans the frame width', cols.filter(n=>n>0).length===5, cols.join(','));
+
+    audio.dispatchEvent(new Event('seeked'));
+    tick(2);
+    const cleared=ink(60,775,900,90);
+    ok('a seek clears stale history', cleared<centre*0.25, `${centre} → ${cleared}`);
+    tick(700);
+    ok('history refills after a seek', ink(60,775,900,90)>centre*0.6);
+    ok('switching modes does not lose the history',
+       (()=>{ state.mode='bars'; tick(200); state.mode='wave'; tick(2);
+              return ink(60,775,900,90)>centre*0.6; })());
+
+    // Columns are pushed on a clock, not per frame. If they weren't, a 30 fps
+    // and a 60 fps export of the same song would scroll at different speeds.
+    // How far the history has scrolled, measured above the centre line (which
+    // is always drawn) and short of the playhead marker at the right edge.
+    const litWidth=()=>{
+      const d=cctx.getImageData(60,700,940,40).data;
+      let first=-1,last=-1;
+      for(let x=0;x<940;x++){ let on=false;
+        for(let y=0;y<40;y++){const i=(y*940+x)*4;
+          if(Math.max(d[i],d[i+1],d[i+2])>50){on=true;break;}}
+        if(on){ if(first<0)first=x; last=x; } }
+      return first<0?0:last-first+1;
+    };
+    const run=(n,ms)=>{ audio.dispatchEvent(new Event('seeked')); tick(1);
+                        tickAt(n,ms); return litWidth(); };
+    const at60=run(60,16), at30=run(30,32), at15=run(15,64);
+    const spread=[at60,at30,at15];
+    ok('the stub signal actually draws', at60>20, `${at60} px`);
+    ok('scroll speed is frame-rate independent',
+       (Math.max(...spread)-Math.min(...spread)) <= Math.max(...spread)*0.12,
+       `60/30/15 fps → ${spread.join(' / ')} px`);
+    ok('twice the elapsed time scrolls twice as far',
+       run(120,16) > at60*1.8);
+  }
+
+  /* ---- typography mode ---- */
+  group('visualiser — typography');
+  {
+    let t2=performance.now();
+    const tick=n=>{ for(let i=0;i<n;i++){ t2+=16;
+      const cb=pending; pending=null; if(!cb) return; cb(t2); } };
+
+    ok('type is a selectable mode', MODES.includes('type'));
+    Object.assign(state,{mode:'type',visualiser:true,lyrics:false,card:false,wm:false,
+      particles:false,flash:false,safe:false,theme:'studio',
+      title:'MIDNIGHT',artist:'Someone',wmText:'@handle',typeSource:'title',
+      fxTrails:0,fxZoom:0,fxGlitch:0,fxVignette:0,fxGrain:0});
+    tick(8);
+
+    const inBand=ink(60,650,960,300), above=ink(60,180,960,180);
+    ok('draws inside the type band', inBand>500 && above<inBand*0.25, `${above}/${inBand}`);
+
+    // A solid block would be one lit run across a scanline; letters give many.
+    const runs=y=>{ const d=cctx.getImageData(60,y,960,1).data;
+      let n=0,on=false;
+      for(let x=0;x<960;x++){ const i=x*4;
+        const lit=Math.max(d[i],d[i+1],d[i+2])>60;
+        if(lit&&!on){n++;on=true;} if(!lit)on=false; }
+      return n; };
+    ok('the spectrum is clipped to letterforms', runs(790)>=4, `${runs(790)} runs`);
+
+    // The glyph mask is drawn white first. Compositing the fill with source-in
+    // would erase each bar with the next; drawing it at partial alpha over the
+    // mask would leave the letters washed white. Neither may happen.
+    const d=cctx.getImageData(60,650,960,300).data;
+    let white=0,tinted=0;
+    for(let i=0;i<d.length;i+=4){
+      const r=d[i],g2=d[i+1],b=d[i+2];
+      if(Math.max(r,g2,b)<60) continue;
+      if(r>235&&g2>235&&b>235) white++; else tinted++;
+    }
+    ok('letters are tinted by the spectrum, not left white',
+       tinted>white*3, `${white} white vs ${tinted} tinted`);
+
+    const shapeInk=()=>{ tick(4); return ink(60,700,960,180); };
+    state.typeSource='title';     const a=shapeInk();
+    state.typeSource='artist';    const b=shapeInk();
+    state.typeSource='watermark'; const c=shapeInk();
+    ok('the source selector changes what is spelled out',
+       new Set([a,b,c]).size>=2, `${a}/${b}/${c}`);
+
+    state.typeSource='title'; state.title=''; state.wmText='VB'; tick(4);
+    ok('still draws before a track is loaded', ink(60,650,960,300)>200);
+  }
+
+  graph.analyser=realAnalyser;
+  graph.timeData=realTime;
+  graph.freqData=realFreq;
+  Object.defineProperty(audio,'paused',pausedDesc);
+  Object.assign(state,keep);
+  step(4);
+  window.requestAnimationFrame=realRAF;
+}
+
+/* ----------------------------------------------------- offline analyser */
+group('offline — analyser emulation');
+{
+  const { createAnalyser, fft }=await import('../js/export/offline.js');
+  const re=new Float64Array(8), im=new Float64Array(8);
+  re[0]=1;
+  fft(re,im);
+  ok('FFT of an impulse is flat',
+     re.every(v=>Math.abs(v-1)<1e-12) && im.every(v=>Math.abs(v)<1e-12));
+
+  const rate=44100, fftSize=2048, bin=100;
+  const sine=new Float32Array(rate);
+  for(let i=0;i<sine.length;i++) sine[i]=0.5*Math.sin(2*Math.PI*(bin*rate/fftSize)*i/rate);
+  const freq=new Uint8Array(fftSize/2), wave=new Uint8Array(fftSize);
+  let at=0.5;
+  const tone=createAnalyser(sine,rate,{fftSize,minDb:-100,maxDb:0},()=>at);
+  tone.getByteFrequencyData(freq);
+  const peak=freq.indexOf(Math.max(...freq));
+  ok('a sine peaks in its own bin', peak===bin, `bin ${peak}, expected ${bin}`);
+  // amplitude 0.5 x Blackman coherent gain 0.42 / 2 = -19.6 dB
+  ok('the peak is at the expected level', Math.abs(freq[bin]-205)<=1, `${freq[bin]}`);
+  ok('distant bins are empty', freq[bin+300]===0 && freq[5]===0);
+  tone.getByteTimeDomainData(wave);
+  ok('time data swings around 128',
+     Math.max(...wave)===192 && Math.min(...wave)===64, `${Math.min(...wave)}..${Math.max(...wave)}`);
+
+  const quiet=createAnalyser(new Float32Array(rate),rate,{fftSize},()=>at);
+  quiet.getByteFrequencyData(freq);
+  quiet.getByteTimeDomainData(wave);
+  ok('silence reads as zeros', freq.every(v=>v===0) && wave.every(v=>v===128));
+
+  const slow=createAnalyser(sine,rate,{fftSize,smoothing:0.82},()=>at);
+  slow.getByteFrequencyData(freq);
+  const once=freq[bin];
+  slow.getByteFrequencyData(freq);
+  const same=freq[bin];
+  at+=0.1; slow.getByteFrequencyData(freq);
+  ok('smoothing advances with time, not with repeated reads',
+     same===once && freq[bin]>once, `${once}, ${same}, ${freq[bin]}`);
+  at=0.5; slow.reset(); slow.getByteFrequencyData(freq);
+  ok('reset forgets the smoothing history', freq[bin]===once);
+}
+
+/* ------------------------------------------------------------- wordsync */
+group('wordsync — lyricsfile parsing');
+const WS=await import('../js/lyrics/wordsync.js');
+// JSON is YAML, so most fixtures are written that way. Times are in seconds.
+const lyricsfile=(lines,offset=0)=>JSON.stringify({version:'1.0',metadata:{offset_ms:offset},
+  lines:lines.map(ws=>({text:ws.map(w=>w[1]).join('').trim(),start_ms:Math.round(ws[0][0]*1000),
+    words:ws.map(w=>({text:w[1],start_ms:Math.round(w[0]*1000)}))}))});
+const fails=async(source,duration=100)=>{
+  try{ await WS.parseLyricsfile(source,duration); return false; }catch(_){ return true; }
+};
+{
+  const src=['version: "1.0"','metadata: {title: t}','lines:',
+    '- text: red fox','  start_ms: 1000','  end_ms: 2000','  words:',
+    '  - {text: "red ", start_ms: 1000}','  - {text: "fox ", start_ms: 1500}',
+    '- text: ""','  start_ms: 5000',
+    '- {text: "blue [00:09.00]owl", start_ms: 9000}'].join('\n');
+  const lines=WS.buildLines(await WS.parseLyricsfile(src,20),0,20);
+  ok('block YAML parses into the parseLRC shape',
+     eq(lines[0],{time:1,text:'red fox',words:[{time:1,text:'red '},{time:1.5,text:'fox'}]}),
+     JSON.stringify(lines[0]));
+  ok('word segments rejoin to exactly the drawn text',
+     lines.filter(l=>l.words).every(l=>l.words.map(w=>w.text).join('')===l.text));
+  ok('a long gap after a line gets a blank timed line',
+     lines[1].time===2 && lines[1].text==='' && lines[1].words===null, JSON.stringify(lines[1]));
+  ok('timestamp tags never survive into the text',
+     lines.some(l=>l.text==='blue owl'), lines.map(l=>l.text));
+  const moved=WS.buildLines(await WS.parseLyricsfile(
+    lyricsfile([[[5,'a '],[4,'b']],[[3,'c']]],1000),20),-10,20);
+  const times=moved.flatMap(l=>[l.time,...(l.words||[]).map(w=>w.time)]);
+  ok('shifted and disordered times stay inside the track', times.every(t=>t>=0 && t<20), times);
+  ok('line times never run backwards', moved.every((l,i)=>!i||l.time>=moved[i-1].time));
+}
+ok('rejects broken YAML', await fails('lines: [unclosed'));
+ok('rejects a missing line list', await fails('version: "1.0"'));
+ok('rejects a line without a start', await fails('{lines: [{text: x}]}'));
+ok('rejects a non-string word', await fails('{lines: [{start_ms: 1, words: [{text: 5, start_ms: 1}]}]}'));
+ok('rejects a timestamp far past the track', await fails(lyricsfile([[[900,'x']]])));
+ok('rejects an oversized file', await fails('#'.repeat(200001)));
+ok('rejects text multiplied by YAML aliases',
+   await fails('lines:\n- &a {start_ms: 1, text: "'+'x'.repeat(1500)+'"}\n'+'- *a\n'.repeat(300)));
+ok('rejects custom YAML tags', await fails('lines: !!js/function "x"'));
+
+/* Irregularly spaced clicks: only the right shift lines up with all of them. */
+const rnd=(await import('../js/core/clock.js')).mulberry32(5);
+const starts=[];
+for(let t=1;starts.length<48;t+=0.25+rnd()*0.6) starts.push(Math.round(t*100)/100);
+const DUR=Math.ceil(starts[starts.length-1]+4);
+const clicks=(()=>{
+  const sr=16000,n=sr*DUR,buf=new ArrayBuffer(44+n*2),dv=new DataView(buf);
+  const wr=(o,s)=>{for(let i=0;i<s.length;i++)dv.setUint8(o+i,s.charCodeAt(i));};
+  wr(0,'RIFF');dv.setUint32(4,36+n*2,true);wr(8,'WAVEfmt ');
+  dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);
+  dv.setUint32(24,sr,true);dv.setUint32(28,sr*2,true);dv.setUint16(32,2,true);
+  dv.setUint16(34,16,true);wr(36,'data');dv.setUint32(40,n*2,true);
+  for(const h of starts) for(let i=0;i<sr*0.08;i++)
+    dv.setInt16(44+(Math.round(h*sr)+i)*2,20000*Math.sin(2*Math.PI*900*i/sr)*Math.exp(-i/(sr*0.02)),true);
+  return new File([buf],'clicks.wav',{type:'audio/wav'});
+})();
+// Six made-up words to a line
+const sung=(shift=0)=>{
+  const lines=[];
+  starts.forEach((t,i)=>{
+    if(i%6===0) lines.push([]);
+    lines[lines.length-1].push([t+shift,['zig ','mop ','dun ','vee ','pak ','lor '][i%6]]);
+  });
+  return lyricsfile(lines);
+};
+
+group('wordsync — the audio check');
+{
+  const curve=await WS.noveltyFor(clicks);
+  const good=WS.gate(curve,starts), off=WS.gate(curve,starts.map(t=>t+0.5));
+  ok('accepts word starts that sit on the onsets', good.accepted && Math.abs(good.shift)<=0.04,
+     JSON.stringify(good));
+  ok('rejects the same timings 0.5 s late', !off.accepted, JSON.stringify(off));
+  const small=WS.gate(curve,starts.map(t=>t+0.1));
+  ok('a small error is accepted and corrected', small.accepted && Math.abs(small.shift+0.1)<=0.04,
+     JSON.stringify(small));
+}
+
+group('lyrics — word timings from LRCLIB');
+{
+  const realFetch=window.fetch;
+  const keep={title:state.title,artist:state.artist,hasTrack:state.hasTrack,audioFile:state.audioFile};
+  let duration=DUR;
+  Object.defineProperty(audio,'duration',{configurable:true,get:()=>duration});
+  Object.assign(state,{title:'Made Up',artist:'Nobody',hasTrack:true,audioFile:clicks});
+
+  const synced='[00:01.00]zig mop dun\n[00:09.00]vee pak lor';
+  const record=(id,extra={})=>({id,trackName:'Made Up',artistName:'Nobody',duration:DUR,
+    syncedLyrics:synced,plainLyrics:'zig mop dun',hasWordSync:true,lyricsfile:sung(),...extra});
+  const late=record(1,{lyricsfile:sung(0.5)});
+  let calls=[], searched=[], exact=late, gateOpen=null, onSearch=null;
+  // Only LRCLIB is faked; the YAML reader is a module import, not a fetch.
+  window.fetch=async url=>{
+    const u=new URL(url); calls.push(u.pathname);
+    if(gateOpen) await gateOpen;
+    if(u.pathname==='/api/search' && onSearch) await onSearch();
+    return new Response(JSON.stringify(u.pathname==='/api/search'?searched:exact));
+  };
+  const status=()=>document.getElementById('lyrStatus').textContent;
+  const reset=()=>{ L.clearLyrics(); calls=[]; searched=[]; exact=late; onSearch=null; gateOpen=null; };
+
+  reset(); exact=record(1);
+  await L.fetchFromLRCLIB();
+  ok('word timings that fit are used', L.lyr.lines[0].words?.length===6, status());
+  ok('and reported as word-synced', /^Word-synced lyrics found \(8 lines\)/.test(status()), status());
+  ok('they count as real, not estimated', L.countEstimated()===0 && L.estimateWordTimes()===0);
+  ok('without a search for other records', eq(calls,['/api/get']), calls);
+  ok('word tags survive .lrc export', L.toLRC().includes('<00:01.00>zig '), L.toLRC().slice(0,120));
+  ok('they are not autosaved as the user\'s own work', !L.lyr.edited && L.saveSync()===false);
+
+  reset(); searched=[late,record(2,{artistName:'Someone Else'}),record(3,{duration:DUR+9}),record(4)];
+  await L.fetchFromLRCLIB();
+  ok('a misfit falls back to another record of the song',
+     L.lyr.lines[0].words?.length===6 && near(L.lyr.lines[0].words[0].time,1,0.05), status());
+
+  reset(); exact=record(1,{hasWordSync:false,lyricsfile:undefined}); searched=[record(4)];
+  await L.fetchFromLRCLIB();
+  ok('a record without word timings looks elsewhere too', !!L.lyr.lines[0].words, status());
+
+  reset(); searched=[late,record(2,{artistName:'Someone Else'}),record(3,{duration:DUR+9})];
+  await L.fetchFromLRCLIB();
+  ok('rejected words keep the line times',
+     eq(L.lyr.lines.map(l=>[l.time,l.words]),[[1,null],[9,null]]), JSON.stringify(L.lyr.lines));
+  ok('and the status says why', /Synced lyrics found \(2 lines\).*didn't fit/.test(status()), status());
+  ok('the estimate is still available afterwards', L.estimateWordTimes()===2);
+
+  reset(); exact=record(1,{lyricsfile:'lines: [oops'});
+  await L.fetchFromLRCLIB();
+  ok('a broken lyricsfile falls back to the synced lines',
+     L.lyr.lines.length===2 && /unreadable/.test(status()), status());
+
+  reset(); onSearch=()=>{ L.setLineText(0,'my own words'); }; searched=[record(4)];
+  await L.fetchFromLRCLIB();
+  ok('an edit during the check wins', L.lyr.lines[0].text==='my own words' && L.lyr.lines.length===2,
+     JSON.stringify(L.lyr.lines[0]));
+  ok('and no "checking" status is left behind', !/checking/.test(status()), status());
+
+  reset(); onSearch=()=>L.clearLyrics(); searched=[record(4)];
+  await L.fetchFromLRCLIB();
+  ok('a track change or clear during the check wins', !L.lyr.loaded && !L.lyr.lines.length, status());
+
+  reset(); exact=record(1);
+  { let release; gateOpen=new Promise(r=>release=r);
+    const slow=L.fetchFromLRCLIB();
+    L.ingestLyricsText('[00:02.00]pasted meanwhile','pasted');
+    release(); await slow;
+    ok('a slow fetch never replaces newer lyrics', L.lyr.lines[0].text==='pasted meanwhile', status());
+  }
+
+  reset(); exact=record(1);
+  localStorage.setItem(L.syncKey(),JSON.stringify({v:1,lines:[{t:3,x:'hand made'}]}));
+  onSearch=()=>L.restoreSync(); exact=late; searched=[record(4)];
+  await L.fetchFromLRCLIB();
+  ok('a restored hand-sync wins', L.lyr.lines[0].text==='hand made' && L.lyr.lines.length===1,
+     JSON.stringify(L.lyr.lines));
+  L.discardSync();
+
+  reset();
+  await L.applyRecord(late);
+  ok('a picked record that does not fit still gives its word times, unshifted',
+     near(L.lyr.lines[0].words?.[0].time,1.5,0.05) && !calls.length, JSON.stringify(L.lyr.lines[0]));
+  ok('and the status warns about the misfit',
+     /^Word-synced lyrics loaded \(8 lines\).*didn't fit/.test(status()) &&
+     document.getElementById('lyrStatus').classList.contains('warn'), status());
+  reset();
+  await L.applyRecord(record(5,{lyricsfile:lyricsfile([[[2,'zig '],[3,'mop']]])}));
+  ok('a picked record with too few words to check gives them too',
+     L.lyr.lines[0].words?.length===2 && /loaded.*too few/.test(status()), status());
+  reset();
+  await L.applyRecord(record(6,{lyricsfile:'lines: [oops'}));
+  ok('a picked broken lyricsfile falls back to the line times',
+     L.lyr.lines.length===2 && !L.lyr.lines[0].words && /unreadable/.test(status()), status());
+  reset();
+  duration=NaN; state.hasTrack=false;
+  await L.applyRecord(late);
+  ok('with no track loaded the words are used, marked unverified',
+     !!L.lyr.lines[0].words && /unverified/.test(status()), status());
+  duration=DUR; state.hasTrack=true;
+
+  group('lyrics — search results');
+  reset();
+  const list=[
+    record(10,{trackName:'long',duration:DUR+60}),
+    record(11,{trackName:'plain',syncedLyrics:null,hasWordSync:false,lyricsfile:null}),
+    record(12,{trackName:'lines only',hasWordSync:false,lyricsfile:null}),
+    record(13,{trackName:'<img src=x onerror=alert(1)>',albumName:'"><b>y</b>',lyricsfile:sung(0.5)}),
+    record(14,{trackName:'words'})
+  ];
+  ok('order: matching length, then word sync, synced, plain; ties keep theirs',
+     eq(L.rankResults(list,DUR).map(r=>r.id),[13,14,12,11,10]), L.rankResults(list,DUR).map(r=>r.id));
+  ok('without a track only the kind of timing counts',
+     eq(L.rankResults(list,0).map(r=>r.id),[10,13,14,12,11]), L.rankResults(list,0).map(r=>r.id));
+  const checked=L.renderModalResults(list);
+  const box=document.getElementById('lyrModalResults');
+  const rows=()=>[...box.querySelectorAll('.modal-result')];
+  const badge=i=>rows()[i].querySelector('.mr-badge');
+  ok('three badge kinds', eq(rows().map((r,i)=>badge(i).className.split(' ')[1]),
+     ['word','word','synced','plain','word']));
+  ok('record text is escaped, never markup',
+     !box.querySelector('img,b') && rows()[0].querySelector('.mr-title').textContent.startsWith('<img'));
+  const order=rows();
+  await checked;
+  ok('a word record that fits is ticked', /✓/.test(badge(1).textContent), badge(1).textContent);
+  ok('a misfit says so, with a reason',
+     badge(0).classList.contains('off') && /· off/.test(badge(0).textContent) && /line up/.test(badge(0).title),
+     badge(0).outerHTML);
+  ok('a record of another length is not checked', badge(4).textContent==='Word sync', badge(4).textContent);
+  const chip=rows()[4].querySelector('.mr-dur');
+  ok('its duration is flagged, in words as well as colour',
+     chip.classList.contains('off') && chip.title===`Your track is ${U.fmtTime(DUR)}` &&
+     chip.textContent.includes('Your track is'), chip.outerHTML);
+  ok('badges change in place, rows never move', rows().every((r,i)=>r===order[i]));
+  const again=L.renderModalResults(list);
+  L.closeLyricsModal();
+  await again;
+  ok('closing the modal stops the check', badge(1).textContent==='Word sync', badge(1).textContent);
+  box.innerHTML='';
+
+  L.clearLyrics();
+  window.fetch=realFetch;
+  delete audio.duration;
+  Object.assign(state,keep);
+}
+
+group('Dynamic Director');
+{
+  const {analyse,shot,motionAt}=await import('../js/audio/director.js');
+  const samples=new Float32Array(12000);
+  const track={sampleRate:1000,duration:12,numberOfChannels:1,getChannelData:()=>samples};
+  ok('silence creates no false drop',analyse(track).cuts.length===0);
+  samples.fill(.1);
+  ok('steady level creates no false drop',analyse(track).cuts.length===0);
+  samples.fill(.8,6000);
+  const plan=analyse(track);
+  ok('a sustained jump creates one cue',plan.cuts.length===1 && Math.abs(plan.cuts[0]-6)<.6);
+  const cut=plan.cuts[0];
+  ok('strong section change has a burst',plan.hits.includes(cut));
+  ok('shards leave and return',motionAt(plan.hits,cut).burst===0 &&
+    motionAt(plan.hits,cut+.48).burst>.99 && motionAt(plan.hits,cut+2.3).burst===0);
+  const phase=motionAt(plan.hits,cut+.75);
+  motionAt(plan.hits,cut+4);
+  ok('seeking restores the burst phase',motionAt(plan.hits,cut+.75).burst===phase.burst);
+  ok('tunnel never reverses after a boost',motionAt(plan.hits,cut+2).travel>phase.travel);
+  ok('build precedes impact',shot(plan,cut-1).build>0 && shot(plan,cut).impact===1);
+  ok('intro and outro pull back',shot(plan,0).scale<shot(plan,3).scale &&
+    shot(plan,12).scale<shot(plan,9).scale);
+}
+{
+  const {presets,validCuts,activeCut}=await import('../js/edit/looks.js');
+  const {artAnimations,artLyrics}=await import('../js/render/art.js');
+  for(const anim of artAnimations){
+    const preset=[...presets.values()].find(p=>p.lyrAnim===anim);
+    ok(anim+' is selectable and has a preset',!!LYRIC_ANIMS[anim] && !!preset);
+    const canvas=document.createElement('canvas');
+    canvas.width=1080;canvas.height=1920;
+    const c=canvas.getContext('2d');
+    const disp={active:'Kým spí dážď',lineStart:1,t:2.2,words:[
+      {time:1,text:'Kým '},{time:1.5,text:'spí '},{time:2,text:'dážď'}]};
+    artLyrics(c,anim,disp,LYRIC_FONTS[preset.lyrFont],1.2,'#ff9944',1370,t=>t.toUpperCase(),true);
+    ok(anim+' draws timed lyrics',c.getImageData(80,1000,920,650).data.some(v=>v>100));
+  }
+  const cuts=validCuts([null,{time:0,name:'Crystal'},{time:2,name:'Shatter'},
+    {time:2,name:'Crystal'},{time:3,name:'unknown'},{time:4,name:'Crystal'},
+    {time:5,name:'Shatter'}],5);
+  ok('invalid and duplicate cuts are ignored',cuts.length===2);
+  const {transitionAt}=await import('../js/render/transitions.js');
+  ok('legacy cuts stay hard',transitionAt(cuts,2,state)===null);
+  const moves=validCuts([{time:1,name:'Infinity Tunnel',transition:'auto'},
+    {time:2,name:'Shatter',transition:'auto'},{time:2.6,name:'Crystal',transition:'roll'},
+    {time:4,name:'Studio',transition:'bad'}],5);
+  const base=presets.get('Particle Galaxy');
+  ok('auto dives into a tunnel',transitionAt(moves,1,base)?.kind==='dive');
+  ok('fracture centred on the hit',transitionAt(moves,2,base)?.kind==='split' &&
+    transitionAt(moves,2,base).p===.5);
+  ok('explicit choice overrides auto',transitionAt(moves,2.6,base)?.kind==='roll');
+  ok('unknown transitions fall back to hard cuts',transitionAt(moves,4,base)===null);
+  ok('short adjacent transitions share time',transitionAt(moves,2.29,base).p>.99 &&
+    transitionAt(moves,2.31,base).p<.01);
+  ok('seeking restores both sides',transitionAt(moves,1.9,base).from.mode==='tunnel' &&
+    transitionAt(moves,2.1,base).to.mode==='shatter');
+  ok('base style before first cut',!activeCut(cuts,1.99));
+  ok('cuts include their start',activeCut(cuts,2)?.name==='Shatter');
+  ok('seeking backward restores previous scene',activeCut(cuts,4)?.name==='Crystal' &&
+    activeCut(cuts,3.99)?.name==='Shatter');
+  ok('preset fields exist in render state',[...presets.values()].every(patch=>
+    Object.keys(patch).every(key=>key in state)));
+}
+/* ------------------------------------------------------ previews, library */
+{
+  const {presets,looks,validCuts,validStyle,captureCurrentStyle,cutStyle,STYLE_KEYS,sequence}=await import('../js/edit/looks.js');
+  const V=await import('../js/render/preview.js');
+  const R=await import('../js/render/render.js');
+  const {clock:CK,mulberry32}=await import('../js/core/clock.js');
+  const {dyn}=await import('../js/audio/beat.js');
+  const {graph}=await import('../js/audio/audio.js');
+  const {spawnBurst}=await import('../js/render/particles.js');
+  const keep={...state}, keepCustom={...THEMES.custom}, keepSequence={...sequence};
+  const surface=(w=135,h=240)=>{
+    const c=document.createElement('canvas');
+    c.width=w; c.height=h;
+    c.getContext('2d',{willReadFrequently:true});
+    return c;
+  };
+  // One read per canvas where two are compared: after a few, Chromium moves it
+  // from the GPU to the CPU, whose antialiasing differs.
+  const pixels=c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+  // A GPU layer in between may round a channel differently by a step or two.
+  const differing=(a,b)=>{ let n=0; for(let i=0;i<a.length;i++) if(Math.abs(a[i]-b[i])>6) n++; return n; };
+  const scene=(style,options)=>{ const c=surface(); V.renderScene(c,style,options); return pixels(c); };
+  const own={...captureCurrentStyle(),...presets.get('Studio'),typeSource:'artist',shakeIntensity:20,
+    mode:'orbit',theme:'custom',customAccents:['#ff0000','#ff0000','#ff0000'],customBgColor:'#300000'};
+  const broken=()=>({active:'x',t:1,lineStart:0,get words(){ throw Error('drawing failed'); }});
+  const bursting={...presets.get('Pulse'),lyrAnim:'satellite'};
+  const throws=fn=>{ try{ fn(); return null; }catch(e){ return e.message; } };
+  // state holds images and files, which are compared by identity.
+  const snapshot=()=>[{...state},{...CK},{...dyn},{...THEMES.custom},
+    {i:L.lyr.lastIdx,a:L.lyr.animStart,g:document.documentElement.style.getPropertyValue('--glow')}];
+  const same=(a,b)=>a.every((part,i)=>Object.keys({...part,...b[i]}).every(k=>Object.is(part[k],b[i][k])));
+
+  group('previews — the real renderer on small canvases');
+  Object.assign(dyn,{flash:.3,pulse:.2,rotA:1.5,shakeAmp:.4});
+  const before=snapshot();
+  for(const name of ['Pulse','Rough Print','Studio','Crystal']){
+    const first=scene(presets.get(name),{time:.7});
+    scene(own,{time:2}); scene(presets.get('Ember'),{time:.1});
+    Object.assign(dyn,{pulse:1,rotA:9});
+    const again=scene(presets.get(name),{time:.7});
+    Object.assign(dyn,before[2]);
+    ok(name+' depends on style and time only',differing(first,again)===0,differing(first,again));
+    ok(name+' moves',differing(first,scene(presets.get(name),{time:1.1}))>100);
+  }
+  for(const mode of MODES){
+    const lit=scene({...presets.get('Studio'),mode,visualiser:true,card:false},{time:.4,disp:null});
+    const empty=scene({...presets.get('Studio'),mode,visualiser:false,card:false},{time:.4,disp:null});
+    ok(mode+' shows in a preview',differing(lit,empty)>300,differing(lit,empty));
+  }
+  const plainStage={...presets.get('Studio'),visualiser:false,card:false,flash:false};
+  const empty=scene(plainStage,{disp:null});
+  for(const lyrAnim of Object.keys(LYRIC_ANIMS)){
+    const at=time=>scene({...plainStage,lyrAnim},{time});
+    const a=at(0), b=at(.55);
+    ok(lyrAnim+' shows in a preview',differing(a,empty)>150,differing(a,empty));
+    // These two animate the start of a line, or nothing at all.
+    if(lyrAnim!=='none' && lyrAnim!=='stills')
+      ok(lyrAnim+' follows the words',differing(a,b)>40,differing(a,b));
+  }
+  {
+    const crop=surface(200,100), full=surface(400,Math.round(400*16/9));
+    V.renderScene(crop,presets.get('Afterglow'),{crop:{x:0,y:1200,w:1080,h:540}});
+    ok('a crop fills its canvas',pixels(crop).every((v,i)=>i%4!==3 || v===255));
+    V.renderScene(full,presets.get('Afterglow'));
+    ok('any canvas size works',pixels(full).some(v=>v>150));
+  }
+  ok('previews leave state, clock and dynamics alone',same(before,snapshot()));
+  let error=throws(()=>scene(bursting,{disp:broken()}));
+  ok('also when the drawing throws',error==='drawing failed' && same(before,snapshot()),error);
+  error=throws(()=>V.renderTransition(surface(),'dive',bursting,{...own,lyrAnim:'satellite'},.4,{disp:broken()}));
+  ok('and inside a transition',error==='drawing failed' && same(before,snapshot()),error);
+  ok('the next preview is unharmed',differing(scene(presets.get('Pulse'),{time:.7}),
+    (scene(own),scene(presets.get('Pulse'),{time:.7})))===0);
+  CK.offline=true;
+  const untouched=surface();
+  ok('nothing is drawn during an export',!V.renderScene(untouched,own) && !V.renderLive(untouched,own) &&
+    !V.renderTransition(untouched,'dive',own,own,.5) && !V.tickLive(1) && pixels(untouched).every(v=>!v));
+  CK.offline=false;
+
+  group('previews — sample lyrics');
+  {
+    const {lyr,ingestLyricsText,clearLyrics}=L;
+    clearLyrics();
+    const d=V.sampleDisplay(.3);
+    ok('has a line of its own before lyrics are loaded',d.active && d.prev && d.next && !d.plain);
+    ok('words rejoin to the line',d.words.map(w=>w.text).join('')===d.active);
+    ok('words are evenly spaced',d.words.every((w,i)=>near(w.time-d.lineStart,i*(d.words[1].time-d.words[0].time))));
+    const {t}=V.sampleDisplay(0), period=d.lineEnd-d.lineStart;
+    ok('it loops',near(V.sampleDisplay(period).t,t) && near(V.sampleDisplay(-period).t,t));
+    ingestLyricsText('[00:01.00]Oh\n[00:02.00]A line that is far too long to be of any use as a sample\n[00:05.00]Pomaly zmyje dážď\n[00:08.00]Koniec','t');
+    const mine=V.sampleDisplay();
+    ok('prefers a short line of the song',mine.active==='Pomaly zmyje dážď' && mine.next==='Koniec',mine.active);
+    clearLyrics();
+  }
+
+  group('previews — custom colours and transitions');
+  {
+    const red=d=>{ let r=0,o=0; for(let i=0;i<d.length;i+=4){ if(d[i]>90 && d[i+1]<40) r++; if(d[i+2]>90 && d[i]<60) o++; } return {r,o}; };
+    const blue={...own,customAccents:['#0000ff','#0000ff','#0000ff'],customBgColor:'#000030'};
+    const a=red(scene(own)), b=red(scene(blue)), again=red(scene(own));
+    ok('a style brings its own custom colours',a.r>100 && !a.o && b.o>100 && !b.r && eq(a,again),JSON.stringify([a,b,again]));
+    ok('which stay out of the theme',eq(THEMES.custom.accents,keepCustom.accents) && THEMES.custom.bg===keepCustom.bg);
+    ok('nor reach a plain preset',!red(scene({...presets.get('Studio'),mode:'orbit'})).r);
+    const mid=surface(); V.renderTransition(mid,'roll',own,blue,.5);
+    const both=red(pixels(mid));
+    ok('a transition shows both sides in their own colours',pixels(mid).some((v,i)=>i%4===0 && v>60) && pixels(mid).some((v,i)=>i%4===2 && v>60),JSON.stringify(both));
+    // The incoming side names no colours, so it gets the user's, not the red ones.
+    Object.assign(state,{customAccents:blue.customAccents,customBgColor:blue.customBgColor});
+    Object.assign(THEMES.custom,{accents:blue.customAccents,bg:blue.customBgColor});
+    const late=surface();
+    V.renderTransition(late,'roll',own,{...presets.get('Studio'),mode:'orbit',theme:'custom'},.93);
+    const side=red(pixels(late));
+    ok('custom colours stay on their side',side.o>100 && !side.r,JSON.stringify(side));
+    Object.assign(THEMES.custom,keepCustom); Object.assign(state,keep);
+    const from=presets.get('Crystal'), to=presets.get('Pulse');
+    for(const kind of ['dive','split','roll','cut']){
+      const move=p=>{ const c=surface(); ok(kind+' draws at '+p,V.renderTransition(c,kind,from,to,p,{time:.6})); return pixels(c); };
+      const start=scene(from,{time:.6}), end=scene(to,{time:.6});
+      ok(kind+' starts and ends on the two styles',!differing(move(0),start) && !differing(move(1),end));
+      const half=move(.45);
+      ok(kind+(kind==='cut'?' has nothing in between':' blends in between'),
+        kind==='cut' ? !differing(half,start) : differing(half,start)>500 && differing(half,end)>500);
+    }
+    ok('auto has one rule',V.resolveTransition('auto',from,to)==='split' &&
+      V.resolveTransition('auto',to,presets.get('Black Hole'))==='dive' &&
+      V.resolveTransition('auto',to,presets.get('Studio'))==='roll' && V.resolveTransition('cut',from,to)==='cut');
+  }
+
+  group('previews — the stage carries on undisturbed');
+  {
+    // Drive the stage through a fixed sequence, once alone and once with
+    // previews drawn between its frames. Any shared leftover — trails, wave
+    // history, held spectrum, particles, noise, beat history — shows up.
+    const real={analyser:graph.analyser,beatAnalyser:graph.beatAnalyser,freqData:graph.freqData,
+      timeData:graph.timeData,beatFreq:graph.beatFreq};
+    const paused=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'paused');
+    let step=0, playing=true;
+    const node={
+      getByteFrequencyData(a){ for(let i=0;i<a.length;i++) a[i]=step%6===0?230:60+50*Math.sin(i/9+step); },
+      getByteTimeDomainData(a){ for(let i=0;i<a.length;i++) a[i]=128+90*Math.sin(i/40+step); }
+    };
+    Object.assign(graph,{analyser:node,beatAnalyser:node,freqData:new Uint8Array(1024),
+      timeData:new Uint8Array(2048),beatFreq:new Uint8Array(512)});
+    Object.defineProperty(audio,'paused',{configurable:true,get:()=>!playing});
+    Object.assign(state,presets.get('Pulse'),{hasTrack:true,audioFile:null,lyrics:true,mode:'wave',particles:true,
+      shake:true,fxTrails:60,fxGrain:60,fxGlitch:60,safe:false,sensV:100});
+    L.ingestLyricsText('[00:00.00]first line\n[00:01.00]second line','t');
+    const stage=document.getElementById('cv');
+    const live=surface(270,480);
+    const run=between=>{
+      R.resetRenderState();
+      const random=mulberry32(5), frames=[];
+      step=0; between?.();
+      for(step=0;step<14;step++){
+        Object.assign(CK,{offline:true,media:step/12,wall:step*1000/12,step:2,random,analyser:node,beatAnalyser:node});
+        R.renderFrame(CK.wall);
+        CK.offline=false;
+        if(step>=10) frames.push(stage.getContext('2d').getImageData(0,0,1080,1920).data);
+        between?.();
+      }
+      return frames;
+    };
+    const alone=run();
+    const mixed=run(()=>{
+      scene(presets.get('Pulse'),{time:step}); scene(own); V.renderLive(live,{...own,fxTrails:80});
+      V.renderLive(live,presets.get('Rough Print'));
+      throws(()=>scene(bursting,{disp:broken()}));
+      throws(()=>V.renderTransition(surface(),'roll',bursting,own,.3,{disp:broken()}));
+    });
+    ok('every stage frame is the same',alone.every((f,i)=>!differing(f,mixed[i])),alone.map((f,i)=>differing(f,mixed[i])).join());
+
+    /* ---- compare ---- */
+    R.resetRenderState();
+    const a=surface(), b=surface(), style={...presets.get('Pulse'),lyrAnim:'none',fxVignette:0};
+    const steps=[];
+    for(step=0;step<14;step++){
+      clock=step/12;
+      V.tickLive(1000+step*16);
+      const held=snapshot();
+      V.renderLive(a,{...style,fxTrails:90}); V.renderLive(b,{...style,fxTrails:0});
+      steps.push(same(held,snapshot()));
+    }
+    ok('comparing only advances in tickLive',steps.every(Boolean));
+    ok('tickLive hears the beat',dyn.pulse>.2 && dyn.rotA>0,JSON.stringify(dyn));
+    const lit=c=>{ let n=0; const d=pixels(c); for(let i=0;i<d.length;i+=4) if(Math.max(d[i],d[i+1],d[i+2])>70) n++; return n; };
+    ok('trails belong to one canvas',lit(a)>lit(b)*1.15,`${lit(a)} vs ${lit(b)}`);
+    ok('a live view shows the current line',(()=>{ clock=.2; V.tickLive(2000); V.tickLive(2016);
+      V.renderLive(b,plainStage); const one=pixels(b);
+      clock=1.2; V.tickLive(2032); V.renderLive(b,plainStage);
+      return differing(one,pixels(b))>40; })());
+    state.lyrics=false;                              // a line would still be fading in
+    playing=false;
+    graph.analyser={getByteFrequencyData(x){x.fill(0);},getByteTimeDomainData(x){x.fill(128);}};
+    const bars={...presets.get('Studio'),card:false,flash:false,shake:false};
+    for(const [note,reset] of [['',()=>{}],[' it was not drawn in',()=>{
+      // Only what the stage itself drew last is held: Bars.
+      R.resetRenderState(); playing=true; graph.analyser=node; Object.assign(state,bars,{fxTrails:0});
+      R.renderFrame(5000); playing=false; }]]){
+      reset();
+      const sizes=['bars','orbit','silk','type'];
+      const shots=()=>sizes.map(mode=>{ const c=surface(); V.renderLive(c,{...bars,mode}); return pixels(c); });
+      const one=shots();
+      await new Promise(done=>setTimeout(done,150));   // idle motion would show by now
+      const two=shots();
+      ok('pausing holds the picture, also in a mode'+(note||' switched to'),one.every((p,i)=>!differing(p,two[i])),
+        one.map((p,i)=>differing(p,two[i])).join());
+    }
+
+    delete audio.paused;
+    if(paused && Object.hasOwn(audio,'paused')) Object.defineProperty(audio,'paused',paused);
+    Object.assign(graph,real);
+    L.clearLyrics();
+    clock=0;
+    R.resetRenderState();
+    Object.assign(state,keep);
+  }
+
+  group('cuts — scenes with an embedded style');
+  {
+    const legacy=[{time:1,name:'Crystal',transition:'roll'},{time:2,name:'Shatter'}];
+    ok('built-in cuts keep their exact shape',JSON.stringify(validCuts(legacy,9))===
+      '[{"time":1,"name":"Crystal","transition":"roll"},{"time":2,"name":"Shatter","transition":"cut"}]');
+    const mine={time:3,name:'Môj štýl',transition:'dive',style:own};
+    const [cut]=validCuts(JSON.parse(JSON.stringify([mine])),9);
+    ok('a user style survives storage',eq(Object.keys(cut),['time','name','transition','style']) && eq(cut.style,validStyle(own)));
+    ok('and is the scene\'s look',cutStyle(cut)===cut.style && cutStyle(legacy[0])===presets.get('Crystal'));
+    const {mode,...partial}=own;
+    const bad=[{...mine,style:partial},{...mine,style:{...own,lyrSize:900}},{...mine,style:{...own,customAccents:['red']}},
+      {...mine,style:'x'},{...mine,name:''},{...mine,name:'x'.repeat(41)},{...mine,name:7},{time:3,name:'Môj štýl'}];
+    ok('anything incomplete or out of range is dropped',bad.every(c=>validCuts([c],9).length===0),
+      bad.map(c=>validCuts([c],9).length).join());
+    const clean=validStyle({...own,audioFile:'x',evil:1});
+    ok('unknown settings are stripped',eq(Object.keys(clean),STYLE_KEYS));
+    ok('a style is a copy',clean.customAccents!==own.customAccents &&
+      captureCurrentStyle().customAccents!==state.customAccents);
+    ok('the current look is a valid style',!!validStyle(captureCurrentStyle()));
+
+    // Through the real frame path: base → user style → built-in.
+    const file={}, at=time=>{ clock=time; R.renderFrame(performance.now());
+      const {data}=document.getElementById('cv').getContext('2d').getImageData(20,900,1,1); return [...data.slice(0,3)]; };
+    Object.assign(state,{...presets.get('Studio'),hasTrack:false,audioFile:file,lyrics:false,safe:false,
+      theme:'custom',mode:'orbit',flash:false,particles:false,director:false,artBg:false,customBg:false,videoBg:false});
+    THEMES.custom.bg='#003000'; state.customBgColor='#003000';
+    Object.assign(sequence,{file,cuts:validCuts([
+      {time:2,name:'Mine',transition:'roll',style:{...own,flash:false,particles:false,fxVignette:0}},
+      {time:4,name:'Studio',transition:'roll'}],9)});
+    const now=performance.now;
+    performance.now=()=>1000;                        // an unplayed track idles on this
+    const base=at(.5), into=at(1.8), user=at(3), out=at(4.2), after=at(5);
+    performance.now=now;
+    ok('the base keeps its own custom colours',base[1]>30 && base[0]<20 && into[1]>0 && into[0]>0,JSON.stringify([base,into]));
+    ok('the user scene has the embedded ones',user[0]>30 && user[1]<20,JSON.stringify(user));
+    ok('the built-in after it has neither',Math.abs(after[0]-after[1])<8 && after[0]<40 && out[0]<user[0],JSON.stringify([out,after]));
+    ok('the base is untouched afterwards',state.customBgColor==='#003000' && THEMES.custom.bg==='#003000' && state.typeSource===keep.typeSource);
+    clock=0;
+    Object.assign(sequence,keepSequence);
+    Object.assign(state,keep);
+    Object.assign(THEMES.custom,keepCustom);
+  }
+
+  group('library — favourites and own presets');
+  {
+    const KEY='vb.library.v1', stored=localStorage.getItem(KEY);
+    const good={id:'user:a',name:'Mine',style:own};
+    let copy=0;
+    // A module is evaluated once per URL, so a query gives a fresh page load.
+    const fresh=data=>{
+      if(data===undefined) localStorage.removeItem(KEY);
+      else localStorage.setItem(KEY,typeof data==='string'?data:JSON.stringify(data));
+      return import('../js/edit/library.js?test='+copy++);
+    };
+    const saved=()=>JSON.parse(localStorage.getItem(KEY));
+    try{
+      for(const bad of ['{{{','null','7','[]','{"presets":5,"favorites":{}}'])
+        ok('malformed storage reads as empty: '+bad,await fresh(bad).then(({library})=>!library.presets.length && !library.favorites.length));
+      let M=await fresh({favorites:['builtin:Crystal','builtin:Gone','user:a','user:b',null,'user:a'],
+        presets:[null,{...good,id:'user:b',style:{mode:'bars'}},good,good,{...good,id:'user:c',name:' '}]});
+      ok('invalid entries are skipped, the rest kept',eq(M.library.presets.map(p=>p.id),['user:a']) &&
+        eq(M.library.favorites,['builtin:Crystal','user:a']),JSON.stringify(M.library.favorites));
+
+      M=await fresh();
+      let calls=0;
+      const stop=M.onLibraryChange(()=>calls++);
+      ok('favourites toggle and persist',M.toggleFavorite('builtin:Silk') && M.isFavorite('builtin:Silk') &&
+        eq(saved().favorites,['builtin:Silk']) && !M.toggleFavorite('builtin:Silk') && !M.isFavorite('builtin:Silk'));
+      ok('an unknown id is never a favourite',!M.toggleFavorite('user:nope') && calls===2,calls);
+      const names=['  Neon rain ','neon RAIN','crystal','',null,'x'.repeat(50),'x'.repeat(40)].map(n=>M.addPreset(n,own).name);
+      ok('names are trimmed, limited and unique',eq(names,['Neon rain','neon RAIN 2','crystal 2','My style','My style 2',
+        'x'.repeat(40),'x'.repeat(38)+' 2']),JSON.stringify(names));
+      const [first,second]=M.library.presets;
+      ok('a preset is a copy of the style',first.style!==own && eq(first.style,validStyle(own)) &&
+        M.getStyle(first.id)!==first.style && eq(M.getStyle('builtin:Silk'),presets.get('Silk')) && M.getStyle('user:nope')===null);
+      ok('renaming keeps names unique',M.renamePreset(second.id,'Neon Rain').name==='Neon Rain 2' &&
+        M.renamePreset(first.id,'NEON RAIN').name==='NEON RAIN' && M.renamePreset('user:nope','x')===null);
+      M.updatePreset(first.id,{...own,lyrSize:77});
+      ok('updating replaces the style',saved().presets[0].style.lyrSize===77);
+      ok('an invalid style is refused',/invalid/.test(throws(()=>M.addPreset('x',{mode:'bars'}))) &&
+        /invalid/.test(throws(()=>M.updatePreset(first.id,{}))) && M.library.presets.length===7);
+      M.toggleFavorite(second.id); M.toggleFavorite('builtin:Silk');
+      const was=JSON.stringify(M.library);
+      const removed=M.removePreset(second.id);
+      ok('removing drops the favourite too',!M.isFavorite(second.id) && M.library.presets.length===6 && M.getStyle(second.id)===null);
+      M.restorePreset(removed);
+      ok('and can be undone in place',JSON.stringify(M.library)===was);
+      ok('a reload brings everything back',eq((await import('../js/edit/library.js?test='+copy++)).library.presets,M.library.presets));
+      while(M.library.presets.length<60) M.addPreset('Many',own);
+      ok('the limit is explained',/60 presets/.test(throws(()=>M.addPreset('One more',own))));
+
+      localStorage.setItem(KEY,JSON.stringify({favorites:['builtin:Pulse'],presets:[good]}));
+      calls=0;
+      window.dispatchEvent(new StorageEvent('storage',{key:KEY}));
+      ok('other tabs are followed',calls===1 && M.isFavorite('builtin:Pulse') && M.library.presets.length===1);
+      window.dispatchEvent(new StorageEvent('storage',{key:'other'}));
+      stop(); M.toggleFavorite('builtin:Silk');
+      ok('listeners hear only library changes, until removed',calls===1,calls);
+
+      const set=Storage.prototype.setItem;
+      Storage.prototype.setItem=()=>{ throw Error('full'); };
+      try{
+        ok('works without storage',!!M.addPreset('Unsaved',own) && M.library.presets.length===2 && M.library.persistent===false);
+      }finally{ Storage.prototype.setItem=set; }
+      M.toggleFavorite('builtin:Silk');
+      ok('and saves once it can',M.library.persistent && saved().presets.length===2);
+    }finally{   // this may be the user's own library
+      if(stored===null) localStorage.removeItem(KEY); else localStorage.setItem(KEY,stored);
+    }
+  }
+  Object.assign(state,keep);
+}
+/* ------------------------------------------------- sections, proposals */
+{
+  const S=await import('../js/audio/structure.js');
+  const {propose}=await import('../js/edit/arrange.js');
+  const {analyse,prepareDirector}=await import('../js/audio/director.js');
+  const {validCuts,validStyle,presets,activeCut,sequence}=await import('../js/edit/looks.js');
+
+  // Songs with a known layout: [seconds, chords, pad, drums, bass, lead], 120 bpm.
+  const RATE=12000;
+  const Am=[57,60,64],F=[53,57,60],C=[60,64,67],G=[55,59,62],Dm=[50,57,62],Bb=[58,62,65],E=[52,56,59];
+  const part={
+    intro:[12,[Am,F],.03,0,0,0], verse:[24,[Am,F,C,G],.04,.35,.1,0], chorus:[16,[F,G,Dm,Am],.07,.8,.25,.15],
+    bridge:[16,[Bb,Dm,E,E],.06,.15,0,0], outro:[12,[Am,F],.025,0,0,0],
+    calm:[20,[Am,F],.03,0,0,0], loud:[24,[Am,Am,F,G],.08,1,.4,.2]};
+  const track=data=>({sampleRate:RATE,duration:data.length/RATE,numberOfChannels:1,getChannelData:()=>data});
+  function song(...names){
+    const parts=names.map(n=>part[n]??n), data=new Float32Array(RATE*parts.reduce((n,p)=>n+p[0],0));
+    const hz=m=>440*2**((m-69)/12)*2*Math.PI;
+    const add=(t,len,fn)=>{ const from=Math.round(t*RATE), n=Math.min(data.length-from,Math.round(len*RATE));
+      for(let i=0;i<n;i++) data[from+i]+=fn(i/RATE); };
+    let at=0;
+    for(const [length,chords,pad,drums,bass,lead] of parts){
+      for(let t=0;t<length;t+=2){
+        const chord=chords[t/2%chords.length];
+        for(const note of chord) for(const h of [1,2]){
+          const w=hz(note)*h;
+          add(at+t,2,x=>pad/h*Math.sin(w*x)*Math.min(1,x*20,(2-x)*20));
+        }
+        for(let k=0;k<4;k++){
+          const beat=at+t+k/2, low=hz(chord[0]-24), high=hz(chord[k%3]+12);
+          if(bass) add(beat,.5,x=>bass*Math.sin(low*x)*Math.exp(-2*x));
+          if(lead) add(beat,.45,x=>lead*Math.sin(high*x+2*Math.sin(high*x))*Math.exp(-3*x));
+          if(!drums) continue;
+          add(beat,.2,x=>drums*.8*Math.sin(314*x+25*(1-Math.exp(-30*x)))*Math.exp(-18*x));
+          if(k%2) add(beat,.15,x=>drums*.35*(2*rnd()-1)*Math.exp(-25*x));
+        }
+      }
+      at+=length;
+    }
+    return track(data);
+  }
+  const text=(start,step,lines)=>lines.map((line,i)=>({time:start+i*step,end:start+(i+1)*step-.3,text:line,words:null}));
+  const first=['Walking down the river road','Every window has a light','Nobody will ask my name','All the signals look the same','Counting coins beside the door'];
+  const second=['Morning paper in the rain','Someone left a suitcase here','Telephones are out of tune','Half the city sleeps till noon','Letters I will never send'];
+  const hook=['Hold me closer than summer','Never let the music end','Hold me closer than the sky','Never let it end'];
+  const kinds=r=>r.map(s=>s.kind).join(' ');
+  const starts=(r,...times)=>r.length===times.length+1 && times.every((t,i)=>near(r[i+1].start,t,1));
+  const show=r=>r.map(s=>s.start.toFixed(1)+' '+s.label+' '+s.power.toFixed(2)).join(', ');
+  const tiles=(r,duration)=>r[0].start===0 && r.at(-1).end===duration && r.every((s,i)=>s.end>s.start &&
+    (!i || s.start===r[i-1].end) && s.power>=0 && s.power<=1 && s.label);
+
+  group('structure — sections of known songs');
+  const buffer=song('intro','verse','chorus','verse','chorus','outro');
+  const pop=S.extractFeatures(buffer), bare=S.labelSections(pop);
+  ok('finds the boundaries',starts(bare,12,36,52,76,92),show(bare));
+  ok('names them without lyrics',kinds(bare)==='intro verse chorus verse chorus outro',show(bare));
+  ok('sections tile the song',tiles(bare,104) && bare.every(s=>s.vocal===null),show(bare));
+  ok('repeats share a group',bare[1].group===bare[3].group && bare[2].group===bare[4].group && bare[1].group!==bare[2].group);
+  ok('only repeated kinds are numbered',eq(bare.map(s=>s.label),['Intro','Verse 1','Chorus 1','Verse 2','Chorus 2','Outro']));
+  ok('power follows the arrangement',bare[0].power<bare[1].power && bare[1].power<bare[2].power);
+  ok('hears the tempo',near(pop.bpm,120,2),pop.bpm);
+
+  const lines=[...text(12.5,4.6,first),...text(36,4,hook),...text(52.5,4.6,second),...text(76,4,hook)];
+  const sung=S.labelSections(pop,lines);
+  ok('lyrics agree with the audio',kinds(sung)===kinds(bare) && starts(sung,12,36,52,76,92),show(sung));
+  ok('and say where the singing is',sung[0].vocal===0 && sung[2].vocal>.8 && sung[5].vocal===0,sung.map(s=>s.vocal).join());
+  const wordless=S.labelSections(pop,lines.filter(l=>l.time<36 || l.time>52));
+  ok('other lyrics relabel the same audio',wordless[2].kind!=='chorus' && wordless[2].vocal<.2,show(wordless));
+  ok('labelling has no memory',eq(S.labelSections(pop,lines),sung) && eq(S.labelSections(pop),bare));
+  // Lines straddling every boundary, some ahead of it and some after.
+  const across=[...text(10.9,4.4,first),...text(35.1,3.7,hook),...text(50.4,4.6,second),...text(75.2,4.4,hook)];
+  const whole=S.labelSections(pop,across);
+  ok('no sung line is cut in half',whole.length>3 && whole.slice(1).every(s=>across.every(l=>s.start<=l.time || s.start>=l.end)),show(whole));
+  // The singer enters ahead of the bar, and no line has an end of its own.
+  const open=lines.map((l,i,all)=>({...l,end:all[i+1]?.time??l.time+8}));
+  ok('a line without an end is no obstacle',starts(S.labelSections(pop,open),12,36,52,76,92),show(S.labelSections(pop,open)));
+
+  const loop=S.extractFeatures(song([120,[Am,F,C,G],.04,.35,.1,0]));
+  const rap=S.labelSections(loop,[...text(8,4.6,first),...text(32,4,hook),...text(50,4.6,second),...text(74,4,hook)]);
+  ok('one loop is one section',S.labelSections(loop).length===1,show(S.labelSections(loop)));
+  ok('until repeated words tell a chorus',rap.filter(s=>s.kind==='chorus').length===2 && starts(rap.slice(0,3),8,32),show(rap));
+  const club=S.labelSections(S.extractFeatures(song('calm','loud','calm')));
+  ok('a leap out of a calm stretch is a drop',kinds(club)==='intro drop outro' && starts(club,20,44),show(club));
+  const eight=S.labelSections(S.extractFeatures(song('verse','chorus','verse','chorus','bridge','chorus')));
+  ok('a bridge is not a verse',kinds(eight)==='verse chorus verse chorus bridge chorus',show(eight));
+  const silence=S.labelSections(S.extractFeatures(track(new Float32Array(RATE*60))));
+  const tone=S.extractFeatures(track(Float32Array.from({length:RATE*60},(_,i)=>.3*Math.sin(i*.2))));
+  const short=S.labelSections(S.extractFeatures(song([6,[Am],.03,0,0,0],[6,[F],.08,1,.4,.2])));
+  for(const [what,r,length] of [['silence',silence,60],['a steady tone',S.labelSections(tone),60],['a short clip',short,12]])
+    ok(what+' gets no invented parts',r.length<=2 && tiles(r,length) && !/chorus|drop/.test(kinds(r)),show(r));
+  ok('nor a tempo',tone.bpm===null,tone.bpm);
+
+  group('structure — per file');
+  {
+    const wav=b=>{
+      const data=b.getChannelData(0), v=new DataView(new ArrayBuffer(44+data.length*2));
+      const word=(at,s)=>[...s].forEach((c,i)=>v.setUint8(at+i,c.charCodeAt(0)));
+      word(0,'RIFF'); v.setUint32(4,36+data.length*2,true); word(8,'WAVEfmt '); v.setUint32(16,16,true);
+      v.setUint16(20,1,true); v.setUint16(22,1,true); v.setUint32(24,RATE,true); v.setUint32(28,RATE*2,true);
+      v.setUint16(32,2,true); v.setUint16(34,16,true); word(36,'data'); v.setUint32(40,data.length*2,true);
+      data.forEach((x,i)=>v.setInt16(44+i*2,Math.max(-1,Math.min(1,x*.5))*32767,true));
+      return new File([v],'t.wav');
+    };
+    const one=wav(buffer), two=wav(song('calm','loud','calm'));
+    const proto=BaseAudioContext.prototype, decode=proto.decodeAudioData;
+    let decodes=0;
+    proto.decodeAudioData=function(...args){ decodes++; return decode.apply(this,args); };
+    try{
+      const [a,b]=await Promise.all([S.prepareStructure(one,lines),S.prepareStructure(two)]);
+      ok('a new file mid-analysis mixes nothing up',a.duration===104 && b.duration===64 && b.sections[1]?.kind==='drop',show(b.sections));
+      decodes=0;
+      const c=await S.prepareStructure(two); await prepareDirector(two);
+      ok('a file is analysed once',decodes===0 && eq(b,c),decodes);
+      const plan=await prepareDirector(one);
+      const d=await S.prepareStructure(one,lines);
+      ok('the director shares the decoded audio',decodes===1,decodes);
+      ok('and is unchanged by it',eq([plan.cuts,plan.hits],(({cuts,hits})=>[cuts,hits])(analyse(await decode.call(new OfflineAudioContext(1,1,12000),await one.arrayBuffer())))));
+      ok('the result has the documented shape',eq(Object.keys(d),['duration','bpm','sections']) &&
+        eq(Object.keys(d.sections[0]),['start','end','kind','label','power','group','vocal']) && kinds(d.sections)===kinds(sung));
+      const bad=new File(['not audio'],'x');
+      let failed=0;
+      for(let i=0;i<2;i++) await S.prepareStructure(bad).catch(()=>failed++);
+      ok('a broken file fails, and only itself',failed===2 && (await S.prepareStructure(two)).sections.length===3);
+      const three=new File([await two.arrayBuffer()],'three.wav'), counting=proto.decodeAudioData;
+      proto.decodeAudioData=()=>Promise.reject(Error('busy'));
+      const refused=await S.prepareStructure(three).then(()=>false,()=>true);
+      proto.decodeAudioData=counting;
+      ok('a passing failure can be retried',refused && eq(await S.prepareStructure(three),b));
+    }finally{ proto.decodeAudioData=decode; }
+  }
+
+  group('Smart Create — three proposals');
+  const plan=analyse(buffer), structure={duration:104,bpm:pop.bpm,sections:sung};
+  const make=(more={})=>propose({plan,structure,lines,...more});
+  const three=make();
+  const lookAt=(p,t)=>activeCut(p.cuts,t)??p.base;
+  const sound=(list,duration)=>list.length===3 && list.every(p=>presets.has(p.base.name) && eq(validStyle(p.base.style),p.base.style) &&
+    eq(validCuts(p.cuts,duration),p.cuts) && p.highlight>=0 && p.highlight<duration &&
+    [p.base,...p.cuts].every(s=>s.style.mode===presets.get(s.name).mode && !THEMES[s.style.theme].dynamic) && p.base.style.lyrAnim!=='depth');
+  ok('three valid proposals',sound(three,104) && new Set(three.map(p=>p.id)).size===3);
+  ok('of the documented shape',three.every(p=>eq(Object.keys(p),['id','name','tagline','base','cuts','highlight']) && p.name && p.tagline));
+  ok('the same input gives the same result',eq(three,make()));
+  for(const round of [0,1,2,3,4,5]){
+    const set=make({round}), seen=t=>new Set(set.map(p=>lookAt(p,t).name)).size;
+    ok('round '+round+' shows three different openings and choruses',sound(set,104) && seen(1)===3 && seen(40)===3 &&
+      new Set(set.map(p=>p.base.style.theme)).size===3 && new Set(set.map(p=>p.base.style.lyrFont)).size===3,
+      set.map(p=>p.base.name+' / '+lookAt(p,40).name).join(', '));
+    ok('and stays with a few looks',set.every(p=>{ const n=new Set([p.base,...p.cuts].map(s=>s.name)).size; return n>=2 && n<=5; }));
+    ok('unlike the round before',!round || set.every((p,i)=>{ const was=make({round:round-1})[i];
+      return was.base.name!==p.base.name && lookAt(was,40).name!==lookAt(p,40).name; }));
+  }
+  for(const p of three){
+    const verse=lookAt(p,20), chorus=lookAt(p,40), again=lookAt(p,80);
+    ok(p.id+': verses and choruses each have their look',chorus.name===again.name && verse.name===lookAt(p,56).name && chorus.name!==verse.name);
+    ok(p.id+': a chorus is never cut in two',sung.filter(s=>s.kind==='chorus').every(s=>
+      !p.cuts.some(c=>c.time>s.start+.1 && c.time<s.end-.1)));
+    const calm=p.base.style, peak=chorus.style, force=s=>s.fxZoom+s.fxTrails+s.fxGlitch+s.fxGrain+(s.shake?s.shakeIntensity:0);
+    ok(p.id+': the chorus hits harder',peak.fxZoom>calm.fxZoom+5 && force(peak)>force(verse.style)+15 && !calm.shake && !calm.particles,
+      [calm,verse.style,peak].map(force).join());
+    ok(p.id+': the last chorus goes furthest',force(again.style)>force(peak));
+    ok(p.id+': cuts keep their distance',p.cuts.every((c,i,all)=>c.time>=9 && c.time<=104-9 &&
+      (!i || c.time-all[i-1].time>={cinematic:9.9,kinetic:5.4,graphic:6.7}[p.id])),
+      p.cuts.map(c=>c.time.toFixed(1)).join());
+    ok(p.id+': listening starts just before a chorus',sung.some(s=>s.kind==='chorus' && s.start>p.highlight && s.start-p.highlight<=6));
+  }
+  {
+    // Two peaks with a short verse between them, closer than some concepts cut.
+    const kinds=[['intro',0],['chorus',17],['verse',29],['drop',36.5],['chorus',44],['verse',58],['chorus',89]];
+    const tight={duration:104,bpm:null,sections:kinds.map(([kind,start],i)=>({start,end:kinds[i+1]?.[1]??104,
+      kind,label:kind,power:kind==='verse'?.5:.8,group:kind==='verse'?1:2,vocal:null}))};
+    ok('neighbouring peaks don\'t swallow what is between them',make({structure:tight}).every(p=>
+      lookAt(p,35).name!==lookAt(p,20).name && lookAt(p,45).name===lookAt(p,20).name),
+      make({structure:tight}).map(p=>p.cuts.map(c=>c.time+' '+c.name).join()).join(' / '));
+  }
+  ok('each has its own pace',three[0].cuts.length<three[1].cuts.length,three.map(p=>p.cuts.length).join());
+  {
+    const laid=list=>({duration:list.at(-1)[1],bpm:120,sections:list.map(([kind,end],i)=>({start:list[i-1]?.[1]??0,
+      end,kind,label:kind,power:kind==='verse'?.5:.8,group:kind==='verse'?1:2,vocal:null}))});
+    const still=duration=>({duration,energy:new Float32Array(duration*8),cuts:[],hits:[]});
+    const by=(structure,more)=>propose({plan:still(structure.duration),structure,lines:[],...more});
+    // Nothing but verse and chorus, four of each, too short for a second camera.
+    const swing=laid(Array.from({length:8},(_,i)=>[i%2?'chorus':'verse',(i+1)*11]));
+    for(const p of by(swing)){
+      const at=swing.sections.map(s=>lookAt(p,s.start+1)), verses=at.filter((_,i)=>!(i%2)), choruses=at.filter((_,i)=>i%2);
+      ok(p.id+': a third look breaks up verse and chorus',new Set([...verses,...choruses].map(c=>c.name)).size>2 &&
+        new Set(choruses.map(c=>c.name)).size===1 && verses[0].name===verses[1].name && verses[2].name!==verses[0].name &&
+        verses[3].name===verses[0].name,at.map(c=>c.name).join());
+    }
+    ok('and the same way every time',eq(by(swing),by(swing)));
+    // A chorus of 90 s, in two halves that look alike, and one of 30 s.
+    const endless=laid([['verse',20],['chorus',65],['chorus',110],['verse',140],['chorus',170],['verse',190]]);
+    for(const p of by(endless)){
+      const inside=(a,b)=>p.cuts.filter(c=>c.time>a+.1 && c.time<b-.1);
+      ok(p.id+': only an overlong chorus gets a second camera',inside(20,110).length===1 && !inside(140,170).length &&
+        inside(20,110)[0].name!==lookAt(p,21).name,p.cuts.map(c=>c.time+' '+c.name).join());
+    }
+    // No chorus found, as in a song that is loud all the way.
+    const flat=laid([['intro',8],['verse',119.5],['outro',150]]);
+    for(const p of by(flat)){
+      const times=[0,...p.cuts.map(c=>c.time),150];
+      ok(p.id+': a verse of two minutes does not stand still',times.every((t,i)=>!i || t-times[i-1]<=56) &&
+        p.cuts.every((c,i)=>c.name!==(p.cuts[i-1]??p.base).name),p.cuts.map(c=>c.time+' '+c.name).join());
+    }
+  }
+  {
+    const timed=(rate,words=5)=>Array.from({length:20},(_,i)=>{ const time=13+i*4;
+      const list=Array.from({length:words},(_,k)=>({time:time+k/rate,text:'word '}));
+      return {time,end:Math.min(time+4,time+words/rate+.4),text:'word '.repeat(words).trim(),words:list}; });
+    const slow=make({lines:timed(1,3)}), fast=make({lines:timed(4.5,12)}), plainLines=make({lines:timed(2.2).map(l=>({...l,words:null}))});
+    const type=s=>[s.style.lyrAnim,s.style.lyrFont,s.style.lyrSize].join();
+    ok('type follows the delivery',three.every((_,i)=>slow[i].base.style.lyrAnim!==fast[i].base.style.lyrAnim &&
+      slow[i].base.style.lyrSize>fast[i].base.style.lyrSize+10),slow.map((p,i)=>type(p.base)+' '+type(fast[i].base)).join('; '));
+    ok('no word effects without word timings',[...plainLines,...make({lines:[]})].every(p=>[p.base,...p.cuts].every(s=>
+      !LYRIC_ANIMS[s.style.lyrAnim].word && s.style.lyrAnim!=='roll')));
+    ok('every variant is valid',[slow,fast,plainLines,make({lines:[]})].every(set=>sound(set,104)));
+  }
+  {
+    const quiet={duration:32,energy:new Float32Array(256),cuts:[],hits:[]};
+    const lone=duration=>({duration,bpm:null,sections:[{start:0,end:duration,kind:'instrumental',label:'Instrumental',power:0,group:0,vocal:null}]});
+    const one=propose({plan:quiet,structure:lone(32)});
+    ok('a single section still gives three',sound(one,32) && new Set(one.map(p=>p.base.name)).size===3 && one.every(p=>!p.cuts.length));
+    ok('so does a very short clip',sound(propose({plan:{...quiet,duration:5,hits:[2,3]},structure:lone(5)}),5) &&
+      propose({plan:{...quiet,duration:5,hits:[2,3]},structure:lone(5)}).every(p=>!p.cuts.length));
+    const own={typeSource:state.typeSource,customBgColor:state.customBgColor};
+    Object.assign(state,{typeSource:'artist',customBgColor:'#123456'});
+    ok('leaves the user\'s own values in place',make().every(p=>p.base.style.typeSource==='artist' && p.base.style.customBgColor==='#123456'));
+    Object.assign(state,own);
+  }
+
+  group('previews — a whole draft');
+  {
+    const V=await import('../js/render/preview.js');
+    const {clock:CK}=await import('../js/core/clock.js');
+    const {dyn}=await import('../js/audio/beat.js');
+    const canvas=()=>{ const c=document.createElement('canvas'); c.width=135; c.height=240; c.getContext('2d',{willReadFrequently:true}); return c; };
+    const pixels=c=>c.getContext('2d').getImageData(0,0,135,240).data;
+    const differing=(a,b)=>a.reduce((n,v,i)=>n+(Math.abs(v-b[i])>6),0);
+    const keep={...state}, custom=THEMES.custom.bg;
+    Object.assign(state,{hasTrack:true,audioFile:null,director:false,lyrics:false,safe:false});
+    const now=performance.now;
+    performance.now=()=>1000;                        // an unplayed track idles on this
+    const base={...three[0].base.style,fxTrails:0,fxGrain:0,flash:false,lyrAnim:'phrase',customBgColor:'#003000'};
+    const other={...three[1].base.style,fxTrails:0,fxGrain:0,flash:false,lyrAnim:'poster'};
+    const draft={base:{style:base},cuts:[{time:10,name:'A',transition:'roll',style:other},{time:20,name:'Studio',transition:'cut'}]};
+    ok('finds the scene at a time',V.draftStyle(draft,9.9).mode===base.mode && V.draftStyle(draft,10).mode===other.mode &&
+      V.draftStyle(draft,25).mode==='bars' && V.draftStyle(draft,25).customBgColor==='#003000');
+    const deep=V.draftStyle({...draft,base:{style:{...base,lyrAnim:'depth',lyrSize:91}}},12);
+    ok('Depth type as the base keeps its type',deep.lyrAnim==='depth' && deep.lyrSize===91 && deep.mode===other.mode);
+    const held=()=>[{...state},{...CK},{...dyn},{...THEMES.custom},{f:sequence.file,c:sequence.cuts,i:L.lyr.lastIdx,a:L.lyr.animStart}];
+    const same=(a,b)=>a.every((part,i)=>Object.keys({...part,...b[i]}).every(k=>Object.is(part[k],b[i][k])));
+    const drawn=(draw,t)=>{ clock=t; const c=canvas(); const did=draw(c); return {did,data:pixels(c)}; };
+    const before=held();
+    const live=t=>drawn(c=>V.renderDraft(c,draft),t), plain=(style,t)=>drawn(c=>V.renderLive(c,style),t);
+    const early=live(5), mid=live(9.95), late=live(15);
+    ok('draws the scene at the playhead',early.did && !differing(early.data,plain(V.draftStyle(draft,5),5).data) &&
+      !differing(late.data,plain(V.draftStyle(draft,15),15).data) && differing(early.data,late.data)>300);
+    ok('and the transition between two',differing(mid.data,plain(base,9.95).data)>300 && differing(mid.data,plain(other,9.95).data)>300);
+    ok('leaving everything as it was',same(before,held()) && THEMES.custom.bg===custom);
+    let error='';
+    const broken={base:{style:base},cuts:[{time:10,name:'A',transition:'roll',style:{...other,mode:'silk',theme:'nope'}}]};
+    try{ clock=10.1; V.renderDraft(canvas(),broken); }catch(e){ error=e.message; }
+    ok('also when the drawing throws',error && same(before,held()),error);
+    CK.offline=true;
+    const export_=drawn(c=>V.renderDraft(c,draft),5);
+    CK.offline=false;
+    ok('nothing is drawn during an export',export_.did===false && export_.data.every(v=>!v));
+    clock=0;
+    performance.now=now;
+    Object.assign(state,keep);
+  }
+}
+{
+  const {createPacer,createGate,redraw,moving,SETTLE}=await import('../js/core/pace.js');
+  const {dyn,resetBeat}=await import('../js/audio/beat.js');
+  const {sequence,validCuts}=await import('../js/edit/looks.js');
+  const R=await import('../js/render/render.js');
+  const keep={...state}, keepCuts={...sequence}, bg=THEMES.auto.bg;
+  const accents=[...state.customAccents], custom={...THEMES.custom};
+
+  group('frame rate — fast displays');
+  {
+    // The times at which a display of `hz` gets a picture. Drawing makes the
+    // next animation frame `late` refreshes later.
+    const drawn=(hz,seconds=2,late=0)=>{
+      const due=createPacer(), times=[];
+      for(let i=0;i<hz*seconds;i++) if(due(1000+i*1000/hz)){ times.push(i); i+=late; }
+      return times;
+    };
+    const summary=times=>{ const settled=times.slice(5);
+      return {gaps:[...new Set(settled.slice(1).map((t,i)=>t-settled[i]))]}; };
+    for(const [hz,every] of [[30,1],[60,1],[75,1],[90,1],[100,1],[120,2],[144,2],[165,3],[240,4]]){
+      const {gaps}=summary(drawn(hz));
+      ok(`${hz} Hz: evenly, ${every===1?'every frame':'one frame in '+every}`,eq(gaps,[every]),gaps.join());
+    }
+    ok('also when drawing makes the next frame late',eq(summary(drawn(165,2,1)).gaps,[3]),summary(drawn(165,2,1)).gaps.join());
+    const due=createPacer();
+    for(let t=0;t<500;t+=1000/90) due(t);
+    let n=0; for(let t=500;t<1500;t+=1000/165) n+=due(t);
+    ok('moving the window to a faster display is noticed',n>50 && n<62,n);
+    ok('a clock that jumps back does not stop it',due(10));
+  }
+
+  group('frame loop — a paused picture is drawn only when it can change');
+  {
+    Object.assign(state,{hasTrack:true,audioFile:null,lyrics:true,videoBg:false,safe:false});
+    L.ingestLyricsText('[00:01.00]one two three\n[00:05.00]four','t');
+    clock=2;
+    resetBeat(); R.stopRenderLoop();
+    let now=0, gate=createGate({stage:true}), more='a';
+    const tick=()=>{ now+=1000/60; return gate(now,more); };
+    const rest=()=>{ let n=0; while(tick()) if(++n>600) return Infinity; return n*1000/60; };
+    const first=rest();
+    ok('it comes to rest',first>=SETTLE-20 && first<SETTLE+100,first);
+    ok('and stays there',!Array.from({length:120},tick).some(Boolean));
+    const wakes=(name,change)=>{ change(); const at=tick(), again=rest();
+      ok(name,at && again<=SETTLE+20,JSON.stringify([at,again])); };
+    wakes('a seek',()=>{ clock=2.01; });
+    wakes('a lyric edit',()=>L.setLineText(0,'one two four'));
+    wakes('a moved line',()=>L.setLineTime(0,.9));
+    wakes('the sync offset',()=>{ L.lyr.offsetMs+=100; });
+    wakes('the auto palette',()=>{ THEMES.auto.bg='#123456'; });
+    wakes('an accent changed in place',()=>{ state.customAccents[1]='#123456'; });
+    wakes('an own colour of the theme',()=>{ THEMES.custom.accents=['#111111','#222222','#333333']; });
+    wakes('a web font',()=>document.fonts.dispatchEvent(new Event('loadingdone')));
+    wakes('a restored canvas',redraw);
+    wakes('what the loop itself reads',()=>{ more='b'; });
+    sequence.file=null;
+    wakes('a new cut',()=>{ sequence.cuts=validCuts([{time:1,name:'Crystal'},{time:2,name:'Silk'}],9); });
+    wakes('a cut moved in place',()=>{ sequence.cuts[1].time=3; });
+    // Whatever the setting, also one added later.
+    const deaf=Object.keys(state).filter(key=>{
+      if(['hasTrack','audioFile'].includes(key)) return false;
+      const old=state[key]; state[key]=typeof old==='number'?old+1:typeof old==='boolean'?!old:'changed';
+      if(key==='customAccents') state[key]=['#000000','#111111','#222222'];
+      if(key==='videoBg') state[key]=true;
+      const woke=tick(); state[key]=old; tick(); rest(); return !woke; });
+    ok('any setting',!deaf.length,deaf.join());
+
+    dyn.flash=1;
+    ok('a beat still fading keeps it going',(()=>{ now+=SETTLE*2; return tick(); })());
+    dyn.flash=0; rest();
+    const frames=draw=>{ let n=0; for(let i=0;i<400;i++) if(tick()){ n++; draw(); } return n; };
+    redraw();
+    ok('so does motion the frame has of its own',frames(moving)===400);
+    rest();
+    state.hasTrack=false;
+    ok('and the idle stage without a track',frames(()=>{})===400);
+    state.hasTrack=true; rest();
+    const paused=Object.getOwnPropertyDescriptor(audio,'paused');
+    Object.defineProperty(audio,'paused',{configurable:true,get:()=>false});
+    ok('a playing track is always drawn',frames(()=>{})===400);
+    delete audio.paused; if(paused) Object.defineProperty(audio,'paused',paused);
+    ok('and rests again after it',rest()<=SETTLE+20);
+
+    // The real renderer reports its own motion.
+    const cv=document.getElementById('cv');
+    const goesOn=patch=>{ Object.assign(state,patch); gate=createGate({stage:true}); now+=5000;
+      let n=0; for(let i=0;i<230;i++) if(tick()){ n++; if(i%20===0||i>180) R.renderFrame(now); } return n===230; };
+    Object.assign(state,{mode:'type',visualiser:false,particles:false,shake:false,flash:false,fxTrails:0,fxGrain:0,card:false,wm:false,lyrics:false});
+    ok('a still frame rests',!goesOn({}));
+    ok('film grain and trails rest with it',!goesOn({fxGrain:50,fxTrails:90}));
+    ok('so does a visual that never heard the song',(R.resetRenderState(),!goesOn({fxGrain:0,fxTrails:0,visualiser:true,mode:'bars'})));
+    ok('the stage keeps its size',cv.width===1080 && cv.height===1920);
+
+    // Nothing advances while resting, so resuming must not catch up on it.
+    const {graph}=await import('../js/audio/audio.js');
+    const real={...graph}, c2=cv.getContext('2d');
+    let playing=true, step=0;
+    graph.analyser={getByteFrequencyData(a){a.fill(90);},
+      getByteTimeDomainData(a){ for(let i=0;i<a.length;i++) a[i]=128+(20+step%7*14)*Math.sin(i/9); }};
+    Object.assign(graph,{beatAnalyser:graph.analyser,freqData:new Uint8Array(1024),timeData:new Uint8Array(2048),beatFreq:new Uint8Array(512)});
+    Object.defineProperty(audio,'paused',{configurable:true,get:()=>!playing});
+    Object.assign(state,{mode:'wave'});
+    R.resetRenderState();
+    const draw=ms=>{ now+=ms; step++; R.renderFrame(now); return c2.getImageData(60,600,960,440).data; };
+    for(let i=0;i<300;i++){ now+=33; step++; R.renderFrame(now); }
+    playing=false; const held=draw(16);
+    playing=true; const resumed=draw(9000);
+    let moved=0; for(let i=0;i<held.length;i+=4) if(Math.abs(held[i]-resumed[i])>40) moved++;
+    ok('the waveform goes on from where it was',moved<2000,moved);
+    state.mode='bars'; draw(16);
+    playing=false;
+    ok('a mode switched to while paused holds the sound too',!goesOn({mode:'orbit'}));
+    delete audio.paused; if(paused) Object.defineProperty(audio,'paused',paused);
+    Object.assign(graph,real);
+    L.clearLyrics();
+  }
+  clock=0;
+  state.customAccents.splice(0,3,...accents);
+  Object.assign(THEMES.custom,custom);
+  THEMES.auto.bg=bg;
+  Object.assign(sequence,keepCuts);
+  Object.assign(state,keep);
+  R.resetRenderState();
+}
+group('best part — choosing a clip');
+{
+  const {pickHighlight}=await import('../js/audio/highlight.js');
+  const part=(start,end,kind,power,label=kind)=>({start,end,kind,power,label});
+  // 8 Hz, like the director's curve: a level for each stretch.
+  const curve=list=>Float32Array.from(list.flatMap(s=>Array((s.end-s.start)*8).fill(s.power)));
+  const sections=[part(0,20,'intro',.1),part(20,50,'verse',.95),part(50,80,'chorus',.7,'Chorus 1'),
+    part(80,110,'break',.1),part(110,140,'verse',.6),part(140,150,'outro',.1)];
+  const song={duration:150,sections,energy:curve(sections)};
+  const fits=(r,duration,length)=>r.start>=0 && r.end<=duration && r.end>r.start && r.end-r.start<=length+1e-6;
+  const best=pickHighlight({...song,length:30});
+  ok('the chorus beats a louder verse and the quiet parts',near(best.start,50,.5) && best.label==='Chorus 1' &&
+    best.kind==='chorus' && fits(best,150,30),JSON.stringify(best));
+  ok('the same song gives the same choice',eq(pickHighlight({...song,length:30}),best));
+  ok('and takes no notice of the order of lines',eq(pickHighlight({...song,length:30,lines:[{time:60,end:63,text:'b'},{time:55,end:58,text:'a'}]}),
+    pickHighlight({...song,length:30,lines:[{time:55,end:58,text:'a'},{time:60,end:63,text:'b'}]})));
+  for(const length of [15,30,60]) ok(length+' s stays within the song and the length',
+    fits(pickHighlight({...song,length}),150,length) && pickHighlight({...song,length}).end-pickHighlight({...song,length}).start>=length*.8);
+
+  // Lines of 4 s every 5 s, so most 1 s steps would cut one.
+  const lines=Array.from({length:24},(_,i)=>({time:21+i*5,end:25+i*5,text:'a line with seven words to sing '+i%4}));
+  const inside=t=>lines.some(l=>t>l.time+.01 && t<l.end-.01);
+  for(const length of [15,30,60]){
+    const r=pickHighlight({...song,lines,length});
+    ok(length+' s cuts no sung line',!inside(r.start) && !inside(r.end) && fits(r,150,length) &&
+      r.end-r.start>=length*.8-1e-6,JSON.stringify(r));
+  }
+  const endless=pickHighlight({...song,length:30,lines:[{time:0,end:150,words:[{time:0,text:'a'},{time:149,text:'b'}],text:'a b'}]});
+  ok('when every choice cuts a line the length wins',near(endless.end-endless.start,30) && fits(endless,150,30),JSON.stringify(endless));
+
+  const hooks=[{time:25,end:29,text:'only said once'},{time:112,end:116,text:'sing it again'},{time:118,end:122,text:'sing it again'},
+    {time:124,end:128,text:'sing it again'}];
+  const plain=[part(0,20,'intro',.3),part(20,80,'verse',.6,'Verse 1'),part(80,150,'verse',.6,'Verse 2')];
+  const sung=pickHighlight({duration:150,sections:plain,energy:curve(plain),lines:hooks,length:30});
+  ok('words that come back draw the clip',sung.start<=112 && sung.end>=128,JSON.stringify(sung));
+
+  const one={duration:120,sections:[part(0,120,'verse',.5,'Verse')]};
+  const loud=Float32Array.from({length:960},(_,i)=>i>=480 && i<720?.9:.2);
+  const single=pickHighlight({...one,energy:loud,length:30});
+  ok('one section: the energy decides',near(single.start,60,2) && single.label==='Strongest stretch',JSON.stringify(single));
+  for(const [what,input] of [['no energy',one],['empty energy',{...one,energy:new Float32Array(0)}],
+      ['silence',{duration:120,sections:[part(0,120,'instrumental',0)],energy:new Float32Array(960)}],
+      ['no sections',{duration:120}]])
+    ok('copes with '+what,fits(pickHighlight({...input,length:30}),120,30) && near(pickHighlight({...input,length:30}).end-pickHighlight({...input,length:30}).start,30));
+  const gap=[part(0,60,'instrumental',0),part(60,120,'instrumental',.7)];
+  const heard=pickHighlight({duration:120,sections:gap,energy:curve(gap),length:30});
+  ok('silence is left out',heard.start>=59,JSON.stringify(heard));
+  ok('a song shorter than the clip is taken whole',eq(pickHighlight({...one,duration:12,length:30}),
+    {start:0,end:12,kind:'whole',label:'Whole song'}));
+  const late=[part(0,100,'verse',.3),part(100,120,'chorus',.9)];
+  const tail=pickHighlight({duration:120,sections:late,energy:curve(late),length:30});
+  ok('a late chorus does not shorten the clip for nothing',near(tail.end-tail.start,30) && tail.end===120,JSON.stringify(tail));
+  const nearly=pickHighlight({duration:31,sections:[part(0,31,'verse',.5)],length:30});
+  ok('a song barely longer than the clip',fits(nearly,31,30),JSON.stringify(nearly));
+}
+
+group('safe zones — the platform margins');
+{
+  const {ZONES,clearArea}=await import('../js/ui/safezones.js');
+  const box=z=>[z.top,z.bottom,z.left,z.right];
+  ok('TikTok',eq(box(ZONES.tiktok),[240,660,120,120]) && eq(ZONES.tiktok.column,{width:180,from:840}));
+  ok('Reels and Shorts',eq(box(ZONES.reels),[269,672,65,65]) && eq(box(ZONES.shorts),[288,672,48,192]));
+  ok('the clear area goes round the button column',eq(clearArea(ZONES.tiktok),
+    [[120,240],[960,240],[960,840],[900,840],[900,1260],[120,1260]]));
+  ok('and is a plain box elsewhere',eq(clearArea(ZONES.shorts),[[48,288],[888,288],[888,1248],[48,1248]]));
+  const KEY='vb.prefs.v1', keep=localStorage.getItem(KEY), was=state.safeZone;
+  state.safeZone='off';
+  for(const bad of ['youtube','toString','',3,null]){
+    localStorage.setItem(KEY,JSON.stringify({safeZone:bad}));
+    P.loadPrefs();
+    ok('refuses a stored zone of '+JSON.stringify(bad),state.safeZone==='off',state.safeZone);
+  }
+  state.safeZone='reels'; P.savePrefs(); state.safeZone='off'; P.loadPrefs();
+  ok('a chosen zone is remembered',state.safeZone==='reels');
+  localStorage.setItem(KEY,JSON.stringify({theme:state.theme}));
+  state.safeZone='off'; P.loadPrefs();
+  ok('settings saved before safe zones still load',state.safeZone==='off');
+  ok('and still validate',!!P.validateSettings({theme:state.theme}));
+  ok('a Director cannot set it',!('safeZone' in P.directorSchema().properties));
+  if(keep===null) localStorage.removeItem(KEY); else localStorage.setItem(KEY,keep);
+  state.safeZone=was;
+}
+
+group('format — 9:16 and 16:9');
+{
+  const F=await import('../js/core/format.js');
+  const V=await import('../js/render/preview.js');
+  const R=await import('../js/render/render.js');
+  const {buildCustomBg,fitted}=await import('../js/render/assets.js');
+  const {STYLE_KEYS,presets}=await import('../js/edit/looks.js');
+  const {clock:CK}=await import('../js/core/clock.js');
+  const keep={...state}, cv=document.getElementById('cv'), size=()=>cv.width+'x'+cv.height;
+  R.stopRenderLoop();
+  ok('vertical is the default',keep.format==='vertical' && F.W===1080 && F.H===1920);
+  ok('the frame sizes',eq(Object.values(F.FORMATS).map(f=>[f.name,f.W,f.H,f.label]),
+    [['vertical',1080,1920,'9:16'],['wide',1920,1080,'16:9']]));
+  const shape=o=>typeof o!=='object'||!o?typeof o:Array.isArray(o)?'array':Object.keys(o).sort().map(k=>k+':'+shape(o[k])).join();
+  const {squeeze,...wide}=F.FORMATS.wide;
+  ok('both layouts describe the same things',shape(wide)===shape(F.FORMATS.vertical));
+  ok('every mode has a place in both',Object.values(F.FORMATS).every(f=>[true,false].every(on=>MODES.every(m=>f.visual(on)[m]?.cy>0))));
+
+  for(const bad of ['16:9','toString','',null,1]){
+    let refused=false;
+    try{ P.validateSettings({format:bad}); }catch{ refused=true; }
+    ok('refuses the format '+JSON.stringify(bad),refused);
+  }
+  ok('takes the real ones',P.validateSettings({format:'wide'}) && P.validateSettings({format:'vertical'}));
+  ok('is not part of a style',!STYLE_KEYS.includes('format') && ![...presets.values()].some(p=>'format' in p));
+  ok('a Director cannot set it',!('format' in P.directorSchema().properties));
+
+  ok('another frame lasts one call',F.inFrame('wide',()=>F.W+'x'+F.H)==='1920x1080' && F.W===1080);
+  try{ F.inFrame('wide',()=>{ throw 1; }); }catch{}
+  ok('also when the drawing throws',F.W===1080 && F.G.name==='vertical');
+
+  const canvas=(w,h)=>{ const c=document.createElement('canvas'); c.width=w; c.height=h;
+    c.getContext('2d',{willReadFrequently:true}); return c; };
+  const read=c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+  const off=(a,b)=>{ let n=0; for(let i=0;i<a.length;i++) if(Math.abs(a[i]-b[i])>6) n++; return n; };
+  const image=canvas(300,200); {const c=image.getContext('2d'); c.fillStyle='#f00'; c.fillRect(0,0,150,200); c.fillStyle='#00f'; c.fillRect(150,0,150,200);}
+  buildCustomBg(image);
+  const bg=state.customBgCanvas;
+  const twin=F.inFrame('wide',()=>fitted(bg));
+  ok('a background is made for each format',bg.width===1240 && twin.width===2080 && twin.height===1240);
+  ok('once',fitted(bg)===bg && F.inFrame('wide',()=>fitted(bg))===twin);
+
+  const card=()=>{ const c=canvas(150,166); V.renderScene(c,presets.get('Crystal'),{time:.4,crop:{x:0,y:360,w:1080,h:1200}}); return read(c); };
+  Object.assign(state,{customBg:true,wm:true,wmText:'VB'});
+  const vertical=card();
+  state.format='wide';
+  ok('a style card looks the same in either project',off(vertical,card())===0);
+  ok('and a view leaves the frame alone',F.W===1080 && size()==='1080x1920',size());
+
+  // Where the song card goes, nothing of the lyrics may show.
+  Object.assign(state,{customBg:false,artBg:false,wm:false,hasTrack:true,title:'t',artist:'a',safe:true});
+  const long='An unreasonably long line that goes on and on until the very last bar is over and done with, and then some more of it';
+  const {splitWords}=await import('../js/lyrics/lyrics.js');
+  const words=splitWords(long).map((w,i)=>({...w,time:i*.3}));
+  const disp={prev:long,active:long,next:long,words,t:2.5,lineStart:0,lineEnd:8,progress:.4,chars:20,plain:false,animP:1};
+  const single={...disp,active:'Donaudampfschifffahrtsgesellschaft',words:[{text:'Donaudampfschifffahrtsgesellschaft',time:0}]};
+  const {y}=F.FORMATS.wide.card, page=canvas(480,270);
+  let empty=null;
+  const bad=[], cut=[];
+  for(const lyrAnim of Object.keys(LYRIC_ANIMS)) for(const [lyrPos,lyrSize] of [[0,140],[50,100],[50,140],[100,140]]) for(const d of [disp,single]){
+    const look={...presets.get('Studio'),visualiser:false,flash:false,fxVignette:0,card:true,lyrAnim,lyrPos,lyrSize,lyrFont:'bebas',lyrCaps:true};
+    const at=[[0,y/4-1,480,270-y/4+1],[0,0,4,270],[476,0,4,270]];
+    const paint=disp=>{ V.renderScene(page,look,{disp}); return at.map(r=>page.getContext('2d').getImageData(...r).data); };
+    empty??=paint(null);
+    const [low,left,right]=paint(d).map((part,i)=>off(part,empty[i]));
+    if(low) bad.push([lyrAnim,lyrPos,lyrSize,d===single].join());
+    if(left || right) cut.push([lyrAnim,lyrPos,lyrSize,d===single].join());
+  }
+  ok('no lyric reaches down to the wide song card',!bad.length,bad.join(' | '));
+  ok('or out of the sides',!cut.length,cut.join(' | '));
+  Object.assign(state,{safe:false});
+
+  ok('the stage takes the format',R.applyFormat() && size()==='1920x1080' && F.W===1920,size());
+  ok('and tells the page',document.documentElement.dataset.frame==='wide');
+  state.format='vertical'; R.applyFormat();
+  ok('and back',size()==='1080x1920' && F.G.name==='vertical',size());
+
+  let inside='', changes=0;
+  const got=await R.withFormat('wide',async()=>{
+    await null;
+    inside=size()+state.format+F.W;
+    if(R.applyFormat()) changes++;
+    V.renderScene(canvas(60,60),presets.get('Pulse'));
+    inside+=size()+F.W;
+    try{ await R.withFormat('vertical',async()=>0); changes++; }catch{}
+    return 7;
+  });
+  ok('a borrowed format reaches the stage, not the project',inside==='1920x1080vertical19201920x10801920',inside);
+  ok('nobody else moves it meanwhile',!changes);
+  ok('it is given back',got===7 && size()==='1080x1920' && F.W===1080);
+  let message='';
+  try{ await R.withFormat('wide',async()=>{ throw Error('stop'); }); }catch(e){ message=e.message; }
+  ok('also after a failure',message==='stop' && size()==='1080x1920');
+  CK.offline=true; state.format='wide';
+  let busy=false; try{ await R.withFormat('wide',async()=>0); }catch{ busy=true; }
+  ok('refused during a take',busy && !R.applyFormat() && size()==='1080x1920');
+  CK.offline=false;
+  Object.assign(state,keep);
+  R.applyFormat();
+}
+
+group('several files at once — the queue and its settings');
+{
+  const B=await import('../js/export/batch.js');
+  const choices={exportVertical:'range',exportWide:'full'};
+  const plan=B.planBatch(choices,{duration:200,range:{from:30,to:60}});
+  ok('the defaults: the selection as 9:16, the song as 16:9',
+     eq(plan.map(o=>[o.format,o.label,o.tag,o.from,o.to,o.valid]),
+       [['vertical','9:16','9x16',30,60,true],['wide','16:9','16x9',0,200,true]]),JSON.stringify(plan));
+  const made=(a,b,range={from:30,to:60},duration=200)=>B.planBatch({exportVertical:a,exportWide:b},{duration,range})
+    .filter(o=>o.valid).map(o=>o.format).join();
+  ok('a skipped one is not made',made('skip','full')==='wide' && made('skip','skip')==='');
+  ok('nor one over an empty selection',made('range','full',{from:60,to:30})==='wide');
+  ok('nothing without a song',made('full','full',{from:0,to:0},0)==='');
+
+  const jobs=[{id:'a',from:0,to:10},{id:'b',from:5,to:35},{id:'c',from:0,to:60}];
+  async function run({fail='',stopAt=''}={}){
+    const control=new AbortController(), log=[], seen=[];
+    const result=await B.runBatch(jobs,{signal:control.signal,
+      starting:(job,i,n)=>log.push(`${job.id} ${i+1}/${n}`),
+      async render(job,progress){
+        progress(.5);
+        if(job.id===stopAt){ control.abort(); control.signal.throwIfAborted(); }
+        if(job.id===fail) throw Error('no');
+        progress(1); progress(.2);
+        return job.id.toUpperCase();
+      },
+      save:(job,file)=>log.push('saved '+file),
+      progress:v=>seen.push(v)});
+    return {...result,log,seen,ids:[result.saved.map(j=>j.id).join(),result.failed.map(f=>f.job.id+':'+f.error.message).join()]};
+  }
+  const rising=seen=>seen.every((v,i)=>v>=0 && v<=1 && (!i || v>=seen[i-1]));
+  const all=await run();
+  ok('one after another, each handed over as it is done',
+     eq(all.log,['a 1/3','saved A','b 2/3','saved B','c 3/3','saved C']),all.log);
+  ok('progress is weighted by length and never goes back',
+     rising(all.seen) && all.seen.includes(.05) && all.seen.includes(.1) && all.seen.includes(.25) &&
+     all.seen.includes(.4) && all.seen.at(-1)===1,all.seen.join());
+  const broken=await run({fail:'b'});
+  ok('a failure does not stop the others',eq(broken.ids,['a,c','b:no']) && !broken.cancelled,broken.ids);
+  ok('and progress still rises to the end',rising(broken.seen) && broken.seen.at(-1)===1);
+  const stopped=await run({stopAt:'b'});
+  ok('a cancel keeps what was saved and starts nothing more',
+     eq(stopped.ids,['a','']) && stopped.cancelled && !stopped.log.includes('c 3/3'),stopped.log);
+
+  const KEY='vb.prefs.v1', keep=localStorage.getItem(KEY), was={...state};
+  const fresh=()=>Object.assign(state,{multiExport:false,exportVertical:'range',exportWide:'full'});
+  fresh();
+  const first=(await import('../js/core/state.js?untouched')).state;   // a copy nothing has loaded into
+  ok('off to begin with',eq([first.multiExport,first.exportVertical,first.exportWide],[false,'range','full']));
+  for(const bad of [{exportVertical:'all'},{exportWide:''},{exportWide:1},{multiExport:'yes'}]){
+    localStorage.setItem(KEY,JSON.stringify(bad));
+    P.loadPrefs();
+    let refused=false;
+    try{ P.validateSettings(bad); }catch{ refused=true; }
+    ok('refuses '+JSON.stringify(bad),refused && !state.multiExport &&
+       state.exportVertical==='range' && state.exportWide==='full');
+  }
+  Object.assign(state,{multiExport:true,exportVertical:'skip',exportWide:'range'}); P.savePrefs();
+  fresh(); P.loadPrefs();
+  ok('the choices are remembered',state.multiExport && state.exportVertical==='skip' && state.exportWide==='range');
+  ok('settings saved without them still validate',!!P.validateSettings({recFps:30}));
+  const {STYLE_KEYS}=await import('../js/edit/looks.js');
+  const own=['multiExport','exportVertical','exportWide'];
+  ok('they are no part of a style',own.every(k=>!STYLE_KEYS.includes(k)));
+  ok('a Director cannot set them',own.every(k=>!(k in P.directorSchema().properties)));
+  if(keep===null) localStorage.removeItem(KEY); else localStorage.setItem(KEY,keep);
+  for(const k of own) state[k]=was[k];
+}
+
+group('how long an export still takes');
+{
+  const {exportTime:say}=await import('../js/export/batch.js');
+  ok('only the figure to begin with',say(0,0)==='0%' && say(.5,1)==='50%' && say(.01,20)==='1%');
+  ok('minutes while there are some',say(.42,130)==='42% · about 3 min left',say(.42,130));
+  ok('seconds under a minute, in fives',say(.6,62)==='60% · about 40 s left',say(.6,62));
+  ok('a minute is not sixty seconds',say(.5,58)==='50% · about 1 min left',say(.5,58));
+  ok('never zero seconds',say(.99,60)==='99% · about 5 s left',say(.99,60));
+  ok('counts from where it started measuring',say(.6,10,.5)==='60% · about 40 s left',say(.6,10,.5));
+  ok('nothing left to say at the end',say(1,90)==='100%');
+}
+
+/* --------------------------------------------------------------- report */
+const sum=document.getElementById('summary');
+sum.innerHTML = fail
+  ? `<span class="bad">${fail} failing</span> · <span class="ok">${pass} passing</span>`
+  : `<span class="ok">all ${pass} passing</span>`;
+document.title = (fail?`✕ ${fail} failing — `:`✓ ${pass} passing — `)+'VB smoke tests';
+window.__testResults={pass,fail};
+</script>
+</body>
+</html>

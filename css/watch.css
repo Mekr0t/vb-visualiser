@@ -1,0 +1,36 @@
+/* Full screen player: #stage over the whole page, or the whole screen. */
+body.watch #app #stage{
+  position:fixed;inset:0;z-index:50;width:100%;height:100%;padding:0;margin:0;gap:0;background:#000;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;outline:none
+}
+body.watch.watch #app #stage #phone{
+  height:min(100%,177.77778vw);width:auto;flex:none;border-radius:0;box-shadow:none
+}
+body.watch #app :is(#startPanel,#welcome),body.watch #undoNotice{display:none}
+#watchBar{position:absolute;inset:0;pointer-events:none;color:#fff;font:600 12px system-ui}
+#watchBar[hidden]{display:none}
+#watchExit,#watchControls{pointer-events:auto;transition:opacity .2s,translate .2s}
+#watchExit,#watchPlay{
+  display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:50%;cursor:pointer;
+  border:1px solid #ffffff2b;background:#0b0d11c7;color:#fff
+}
+#watchExit{position:absolute;top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right))}
+#watchControls{
+  position:absolute;left:50%;bottom:max(14px,env(safe-area-inset-bottom));translate:-50% 0;
+  width:min(640px,calc(100% - 20px));display:flex;align-items:center;gap:12px;padding:8px 16px 8px 8px;
+  background:#0b0d11d9;border:1px solid #ffffff1f;border-radius:999px
+}
+#watchControls[hidden]{display:none}
+#watchTrack{position:relative;flex:1;min-width:0;display:flex;align-items:center;height:28px}
+#watchMarks{position:absolute;inset:0 8px;pointer-events:none;z-index:1}
+#watchMarks i{position:absolute;top:50%;width:2px;height:10px;margin:-5px 0 0 -1px;background:#ffffffa6;border-radius:1px}
+#watchInfo{display:grid;justify-items:end;gap:2px;white-space:nowrap;font-variant-numeric:tabular-nums}
+#watchSection{color:var(--accent);font-size:11px}
+#watchSection:empty{display:none}
+#stage.idle{cursor:none}
+#stage.idle #watchExit{opacity:0;pointer-events:none}
+#stage.idle #watchControls{opacity:0;pointer-events:none;translate:-50% 6px}
+#watchExit:focus-visible,#watchPlay:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:420px){
+  #watchControls{gap:8px;padding-right:12px;font-size:11px}
+}

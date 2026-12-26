@@ -1,0 +1,57 @@
+/* Smart Create: three directions */
+#ideasDialog{
+  width:min(1040px,96vw);max-width:96vw;max-height:96dvh;margin:auto;padding:18px;overflow-x:hidden;
+  background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:18px;
+  box-shadow:0 28px 90px #0009;overscroll-behavior:contain;
+  /* What the pictures share their height with. */
+  --over:326px
+}
+#ideasDialog::backdrop{background:#05070ae0}
+.ideasTop{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ideasTop h2{font-size:20px}
+#ideasDialog #closeIdeas{font-size:20px;line-height:1}
+#ideasHint{margin:4px 0 12px}
+#ideasGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.idea{display:flex;flex-direction:column;align-items:center;min-width:0;text-align:center}
+.idea>:is(canvas,.ideaStrip,button){width:min(100%,max(128px,calc((96dvh - var(--over))*9/16)))}
+.idea canvas{height:auto;aspect-ratio:9/16;background:#000;border:1px solid var(--line);border-radius:12px}
+.idea h3{font-size:15px;margin-top:8px}
+.idea p{color:var(--dim);font-size:11.5px;line-height:1.35;min-height:31px;display:grid;place-content:center}
+.ideaStrip{position:relative;display:flex;gap:2px;height:8px;margin:6px 0 10px}
+.ideaStrip span{flex-basis:0;min-width:0;border-radius:2px}
+.ideaStrip i{position:absolute;top:-2px;bottom:-2px;left:var(--at,0%);width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 4px #000}
+#ideasDialog .idea button{background:var(--accent);color:var(--accent-ink);border-color:transparent;min-height:36px}
+#ideasDialog .idea button:hover{filter:brightness(1.09)}
+#ideasSections{position:relative;display:flex;gap:3px;margin-top:14px;padding:3px;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#55565d transparent}
+#ideasDialog #ideasSections button{flex:1 0 auto;min-height:28px;font-size:11px;color:var(--dim);border-radius:6px}
+#ideasDialog #ideasSections button[aria-current]{background:#243a37;border-color:var(--accent);color:var(--accent)}
+.ideasBar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;margin-top:8px}
+.ideasTransport,.ideasRounds{display:flex;align-items:center;gap:10px}
+.ideasTransport{flex:1 1 300px;min-width:0}
+.ideasRounds{margin-left:auto}
+#ideasDialog #ideasPlay{min-width:62px}
+#ideasSeek{flex:1;min-width:0}
+#ideasTime,#ideasRound{font:500 11px ui-monospace,monospace;color:var(--dim);white-space:nowrap}
+#ideasDialog button:disabled{opacity:.42;cursor:default}
+#ideasDialog :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#ideasDialog #ideasSections button:focus-visible{outline-offset:0}
+@media(max-height:660px){
+  #ideasDialog{--over:218px;padding:12px 16px}
+  #ideasHint,.idea p{display:none}
+  .ideasTop h2{font-size:17px}
+  .ideasTop{margin-bottom:8px}
+  .idea h3{margin-top:5px;font-size:13px}
+  .ideaStrip{margin:5px 0 7px}
+  #ideasDialog .idea button{min-height:30px}
+  #ideasSections{margin-top:6px}
+  .ideasBar{margin-top:4px}
+}
+/* One picture and a piece of the next, swiped sideways. */
+@media(max-width:620px){
+  #ideasDialog{padding:12px;--over:378px}
+  #ideasGrid{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding:2px}
+  .idea{flex:0 0 min(76%,max(150px,calc((96dvh - var(--over))*9/16)));scroll-snap-align:start}
+  .idea>:is(canvas,.ideaStrip,button){width:100%}
+  .ideasTransport{flex-basis:100%;gap:8px}
+  .ideasRounds{flex:1;justify-content:space-between}
+}

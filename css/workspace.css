@@ -1,0 +1,86 @@
+/* Workspace controls stay reachable while browsing the style library. */
+#console{padding-top:0;scroll-padding-top:112px}
+#console #studioBar{
+  position:sticky;top:0;z-index:5;flex:none;background:var(--panel);
+  padding-top:14px;margin:0;border-bottom:1px solid var(--line)
+}
+.brandRow,#styleHeading,#workspace,#viewTools,.sourceRow{
+  display:flex;align-items:center;gap:6px
+}
+.brandRow,#styleHeading{justify-content:space-between;flex-wrap:wrap}
+.brandRow .wordmark{font-size:15px;gap:6px}
+#workspace{padding:3px;border-radius:9px;gap:0;background:#101115}
+#workspace button,#viewTools button,#styleFilter{
+  border:none;background:transparent;color:var(--dim);padding:0 8px;
+  min-height:30px;font:600 12px system-ui;border-radius:7px;cursor:pointer
+}
+#workspace button[aria-pressed=true]{color:var(--text);background:#33353d;box-shadow:0 1px 3px #0006}
+#workspace button:hover,#viewTools button:hover{color:white}
+#tools{position:static;gap:6px}
+#tools button{min-height:36px}
+#console :focus-visible,#viewTools button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#pickHint{display:block;font-size:12px;margin-top:3px}
+#dropzone{padding:11px 6px}
+#dropzone strong{color:var(--accent);font-weight:700}
+.fold summary{cursor:pointer;font-size:12px;color:var(--dim)}
+.fold .field{margin:8px 0}
+#styleHeading{margin-top:12px}
+#styleHeading>div{min-width:0;flex:1}
+#styleHeading h2{margin:0}
+#styleCount{font-weight:500;letter-spacing:0}
+#styleFilter,#viewTools button{background:var(--panel-2);color:var(--text);border:1px solid var(--line)}
+#styleFilter{max-width:100%;min-height:34px}
+#activeLook{font-size:12px;font-weight:600;color:var(--accent);margin-top:3px}
+#styleHelp:empty,.sourceRow:not(:has(button:not([hidden]))){display:none}
+#styleHelp:not(:empty),#quickTiming{margin-top:8px}
+#lookGrid{grid-template-columns:repeat(auto-fill,minmax(min(113px,46%),1fr))}
+#console .sourceRow button{flex:1}
+body.quick #tools{grid-template-columns:repeat(3,1fr)}
+body.quick [data-tool=edit],body.quick #console footer,body.quick #estModeSeg,
+body.quick #estModeHint,body.quick #cutSettings,body.quick #sec-lyrstyle{display:none}
+#stage:focus{outline:none}
+#viewTools{margin-left:auto}
+#viewTools #cleanBtn{display:grid;place-items:center;min-width:34px}
+#player:not(.loaded) #timelineToggle,
+#player:not(.expanded) :is(#cutTools,#sceneLane,#lyricLane,#editHint,#ruler){display:none}
+#timelineToggle[aria-expanded=true]{color:var(--accent);border-color:#8a6935}
+#player.loaded:not(.expanded){width:min(100%,740px)}
+#player.loaded:not(.expanded) #trackContent{padding:2px 0}
+#player.loaded:not(.expanded) #trackScroll{overflow:hidden}
+#player.loaded:not(.expanded) #energy{height:25px}
+#player.loaded #transportBody{flex-wrap:wrap}
+#player.loaded #cutTools{justify-content:flex-end}
+body:not(.clean) #stage:has(#player.loaded:not(.expanded)) #phone{
+  height:min(100dvh - 180px,calc((100vw - var(--panel-w) - 48px) * 16 / 9))
+}
+body.clean #phone{height:min(100dvh,177.77778vw);flex-shrink:0}
+@media(min-width:881px){
+  #stage{padding:14px 20px;gap:10px}
+  #player.loaded #transportBody{container-type:inline-size}
+  @container(max-width:620px){
+    #cutTools{flex:1 1 100%;width:100%;flex-wrap:wrap}
+    #nextLook{flex:1;min-width:66px;max-width:none}
+    #cutTools button{padding:0 5px}
+  }
+}
+@media(max-width:880px){
+  #console #studioBar{padding-top:6px}
+  #tools{padding:6px 0}
+  #player.loaded #transportBody{display:flex;gap:4px}
+  #player.loaded #cutTools{flex:1 1 100%;width:100%;flex-wrap:wrap}
+  #player.loaded #nextLook{min-width:66px}
+  body:not(.clean) #stage:has(#player.loaded:not(.expanded)) #phone{height:min(42dvh,125vw)}
+  #player.loaded:not(.expanded) #status{font-size:11px}
+  #looks{padding-top:4px}
+  #styleHeading{margin-top:5px}
+  #lookGrid{margin-top:8px}
+  #studioBar:has(+.demo-note) .wordmark:after{
+    content:"Demo";font-size:10px;font-weight:600;color:var(--accent)
+  }
+  #console:has(#looks:not([hidden])) .demo-note{display:none}
+  #console #studioBar{scroll-margin:0}
+  #console{scroll-padding-top:94px}
+  body:not(.clean) #stage:has(#player.loaded.expanded) #phone{height:min(30dvh,max(110px,100dvh - 510px))}
+  body:not(.clean) #stage:has(#player.loaded:not(.expanded)) #phone{height:min(42dvh,max(160px,100dvh - 375px))}
+  .demo-note{margin-top:4px;padding:5px 8px}
+}

@@ -13,6 +13,7 @@ import {buildArtBg,buildCustomBg} from './assets.js';
 import {extractPalette} from './palette.js';
 import {renderScene,draftStyle} from './preview.js';
 import {fontsFor} from './hover.js';
+import {fitCanvas} from './format.js';
 
 const AT=.4;       // how far into the song the scene is taken from
 const FRAMING=['bg','cover'].flatMap(p=>['Fit','Zoom','X','Y'].map(k=>p+k));
@@ -45,14 +46,15 @@ export function currentLook(){
   const song={at:audio.duration*AT,length:audio.duration};
   const style=draftStyle({base:{style:{}},cuts:trackCuts(state.audioFile)},song.at);
   const disp=state.lyrics?lyricPose(lyr.lines):null;
-  const {art}=state;
-  const key=JSON.stringify([style,disp&&[disp.prev,disp.active,disp.next],
+  const {art,format}=state;
+  const key=JSON.stringify([format,style,disp&&[disp.prev,disp.active,disp.next],
     state.title,state.artist,state.wmText,state.wm,state.artBg,state.bgDarkness,state.safe,
     state.customBg && file(state.customBgImage?.sourceFile),
     art && (file(art.sourceFile)??[art.width,art.height]),
     (state.customBg||art) && FRAMING.map(k=>state[k]),
     style.theme==='auto' && THEMES.auto.accents]);
-  return {key,ready:()=>fontsReady(style,disp),draw:canvas=>renderScene(canvas,style,{disp,song})};
+  return {key,format,ready:()=>fontsReady(style,disp),
+    draw:canvas=>renderScene(canvas,style,{format,disp,song})};
 }
 
 async function image(blob){
@@ -66,7 +68,7 @@ async function image(blob){
 /* A stored project: `data` is its current entry, `media(kind)` gives a file of
    it. Tag art isn't stored on its own, so only an uploaded cover shows. */
 export async function storedLook(data,media){
-  const patch={};
+  const patch={format:'vertical'};
   for(const [key,value] of Object.entries(data.prefs)){
     try{ validateSettings({[key]:value}); patch[key]=value; }catch{}
   }
@@ -84,7 +86,8 @@ export async function storedLook(data,media){
   await fontsReady(patch,disp);
 
   // Synchronous from here: the renderer reads these from state and THEMES.
-  return {draw(canvas){
+  const {format}=patch;
+  return {format,draw(canvas){
     const keys=['art','artBgCanvas','customBgImage','customBgCanvas',...FRAMING];
     const kept=Object.fromEntries(keys.map(k=>[k,state[k]]));
     const auto={...THEMES.auto};
@@ -96,7 +99,7 @@ export async function storedLook(data,media){
       if(background) buildCustomBg(background);
       Object.assign(THEMES.auto,(cover && extractPalette(cover)) || THEMES.studio,{label:auto.label});
       return renderScene(canvas,{...patch,hasTrack:true,art:cover,artBgCanvas:state.artBgCanvas,
-        customBgCanvas:state.customBgCanvas},{disp,song:{at:data.duration*AT,length:data.duration}});
+        customBgCanvas:state.customBgCanvas},{format,disp,song:{at:data.duration*AT,length:data.duration}});
     }finally{
       Object.assign(state,kept);
       Object.assign(THEMES.auto,auto);
@@ -108,7 +111,7 @@ export async function storedLook(data,media){
 // draw right now.
 export async function picture(look){
   const canvas=document.createElement('canvas');
-  canvas.width=270; canvas.height=480;
+  fitCanvas(canvas,look.format,270);
   if(!look.draw(canvas)) return null;
   const encode=type=>new Promise(resolve=>canvas.toBlob(resolve,type,.82));
   const webp=await encode('image/webp');

@@ -8,11 +8,11 @@
 <!-- Link preview. og:image has to be an ABSOLUTE url — most scrapers won't
      resolve a relative one — so it names the deployed origin. Change both it
      and og:url if the site moves. Regenerate the image with: python make_og.py -->
-<meta name="description" content="Browser-first 9:16 music visualizer for TikTok and Reels. Drop a track for beat-reactive visuals, word-level synced lyrics and MP4 export. No backend, no build step.">
+<meta name="description" content="Browser-first music visualizer in 9:16 for TikTok, Reels and Shorts and 16:9 for YouTube. Drop a track for beat-reactive visuals, word-level synced lyrics and MP4 export. No backend, no build step.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VB Visualizer">
 <meta property="og:url" content="https://mekr0t.github.io/vb-visualiser/">
-<meta property="og:title" content="VB Visualizer — 9:16 music visuals with synced lyrics">
+<meta property="og:title" content="VB Visualizer — 9:16 and 16:9 music visuals with synced lyrics">
 <meta property="og:description" content="Drop a track: beat-reactive visuals, word-level karaoke and MP4 export, entirely in the browser.">
 <meta property="og:image" content="https://mekr0t.github.io/vb-visualiser/og.png">
 <meta property="og:image:width" content="1200">
@@ -25,8 +25,8 @@
      Static browser app, now with synced lyrics. Still no backend:
      lyrics come from the LRCLIB public API (CORS-open) or from a
      local .lrc file / pasted text. Everything renders on a
-     1080x1920 canvas so a screen recording of "Clean screen"
-     mode is TikTok-ready.
+     1080x1920 or 1920x1080 canvas so a screen recording of
+     "Clean screen" mode is ready to upload.
      ------------------------------------------------------------
      v2.0 changes:
        - Split single-file app into modules (js/*, css/*)
@@ -464,6 +464,13 @@
       <summary class="sec-label">Export</summary>
       <div class="sec-body">
       <div id="exportSummary" role="status"></div>
+      <div class="pickRow">
+        <span id="formatLabel">Format</span>
+        <div class="seg" id="formatSeg" role="group" aria-labelledby="formatLabel">
+          <button type="button" data-format="vertical" class="on" aria-pressed="true"><b>9:16</b> <span>TikTok, Reels, Shorts</span></button>
+          <button type="button" data-format="wide" aria-pressed="false"><b>16:9</b> <span>YouTube</span></button>
+        </div>
+      </div>
       <button id="exportPick" class="mini-btn" hidden>Choose audio</button>
       <div class="sourceRow" id="rangeShortcuts">
         <button id="fullSong" class="mini-btn">Full song</button>
@@ -496,10 +503,36 @@
           <button class="mini-btn rr-set" data-t="to" title="Use the current playhead">Set</button>
         </div>
       </div>
+      <label class="toggle">Export several files
+        <input type="checkbox" id="tMulti" autocomplete="off"><span class="sw2"></span>
+      </label>
+      <div id="multiRows" hidden>
+        <div class="mx-row">
+          <label for="exportVertical"><b>9:16</b> TikTok, Reels, Shorts</label>
+          <select id="exportVertical" aria-describedby="exportVerticalLength" autocomplete="off">
+            <option value="range">Selected range</option>
+            <option value="full">Full song</option>
+            <option value="skip">Don't export</option>
+          </select>
+          <div class="hint" id="exportVerticalLength"></div>
+        </div>
+        <div class="mx-row">
+          <label for="exportWide"><b>16:9</b> YouTube</label>
+          <select id="exportWide" aria-describedby="exportWideLength" autocomplete="off">
+            <option value="range">Selected range</option>
+            <option value="full">Full song</option>
+            <option value="skip">Don't export</option>
+          </select>
+          <div class="hint" id="exportWideLength"></div>
+        </div>
+        <div class="hint">Your browser may ask to allow several downloads.</div>
+      </div>
       <button id="mp4Btn">Export MP4</button>
       <div id="recStatus" class="hint" role="status" aria-live="polite"></div>
+      <ul id="exportFiles" aria-label="Exported files, save again" hidden></ul>
       <div class="hint">Rendered locally, frame by frame. Try a short clip first.</div>
       <button id="recBtn">Record in real time</button>
+      <div class="hint" id="recFormatHint" hidden></div>
       <div class="hint">Alternative for browsers without MP4 encoding. Keep this tab visible while recording.</div>
       <div class="pickRow">
         <span id="safeLabel">Safe zones</span>
@@ -510,7 +543,7 @@
           <button type="button" data-zone="shorts" aria-pressed="false">Shorts</button>
         </div>
       </div>
-      <div class="hint">Approximate areas the app’s own buttons and captions cover. A preview guide, never exported.</div>
+      <div class="hint" id="safeHint">Approximate areas the app’s own buttons and captions cover. A preview guide, never exported.</div>
       <button id="cleanBtn" class="mini-btn" title="Hide everything but the picture (C)">Clean screen</button>
       <div class="hint">No controls at all, for an external screen recorder. Press Esc or tap to exit.</div>
       </div>
@@ -535,7 +568,7 @@
 
   <main id="stage" tabindex="-1">
     <section id="startPanel" hidden aria-label="Start a video">
-      <div class="startFormat">MUSIC VIDEO &nbsp; / &nbsp; 9:16</div>
+      <div class="startFormat">MUSIC VIDEO &nbsp; / &nbsp; <span id="startRatio">9:16</span></div>
       <h1>Start with a song</h1>
       <p>Drop an audio file or choose one below.</p>
       <div id="launchChoice" role="group" aria-label="How to start">
@@ -717,7 +750,7 @@
   <div id="projectList"></div>
 </dialog>
 <dialog id="exportDialog">
-  <strong>Rendering MP4</strong>
+  <strong aria-live="polite">Rendering MP4</strong>
   <progress max="1" aria-label="Export progress"></progress>
   <button class="mini-btn">Cancel</button>
 </dialog>

@@ -4,6 +4,7 @@
   passes in what each action does.
 */
 import {$,fmtTime} from './utils.js';
+import {FORMATS} from './format.js';
 
 const MANY=6;      // search and sort appear beyond this many projects
 
@@ -118,12 +119,14 @@ export function initProjectGallery(actions,draw){
     const open=()=>actions.perform(()=>actions.open(doc));
     const thumb=element('span',{className:'thumb'});
     if(mine) thumb.append(element('span',{className:'badge',textContent:'Current'}));
+    const wide=doc.current.prefs.format==='wide';
+    if(wide) thumb.classList.add('wide');
     thumb.append(element('span',{className:'cta',textContent:verb}));
     const primary=element('button',{type:'button',className:'projectOpen',onclick:open},thumb);
     primary.setAttribute('aria-label',verb+' '+name+(mine?', current project':''));
     const title=element('h3',{textContent:name,title:name});
     const when=element('span',{textContent:ago(doc.updated),title:'Last edited '+date(doc.updated)});
-    const info=element('p',{},[fmtTime(doc.current.duration),scenes(doc.current),''].join(' · '),when);
+    const info=element('p',{},[fmtTime(doc.current.duration),scenes(doc.current),...(wide?['16:9']:[]),''].join(' · '),when);
     const more=button('','projectMore');
     more.innerHTML='<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">'+
       '<circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></svg>';
@@ -170,7 +173,7 @@ export function initProjectGallery(actions,draw){
       return element('li',{},
         element('div',{},
           element('strong',{textContent:(entry.manual?'Saved':'Auto')+' · '+date(entry.savedAt)}),
-          element('span',{textContent:[entry.name,fmtTime(entry.duration),scenes(entry),ago(entry.savedAt)].join(' · ')})),
+          element('span',{textContent:[entry.name,fmtTime(entry.duration),scenes(entry),FORMATS[entry.prefs.format]?.label??'9:16',ago(entry.savedAt)].join(' · ')})),
         restore);
     });
     const view=element('section',{className:'versions'},back,

@@ -245,7 +245,7 @@ export async function readProject(){
       return {id,rev:doc.rev,data:doc.current,files,thumbKey:doc.thumb?.key};
     });
     const {prefs,options}=result.data;
-    applySettings(prefs);
+    applySettings({format:'vertical',...prefs});     // all there was before the choice
     for(const k of extras) if(typeof options[k]===typeof state[k]) state[k]=options[k];
     $('projectName').value=result.data.name;
     return result;
@@ -401,7 +401,10 @@ async function recent(){
     if(!blob || !label.isConnected) return;
     const img=document.createElement('img');
     img.alt='';
-    img.onload=()=>URL.revokeObjectURL(img.src);
+    img.onload=()=>{
+      img.classList.toggle('wide',img.naturalWidth>img.naturalHeight);
+      URL.revokeObjectURL(img.src);
+    };
     img.src=URL.createObjectURL(blob);
     button.prepend(img);
   }catch{ $('storageHint').textContent='Browser storage unavailable. Changes will not be saved.'; }

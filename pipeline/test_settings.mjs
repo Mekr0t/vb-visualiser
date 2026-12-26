@@ -15,6 +15,15 @@ assert.equal(schema.properties.lyrSize.minimum,70);
 assert.equal(schema.additionalProperties,false);
 assert.deepEqual(schema.required,Object.keys(schema.properties));
 assert(!schema.properties.theme.enum.includes('custom'));
+// The shape of the video is the user's: a setting, but not the Director's.
+assert(!('format' in schema.properties));
+assert.equal(state.format,'vertical');
+validateSettings({format:'wide'});
+assert.throws(()=>validateSettings({format:'16:9'}),/format/);
+// Likewise what one click of the export button makes.
+for(const key of ['multiExport','exportVertical','exportWide']) assert(!(key in schema.properties));
+validateSettings({multiExport:true,exportVertical:'skip',exportWide:'range'});
+assert.throws(()=>validateSettings({exportWide:'both'}),/exportWide/);
 // Every value offered to the Director must actually be accepted by the app.
 const candidate=Object.fromEntries(schema.required.map(key=>[key,state[key]]));
 validateSettings(candidate);

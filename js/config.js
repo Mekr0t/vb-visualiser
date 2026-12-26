@@ -1,7 +1,3 @@
-// Canvas dimensions (9:16, TikTok/Reels native)
-export const W = 1080;
-export const H = 1920;
-
 // The last two are filled in at runtime — `auto` from the cover art (see
 // palette.js), `custom` from the user's pickers — but they live here so the
 // theme row and every THEMES[state.theme] lookup treat them like any other.

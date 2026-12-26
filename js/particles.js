@@ -1,4 +1,5 @@
-import { W, H, THEMES } from './config.js';
+import { THEMES } from './config.js';
+import { W, H } from './format.js';
 import { state } from './state.js';
 import { withAlpha } from './utils.js';
 import { mediaPaused, rand } from './clock.js';

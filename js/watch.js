@@ -14,7 +14,7 @@ const around=['studioBar','tools','console','player','panelResize','startPanel']
 
 export function initWatch(){
   const stage=$('stage'), bar=$('watchBar'), seek=$('watchSeek'), play=$('watchPlay');
-  let on=false, native=false, timer=0, raf=0, seeking=false, back=null, scrolled=[];
+  let on=false, native=false, opening=0, timer=0, raf=0, seeking=false, back=null, scrolled=[];
   const fullscreen=()=>document.fullscreenElement??document.webkitFullscreenElement;
   const scrollers=()=>[document.documentElement,$('app'),$('console')];
 
@@ -60,6 +60,7 @@ export function initWatch(){
     if(on) return;
     on=true;
     native=false;
+    const mine=++opening;
     back=document.activeElement;
     scrolled=scrollers().map(el=>[el,el.scrollLeft,el.scrollTop]);
     document.body.classList.add('watch');
@@ -71,9 +72,14 @@ export function initWatch(){
     stage.focus({preventScroll:true});
     wake();
     try{
-      await (stage.requestFullscreen??stage.webkitRequestFullscreen)?.call(stage,{navigationUI:'hide'});
+      const asked=(stage.requestFullscreen??stage.webkitRequestFullscreen)?.call(stage,{navigationUI:'hide'});
+      if(!asked) return;             // not there, or an old one that only sends events
+      await asked;
       // Left again while the browser was still deciding.
       if(!on) close();
+      // Left within a frame, the events come too late to have seen it full.
+      else if(fullscreen()===stage) native=true;
+      else if(mine===opening) leave();
     }catch{/* refused: the page layout stands in */}
   }
   async function close(){

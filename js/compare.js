@@ -14,6 +14,7 @@ import {isRecording} from './recorder.js';
 import {clock} from './clock.js';
 import {fontsFor,stopPreview} from './hover.js';
 import {createGate} from './pace.js';
+import {fitCanvas} from './format.js';
 
 // `current()` is the style on screen, `scene()` the cut at the playhead,
 // `apply(id)` what picking a card does.
@@ -85,6 +86,7 @@ export function initCompare({current,scene,apply}){
     fill(sides[0].select,'current');
     fill(sides[1].select,second);
     sides.forEach(choose);
+    for(const {canvas} of sides) fitCanvas(canvas,state.format,540);
     $('compareTransport').hidden=!state.hasTrack;
     $('compareHint').textContent='';
     paint();

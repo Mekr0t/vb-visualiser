@@ -1,6 +1,8 @@
 """Existing browser regressions, run with python -m unittest pipeline.test_browser."""
+import json
 import unittest
 import os
+import zlib
 from contextlib import contextmanager
 
 from playwright.sync_api import sync_playwright
@@ -1384,10 +1386,27 @@ class BrowserTests(unittest.TestCase):
                 left()
             page.evaluate("document.querySelector('#compareDialog').close()")
 
-            # Refused, then not there at all: the page does it, scroll kept.
+            # Left before any event could tell it was full, the request being
+            # answered before the way out or only after it.
+            page.evaluate("""()=>{
+              window.late=e=>{ if(document.fullscreenElement) e.stopImmediatePropagation(); };
+              addEventListener('fullscreenchange',late,true);
+            }""")
+            for request in ("p.then(()=>{document.exitFullscreen()}); return p",
+                            "return p.then(()=>document.exitFullscreen())"):
+                page.evaluate(f"""()=>{{ document.querySelector('#stage').requestFullscreen=function(o){{
+                    window.asked=true;
+                    const p=Element.prototype.requestFullscreen.call(this,o); {request}; }} }}""")
+                page.keyboard.press('f')
+                page.wait_for_function('window.asked')
+                left()
+                page.evaluate("()=>{ window.asked=false; delete document.querySelector('#stage').requestFullscreen; }")
+            page.evaluate("removeEventListener('fullscreenchange',late,true)")
+
+            # Refused, unanswered, then not there at all: the page does it, scroll kept.
             page.set_viewport_size({'width': 375, 'height': 560})
             page.click('[data-tool=export]')
-            for api in ("()=>Promise.reject(new TypeError('no'))", 'undefined'):
+            for api in ("()=>Promise.reject(new TypeError('no'))", '()=>{}', 'undefined'):
                 page.evaluate(f"""()=>{{ document.querySelector('#stage').requestFullscreen={api};
                     document.querySelector('#stage').webkitRequestFullscreen=undefined; }}""")
                 scrolled = page.evaluate("""()=>{const a=document.querySelector('#app');
@@ -1748,6 +1767,479 @@ class BrowserTests(unittest.TestCase):
             self.assertFalse(page.is_visible('#safeName'))
             load_sample(page, 10)
             self.assertTrue(page.is_visible('#safeZone'))
+
+    def test_format(self):
+        with studio() as page:
+            read = lambda: tuple(page.evaluate("""async()=>{
+              const {state}=await import('./js/state.js'), F=await import('./js/format.js');
+              const c=document.querySelector('#cv');
+              return [state.format,c.width,c.height,F.W,document.documentElement.dataset.frame??'vertical']}"""))
+            vertical, wide = ('vertical', 1080, 1920, 1080, 'vertical'), ('wide', 1920, 1080, 1920, 'wide')
+
+            def fits(message):
+                box = page.evaluate("""()=>{const r=e=>document.querySelector(e).getBoundingClientRect();
+                  const c=r('#cv'), s=r('#stage');
+                  return {ratio:c.width/c.height, width:c.width/s.width, height:c.height/s.height,
+                    inside:c.left>=s.left-1 && c.right<=s.right+1 && c.top>=s.top-1 && c.bottom<=s.bottom+1,
+                    overflow:document.documentElement.scrollWidth>innerWidth}}""")
+                self.assertAlmostEqual(box['ratio'], 16 / 9, delta=.03, msg=message)
+                self.assertTrue(box['inside'], (message, box))
+                self.assertFalse(box['overflow'], message)
+                return max(box['width'], box['height'])
+
+            page.click('[data-tool=export]')
+            page.click('[data-format=wide]')
+            self.assertEqual(read(), wide)
+            self.assertIn('16:9', page.inner_text('#startPanel .startFormat'))
+            fits('start screen')
+            page.click('[data-format=vertical]')
+            load_sample(page, 10)
+            page.click('[data-zone=reels]')
+            self.assertEqual(read(), vertical)
+            self.assertIn('1080 × 1920', page.inner_text('#exportSummary'))
+            self.assertEqual(names(page), (None, None))
+
+            # One step, paused: the held picture is drawn again in its new shape.
+            page.wait_for_timeout(3500)
+            page.click('[data-format=wide]')
+            self.assertEqual(read(), wide)
+            self.assertEqual(names(page), ('Format', None))
+            page.wait_for_function("""()=>{const c=document.querySelector('#cv');
+              const d=c.getContext('2d').getImageData(0,0,1920,1080).data, seen=new Set();
+              for(let i=0;i<d.length;i+=4004) seen.add(d[i]>>3); return seen.size>5}""")
+            self.assertIn('1920 × 1080', page.inner_text('#exportSummary'))
+            self.assertEqual(page.get_attribute('[data-format=wide]', 'aria-pressed'), 'true')
+            self.assertEqual(page.get_attribute('[data-format=vertical]', 'aria-pressed'), 'false')
+            self.assertFalse(page.is_visible('#safeZone'))
+            self.assertTrue(page.is_disabled('[data-zone=reels]'))
+            self.assertIn('vertical', page.inner_text('#safeHint'))
+            page.click('#undoBtn')
+            self.assertEqual(read(), vertical)
+            self.assertTrue(page.is_visible('#safeZone'), 'the choice was kept')
+            self.assertTrue(page.is_enabled('[data-zone=reels]'))
+            page.click('#redoBtn')
+            self.assertEqual(read(), wide)
+
+            # Playing, with trails: nothing of the other format is left behind.
+            page.evaluate("async()=>{(await import('./js/state.js')).state.fxTrails=80}")
+            page.click('#playBtn')
+            for name, shape in (('vertical', vertical), ('wide', wide)):
+                page.click(f'[data-format={name}]')
+                page.wait_for_timeout(150)
+                self.assertEqual(read(), shape)
+            page.click('#playBtn')
+
+            self.assertGreater(fits('quick'), .9)
+            page.click('[data-space=studio]')
+            self.assertGreater(fits('studio with the timeline'), .9)
+            page.click('#timelineToggle')
+            self.assertGreater(fits('studio'), .9)
+            page.click('#cleanBtn')
+            self.assertGreater(fits('clean screen'), .99)
+            page.keyboard.press('Escape')
+            page.click('#fullscreenBtn')
+            self.assertGreater(fits('full screen player'), .99)
+            page.keyboard.press('Escape')
+            page.wait_for_function("!document.body.classList.contains('watch')")
+            page.set_viewport_size({'width': 375, 'height': 760})
+            self.assertGreater(fits('phone'), .9)
+            page.set_viewport_size({'width': 1280, 'height': 900})
+
+            shape = lambda selector: page.evaluate("""s=>{const c=document.querySelector(s), r=c.getBoundingClientRect();
+              return [c.width/c.height,r.width/r.height]}""", selector)
+            page.click('button[data-tool=style]')
+            page.click('#compareBtn')
+            for ratio in shape('#canvasA'):
+                self.assertAlmostEqual(ratio, 16 / 9, delta=.03)
+            page.click('#closeCompare')
+            page.click('#smartCreate')
+            page.wait_for_selector('#ideasDialog[open]')
+            for ratio in shape('.idea canvas'):
+                self.assertAlmostEqual(ratio, 16 / 9, delta=.03)
+            use_idea(page)
+            self.assertEqual(read(), wide, 'a style brings no format')
+
+            # Recording holds on to it.
+            page.click('[data-tool=export]')
+            page.click('#recBtn')
+            page.wait_for_selector('#recBtn.recording')
+            page.wait_for_selector('[data-format=vertical]:disabled')
+            page.evaluate("document.querySelector('[data-format=vertical]').click()")
+            self.assertEqual(read(), wide)
+            page.wait_for_timeout(700)
+            with page.expect_download() as download:
+                page.click('#recBtn')
+            size = page.evaluate("""async bytes=>{const v=document.createElement('video');
+              v.src=URL.createObjectURL(new Blob([new Uint8Array(bytes)]));
+              await new Promise((r,j)=>{v.onloadedmetadata=r;v.onerror=()=>j(Error('unreadable'))});
+              return [v.videoWidth,v.videoHeight]}""", list(download.value.path().read_bytes()))
+            self.assertEqual(size, [1920, 1080])
+            page.wait_for_selector('[data-format=vertical]:enabled')
+
+            # And so does an MP4, whose header says it at offset 24 of the sample entry.
+            page.evaluate("""async()=>{const {state}=await import('./js/state.js');
+              Object.assign(state,{recRange:true,recFrom:2,recTo:2.3})}""")
+
+            def export(fps):
+                page.click(f'[data-fps="{fps}"]')
+                with page.expect_download(timeout=90000) as download:
+                    page.click('#mp4Btn')
+                    page.wait_for_selector('#exportDialog[open]')
+                    page.evaluate("document.querySelector('[data-format=vertical]').click()")
+                data = download.value.path().read_bytes()
+                at = data.index(b'avc1', data.index(b'stsd')) + 28
+                page.wait_for_selector('#exportDialog', state='hidden')
+                return [int.from_bytes(data[at + i:at + i + 2], 'big') for i in (0, 2)]
+
+            for fps in (30, 60):
+                self.assertEqual(export(fps), [1920, 1080], fps)
+                self.assertEqual(read(), wide)
+
+            # Lent for one file, as an export of several formats would.
+            lent = page.evaluate("""async()=>{
+              const {withFormat}=await import('./js/render.js'), {makeMP4}=await import('./js/mp4.js');
+              const {undo}=await import('./js/history.js'), {state}=await import('./js/state.js');
+              const title=document.querySelector('#undoBtn').title;
+              const file=await withFormat('vertical',()=>
+                makeMP4({from:2,to:2.2},30,new AbortController().signal,()=>{}));
+              const v=document.createElement('video'); v.src=URL.createObjectURL(file);
+              await new Promise(r=>{v.onloadedmetadata=r});
+              return [v.videoWidth,v.videoHeight,state.format,title===document.querySelector('#undoBtn').title];
+            }""")
+            self.assertEqual(lent, [1080, 1920, 'wide', True])
+            self.assertEqual(read(), wide)
+
+    def test_format_in_projects(self):
+        with studio() as page:
+            stage = lambda: page.evaluate("""async()=>[(await import('./js/state.js')).state.format,
+                document.querySelector('#cv').width]""")
+            load_sample(page, 10)
+            page.click('[data-tool=export]')
+            page.click('[data-format=wide]')
+            page.wait_for_function(f"async()=>(await ({RECORDS})())[0]?.current.prefs.format==='wide'")
+            page.click('#projectsBtn')
+            page.click('#saveVersion')
+            wait_for_versions(page)
+            thumb = page.locator('#projectList article.current .thumb.wide img')
+            for _ in range(60):
+                thumb.wait_for()
+                shape = thumb.evaluate('async i=>{await i.decode(); return [i.naturalWidth,i.naturalHeight]}')
+                if shape == [480, 270]:
+                    break
+                page.wait_for_timeout(100)
+            self.assertEqual(shape, [480, 270])
+            with page.expect_download() as download:
+                project_action(page, 'Export .vbproject')
+            data = download.value.path().read_bytes()
+
+            # One saved before there was a choice, while the last one here is wide.
+            page.evaluate(SEED, ['Old one'])
+            page.evaluate("""async()=>{
+              const db=await new Promise(r=>{const q=indexedDB.open('vb.studio.projects');q.onsuccess=()=>r(q.result)});
+              const store=db.transaction('projects','readwrite').objectStore('projects');
+              const doc=await new Promise(r=>{const q=store.get('seed-0');q.onsuccess=()=>r(q.result)});
+              delete doc.current.prefs.format;
+              for(const old of doc.history) delete old.prefs.format;
+              await new Promise(r=>{store.put(doc).onsuccess=r});
+              db.close();
+            }""")
+            page.click('#closeProjects')
+            page.click('#projectsBtn')
+            old = page.locator('#projectList article[data-id=seed-0]')
+            image = old.locator('.thumb:not(.wide) img')
+            image.wait_for()
+            self.assertEqual(image.evaluate('async i=>{await i.decode(); return [i.naturalWidth,i.naturalHeight]}'), [270, 480])
+            old.locator('.projectOpen').click()
+            page.wait_for_url('**project=seed-0**')
+            page.wait_for_selector('#player.loaded')
+            self.assertEqual(stage(), ['vertical', 1080])
+            page.click('#projectsBtn')
+            with page.expect_download() as download:
+                project_action(page, 'Export .vbproject', page.locator('#projectList article.current'))
+            before = download.value.path().read_bytes()
+
+            def bring(payload):
+                page.set_input_files('#projectFile', {'name': 'b.vbproject',
+                                     'mimeType': 'application/octet-stream', 'buffer': payload})
+
+            def without_format(payload):
+                """The same backup as an earlier version of the app wrote it."""
+                length = int.from_bytes(payload[4:8], 'little')
+                manifest = json.loads(payload[12:12 + length])
+                for entry in [manifest['current'], *manifest['history']]:
+                    entry['prefs'].pop('format', None)
+                return repack(payload, length, manifest)
+
+            def repack(payload, length, manifest):
+                text = json.dumps(manifest).encode()
+                return (payload[:4] + len(text).to_bytes(4, 'little') +
+                        zlib.crc32(text).to_bytes(4, 'little') + text + payload[12 + length:])
+
+            here = page.url
+            bring(data)
+            page.wait_for_function('was=>location.href!==was', arg=here)
+            page.wait_for_selector('#player.loaded')
+            self.assertEqual(stage(), ['wide', 1920], 'from a backup')
+            page.wait_for_timeout(500)            # the settings remember wide by now
+            page.click('#projectsBtn')
+            here = page.url
+            bring(without_format(before))
+            page.wait_for_function('was=>location.href!==was', arg=here)
+            page.wait_for_selector('#player.loaded')
+            self.assertEqual(stage(), ['vertical', 1080], 'an old backup')
+            page.click('#projectsBtn')
+            length = int.from_bytes(data[4:8], 'little')
+            broken = json.loads(data[12:12 + length])
+            broken['current']['prefs']['format'] = 'square'
+            bring(repack(data, length, broken))
+            page.wait_for_selector('#libraryStatus:has-text("format")')
+
+            # A new song keeps the format last used, like the rest of the look.
+            page.click('#closeProjects')
+            page.click('[data-tool=export]')
+            page.click('[data-format=wide]')
+            page.wait_for_function("JSON.parse(localStorage.getItem('vb.prefs.v1')||'{}').format==='wide'")
+            page.goto(page.url.split('?')[0] + '?demo=0')
+            page.wait_for_selector('body.starting')
+            self.assertEqual(stage(), ['wide', 1920])
+            page.wait_for_selector('#resumeProject img')
+            self.assertTrue(page.evaluate("""async()=>{const i=document.querySelector('#resumeProject img');
+              await i.decode(); return i.matches('.wide')===(i.naturalWidth>i.naturalHeight)}"""))
+
+    def test_export_several(self):
+        with studio() as page:
+            downloads = []
+            page.on('download', lambda download: downloads.append(download))
+            load_sample(page, 2)
+            page.click('[data-tool=export]')
+            status = lambda: page.inner_text('#recStatus')
+            button = lambda: (page.inner_text('#mp4Btn'), page.is_enabled('#mp4Btn'))
+            links = lambda: page.locator('#exportFiles a').all_inner_texts()
+            choose = lambda tall, wide: (page.select_option('#exportVertical', tall),
+                                         page.select_option('#exportWide', wide))
+
+            def span(start, end):
+                page.fill('#recFrom', start)
+                page.fill('#recTo', end)
+                page.press('#recTo', 'Tab')
+
+            def size(path):
+                data = path.read_bytes()
+                at = data.index(b'avc1', data.index(b'stsd')) + 28
+                return tuple(int.from_bytes(data[at + i:at + i + 2], 'big') for i in (0, 2))
+
+            def run():
+                downloads.clear()
+                page.click('#mp4Btn')
+                page.wait_for_selector('#exportDialog[open]', state='attached')
+                page.wait_for_selector('#exportDialog', state='hidden', timeout=120000)
+                page.wait_for_timeout(500)
+                return [d.suggested_filename for d in downloads]
+
+            def stage():
+                return page.evaluate("""async()=>{
+                  const {state}=await import('./js/state.js'), cv=document.querySelector('#cv');
+                  const undo=document.querySelector('#undoBtn');
+                  return [state.format,cv.width,cv.height,document.documentElement.dataset.frame||'vertical',
+                          undo.title,undo.disabled,localStorage.getItem('vb.prefs.v1')];
+                }""")
+
+            # Off: the button, the summary and the file name are as they were.
+            self.assertFalse(page.is_checked('#tMulti'))
+            self.assertFalse(page.is_visible('#multiRows'))
+            self.assertFalse(page.is_visible('#recFormatHint'))
+            page.check('#tRecRange', force=True)
+            span('0:02', '0:02.4')
+            self.assertEqual(button(), ('Export MP4', True))
+            self.assertIn('Clip · 0:01 · 30 fps · 1080 × 1920', page.inner_text('#exportSummary'))
+            names = run()
+            self.assertEqual(len(names), 1)
+            self.assertNotRegex(names[0], '9x16|16x9')
+            self.assertEqual(links(), [])
+
+            page.click('label:has(#tMulti)')
+            self.assertEqual([page.input_value('#exportVertical'), page.input_value('#exportWide')], ['range', 'full'])
+            self.assertEqual(button(), ('Export 2 MP4s', True))
+            summary = page.inner_text('#exportSummary').splitlines()
+            self.assertEqual(summary, ['9:16 · 0:01 · 30 fps · 1080 × 1920', '16:9 · 0:35 · 30 fps · 1920 × 1080'])
+            self.assertIn('0:02–0:02 · 0:01', page.inner_text('#exportVerticalLength'))
+            self.assertIn('Full song · 0:35', page.inner_text('#exportWideLength'))
+            self.assertIn('one file', page.inner_text('#recFormatHint'))
+            page.uncheck('#tRecRange', force=True)
+            self.assertIn('No range set: full song · 0:35', page.inner_text('#exportVerticalLength'))
+            page.check('#tRecRange', force=True)
+            choose('skip', 'skip')
+            self.assertEqual(button(), ('Export MP4s', False))
+            self.assertIn('Choose at least one', page.inner_text('#exportSummary'))
+            span('0:05', '0:03')
+            choose('range', 'skip')
+            self.assertFalse(button()[1])
+            self.assertIn('end must come after', page.inner_text('#exportSummary'))
+            choose('range', 'full')
+            self.assertEqual(button(), ('Export 1 MP4', True))
+
+            # Two files, each in its own shape; the project is left as it was.
+            span('0:02', '0:02.4')
+            choose('range', 'range')
+            page.wait_for_timeout(600)
+            before = stage()
+            page.evaluate("""()=>{
+              const bar=document.querySelector('#exportDialog progress'), seen=window.__progress=[];
+              const titles=window.__titles=[], title=document.querySelector('#exportDialog strong');
+              new MutationObserver(()=>bar.hasAttribute('value')&&seen.push(bar.value)).observe(bar,{attributes:true});
+              new MutationObserver(()=>titles.push(title.textContent)).observe(title,{childList:true});
+            }""")
+            names = run()
+            self.assertEqual(len(names), 2)
+            self.assertTrue(names[0].endswith(' 9x16.mp4') and names[1].endswith(' 16x9.mp4'), names)
+            self.assertEqual([size(d.path()) for d in downloads], [(1080, 1920), (1920, 1080)])
+            self.assertEqual(stage(), before)
+            self.assertEqual(page.evaluate('__titles'), ['Rendering MP4', 'Rendering 1 of 2 · 9:16',
+                                                         'Rendering 2 of 2 · 16:9'])
+            progress = page.evaluate('__progress')
+            self.assertEqual(progress, sorted(progress))
+            self.assertEqual(progress[-1], 1)
+            self.assertEqual(status(), 'Saved 9:16 and 16:9.')
+
+            # Each can be saved again, well after save() let its own address go.
+            self.assertEqual(links(), names)
+            self.assertRegex(page.inner_text('#exportFiles'), r'\d\.\d MB')
+            page.wait_for_timeout(2500)
+            with page.expect_download() as again:
+                page.click('#exportFiles a >> nth=1')
+            self.assertEqual(again.value.suggested_filename, names[1])
+            self.assertEqual(size(again.value.path()), (1920, 1080))
+            old = page.get_attribute('#exportFiles a', 'href')
+            alive = "async url=>{try{await fetch(url);return true}catch{return false}}"
+            self.assertTrue(page.evaluate(alive, old))
+
+            # The project's own format changes nothing about it.
+            page.click('[data-format=wide]')
+            page.wait_for_timeout(600)
+            before = stage()
+            self.assertIn('16:9', page.inner_text('#recFormatHint'))
+            self.assertEqual(len(run()), 2)
+            self.assertEqual([size(d.path()) for d in downloads], [(1080, 1920), (1920, 1080)])
+            self.assertEqual(stage(), before)
+            self.assertFalse(page.evaluate(alive, old), 'a new export lets the old files go')
+            page.click('#undoBtn')
+            page.wait_for_timeout(600)           # the undone format is saved
+
+            # One file failing: the other is still made and both are reported.
+            for width, saved, failed in ((1920, '9:16', '16:9'), (1080, '16:9', '9:16')):
+                page.evaluate("""width=>{
+                  window.supported??=VideoEncoder.isConfigSupported.bind(VideoEncoder);
+                  VideoEncoder.isConfigSupported=async c=>c.width===width?{supported:false}:supported(c);
+                }""", width)
+                before = stage()
+                names = run()
+                self.assertEqual(len(names), 1)
+                self.assertEqual(status(), f'Saved {saved}. {failed} failed: H.264 unavailable at this frame rate.')
+                self.assertIn('warn', page.get_attribute('#recStatus', 'class'))
+                self.assertEqual(links(), names)
+                self.assertEqual(stage(), before)
+            page.evaluate('()=>{VideoEncoder.isConfigSupported=supported}')
+
+            # Cancel during the second: the first is kept.
+            span('0:02', '0:06')
+            page.wait_for_timeout(600)
+            before = stage()
+            downloads.clear()
+            page.click('#mp4Btn')
+            page.wait_for_selector('#exportDialog strong:has-text("2 of 2")')
+            page.click('#exportDialog button')
+            page.wait_for_selector('#exportDialog', state='hidden')
+            page.wait_for_timeout(1500)
+            self.assertEqual([d.suggested_filename[-9:] for d in downloads], [' 9x16.mp4'])
+            self.assertEqual(status(), 'Export cancelled. Saved 9:16.')
+            self.assertEqual(len(links()), 1)
+            self.assertEqual(stage(), before)
+
+            # Another song arriving mid-run ends it, and the old files go.
+            downloads.clear()
+            page.click('#mp4Btn')
+            page.wait_for_selector('#exportDialog strong:has-text("1 of 2")')
+            page.set_input_files('#fileInput', ROOT / 'demo/track.wav')
+            page.wait_for_selector('#exportDialog', state='hidden')
+            page.wait_for_timeout(1500)
+            self.assertEqual(len(downloads), 0)
+            self.assertEqual(links(), [])
+            self.assertEqual(status(), 'Export cancelled.')
+
+    def test_export_choices_are_kept(self):
+        with studio() as page:
+            load_sample(page, 2)
+            page.click('[data-tool=export]')
+            read = lambda: [page.is_checked('#tMulti'), page.input_value('#exportVertical'),
+                            page.input_value('#exportWide')]
+            page.click('[data-format=wide]')
+            page.click('label:has(#tMulti)')
+            page.select_option('#exportVertical', 'skip')
+            page.select_option('#exportWide', 'range')
+            # No step of their own: undo goes straight to the format.
+            page.click('#undoBtn')
+            self.assertEqual(read(), [True, 'skip', 'range'])
+            self.assertTrue(page.is_disabled('#undoBtn'))
+            page.wait_for_timeout(700)
+            page.wait_for_selector('#saveState:has-text("Saved locally")', state='attached')
+            page.reload()
+            if 'project=' not in page.url:
+                page.click('#resumeProject')
+            page.wait_for_selector('#player.loaded')
+            self.assertEqual(read(), [True, 'skip', 'range'])
+            origin = page.url.split('?')[0]
+            page.goto(origin + '?demo=0')
+            self.assertEqual(read(), [True, 'skip', 'range'])
+            with page.expect_navigation():
+                page.evaluate("document.querySelector('#resetPrefsBtn').click()")
+            self.assertEqual(read(), [False, 'range', 'full'])
+
+    def test_take_about_to_roll(self):
+        with studio() as page:
+            load_sample(page, 2)
+            page.click('[data-tool=export]')
+            page.click('[data-format=wide]')
+            # Record, then undo the format while the seek back is still running.
+            press = """async then=>{
+              const {state}=await import('./js/state.js'), {audio}=await import('./js/audio.js');
+              const {isExporting,isRecording}=await import('./js/recorder.js');
+              const file=new File([await (await fetch('/demo/track.wav')).blob()],'other.wav',{type:'audio/wav'});
+              audio.currentTime=8;
+              await new Promise(r=>audio.addEventListener('seeked',r,{once:true}));
+              document.querySelector('#recBtn').click();
+              const pending=isExporting() && !isRecording();
+              if(then==='undo'){
+                document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true}));
+                document.querySelector('#undoBtn').click();
+              }else{
+                const picked=new DataTransfer(), input=document.querySelector('#fileInput');
+                picked.items.add(file);
+                input.files=picked.files;
+                input.dispatchEvent(new Event('change'));
+                await new Promise(r=>audio.addEventListener('loadedmetadata',r,{once:true}));
+              }
+              return [pending,state.format,document.querySelector('#cv').width,isExporting()];
+            }"""
+            self.assertEqual(page.evaluate(press, 'undo'), [True, 'wide', 1920, True])
+            page.wait_for_selector('#recBtn.recording')
+            page.wait_for_timeout(600)
+            with page.expect_download():
+                page.click('#recBtn')
+            page.wait_for_function("document.querySelector('#recStatus').textContent.startsWith('Saved')")
+            page.click('#undoBtn')
+            self.assertEqual(page.evaluate("document.querySelector('#cv').width"), 1080)
+
+            # Another song before it rolled: nothing is left pending, and it says so.
+            self.assertEqual(page.evaluate(press, 'another song'), [True, 'vertical', 1080, False])
+            page.wait_for_timeout(500)
+            self.assertFalse(page.locator('#recBtn.recording').count())
+            self.assertEqual(page.inner_text('#filename'), 'other.wav')
+            self.assertEqual(page.inner_text('#recStatus'), 'Recording cancelled: the song changed')
+            self.assertIn('warn', page.get_attribute('#recStatus', 'class'))
+            page.click('#shortClip')
+            self.assertTrue(page.inner_text('#recStatus').startswith('Will export'))
+            page.click('#fullSong')
+            self.assertEqual(page.inner_text('#recStatus'), '')
 
     def test_existing_suite(self):
         with server({'/test.html': ROOT / 'test.html'}) as origin, sync_playwright() as pw:

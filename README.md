@@ -1,6 +1,7 @@
 # VB Visualizer
 
-Browser-first 9:16 music visualizer for TikTok / Reels. Drop in a track, get
+Browser-first music visualizer, 9:16 for TikTok, Reels and Shorts or 16:9 for
+YouTube. Drop in a track, get
 reactive visuals with synced lyrics, export the video. No backend, no build
 step — plain ES modules.
 
@@ -73,7 +74,7 @@ palette extractor handles that, `captureStream()` then throws and the recorder
 
 ## Tests
 
-Open `test.html` on the same server: 535 assertions, no framework, no install,
+Open `test.html` on the same server: 581 assertions, no framework, no install,
 no network. Test audio is synthesised in the page, so it runs offline, and the
 tab title carries the result so you don't have to read the page to know.
 
@@ -241,7 +242,20 @@ pushes in around jumps and reframes the lyrics. Intro and outro are timed
 relative to the full song. The camera follows energy only; the verse and
 chorus labels of the **Sections** lane play no part in it. Safe mode and reduced motion suppress camera movement.
 
-**Export MP4** — WebCodecs encodes each 1080×1920 frame at 30 or 60 fps.
+**Format** (in Export) — 9:16 at 1080×1920 or 16:9 at 1920×1080. It belongs to
+the project: saved with it, in its versions and backups, and one step in Undo.
+Projects from before the choice open as 9:16. A new song starts in the format
+used last, like the rest of the look. The wide picture has a layout of its own:
+visual above, longer lyric lines in the lower third, the song card in the lower
+left corner, and full-width bars, waves and landscapes. Lyrics stay clear of the
+card at every size and height. Uploaded backgrounds are cropped anew for each
+format, so check their framing after switching. Style cards and the animation
+and transition tiles always show the vertical picture; Smart Create, Compare,
+hover previews and project pictures show the project's own. The format can't
+change during a recording or an export, and the Python pipeline makes vertical
+video only.
+
+**Export MP4** — WebCodecs encodes each frame at 30 or 60 fps.
 The browser combines H.264 video and AAC audio locally using the bundled
 `mp4-muxer` 5.2.2 (MIT, see `js/vendor/mp4-muxer.LICENSE`). Use localhost
 or HTTPS and a browser with both encoders. Output is held in memory until
@@ -250,10 +264,24 @@ uses MediaRecorder instead (MP4 or WebM). Keep the tab visible for live
 recording. **Clean screen** (in Export, or C) hides everything but the
 picture for an external recorder.
 
+**Export several files** (a switch above the button, off by default) makes the
+9:16 and the 16:9 MP4 with one click, whatever the project's format. Each takes
+the **Selected range** (From/To, or the full song without them), the **Full
+song**, or **Don't export**: to begin with the selection as 9:16 (a Best part,
+say) and the full song as 16:9. The files are rendered one after the other with
+the same frame rate, and each downloads as soon as it is done, with ` 9x16` or
+` 16x9` after its name. The browser may ask to allow several downloads; the
+finished files also stay as links under the button until the next export or
+another song. **Cancel** stops the current file and the rest. A file that fails
+is named and the other is still made. Real-time recording still makes one file,
+in the project's format. The three choices are remembered like the frame rate
+and are not undo steps.
+
 **Safe zones** (in Export) shade what TikTok, Reels or Shorts cover with their
 own buttons and captions, and outline the clear area. It is an overlay on the
 preview, never part of the canvas, so no export or recording contains it; Clean
-screen, the full screen player and the start screen hide it. Margins on
+screen, the full screen player and the start screen hide it. These platforms
+are vertical, so in 16:9 it is off and the choice waits. Margins on
 1080×1920, in `js/safezones.js`:
 
 | | Top | Bottom | Left | Right |
@@ -461,7 +489,7 @@ keep their original hard cut until you change them.
 
 The arrows in the top bar, Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z (or Ctrl+Y) step
 back and forth through one history of everything that shapes the video: styles,
-colours, effects, typography, text, backgrounds and covers with their framing,
+the format, colours, effects, typography, text, backgrounds and covers with their framing,
 Director, Smart Create, cuts, line times, sync offset and lyrics. The tooltip
 names the step. A slider drag, a burst of typing, a preset or a whole **Edit &
 sync** session is one step each, and quick repeats of a shortcut are one
@@ -507,7 +535,8 @@ redo work from any control except text fields, which keep the browser's own.
 ```
 index.html          UI markup (console panel + phone stage)
 css/style.css       UI chrome styling
-js/config.js        Canvas size, themes, lyric faces, modes, reduced-motion
+js/format.js        The two formats: frame size and the layout of each
+js/config.js        Themes, lyric faces, modes, reduced-motion
 js/state.js         Single shared mutable state object
 js/prefs.js         Settings persistence (localStorage, validated on load)
 js/history.js       Undo and redo for the whole edit
@@ -527,6 +556,7 @@ js/fft.js           FFT shared by the audio check, sections and offline renderin
 js/vendor/          js-yaml 4.1.0 (MIT), loaded only to read LRCLIB word timings
 js/editor.js        Tap-to-time lyrics editor (modal UI)
 js/recorder.js      Canvas + audio capture to MP4/WebM (MediaRecorder)
+js/batch.js         Several files in one export: what to make and the queue
 js/render.js        Frame loop, visual modes, lyrics stack, overlays
 js/preview.js       Previews and A/B views drawn by the same renderer
 js/hover.js         One preview animator, lazy stills and their fonts
@@ -565,6 +595,12 @@ registered. It needs a name in `NAMES`, a setting outside `prefs.js` a place in
 `KEYS`, and its painting a `control()` in `main.js`, which runs at boot and
 after every undo. Changes that don't happen inside such an event go through
 `edit()`; any other counts as automatic.
+
+`format.js` holds every position that depends on the frame, one table per
+format; `W`, `H` and `G` are those of the frame being drawn. A preview draws in
+another with `renderView(…,{format})`, and `withFormat(name,work)` in `render.js`
+lends the stage one for the length of an export without touching the project.
+Whatever is derived from the frame's size and kept has to be kept per format.
 
 Two arrays, deliberately: `lyr.lines` is authoring order (what you read,
 possibly with untimed rows mid-sync) and `lyr.timed` is the sorted, timed-only

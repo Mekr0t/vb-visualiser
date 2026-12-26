@@ -17,8 +17,9 @@ import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, ope
 estimateWordTimes, countEstimated, snapWordsToOnsets } from './lyrics.js';
 import { getOnsets, clearOnsetCache } from './onsets.js';
 import { initEditor, openEditor, closeEditor, isEditorOpen, stampCursor, paintPlayhead, moveEditorCursor } from './editor.js';
-import { initRecorder, isRecording, stopRecording } from './recorder.js';
-import { buildSpokeColors, startRenderLoop, setIntroStyle } from './render.js';
+import { initRecorder, isRecording, isExporting, stopRecording } from './recorder.js';
+import { buildSpokeColors, startRenderLoop, setIntroStyle, applyFormat } from './render.js';
+import {FORMATS} from './format.js';
 import {prepareDirector,currentShot} from './director.js';
 import {initHistory,edit,amendLyrics} from './history.js';
 import { loadPrefs, savePrefs, queueSavePrefs, clearPrefs } from './prefs.js';
@@ -842,11 +843,35 @@ $('tCoverArt').addEventListener('change',e=>{
   refreshArt();
 });
 
+/* ---------------- format ---------------- */
+// Hangs on the undo and on the projects as well: whoever changes state.format
+// paints, and the stage, the page and the summary follow.
+function paintFormat(){
+  applyFormat();
+  document.querySelectorAll('#formatSeg button').forEach(b=>{
+    const on=b.dataset.format===state.format;
+    b.classList.toggle('on',on);
+    b.setAttribute('aria-pressed',String(on));
+    b.disabled=isExporting();
+  });
+  $('startRatio').textContent=FORMATS[state.format].label;
+  document.dispatchEvent(new Event('vb:format'));
+}
+document.querySelectorAll('#formatSeg button').forEach(b=>b.addEventListener('click',()=>{
+  if(isExporting() || state.format===b.dataset.format) return;
+  state.format=b.dataset.format;
+  paintFormat();
+  queueSavePrefs();
+}));
+control(paintFormat);
+// A take can't change its size halfway.
+document.addEventListener('vb:recording',()=>setTimeout(paintFormat));
+
 /* ---------------- recording ---------------- */
 initRecorder({changed:queueProject});
 initSafeZones(queueSavePrefs);
 // Loading a different track mid-take would splice two songs into one file.
-audio.addEventListener('emptied',()=>{ if(isRecording()) stopRecording(); });
+audio.addEventListener('emptied',stopRecording);     // also a take still seeking
 
 /* ---------------- full screen player ---------------- */
 const watch=initWatch();
@@ -873,7 +898,7 @@ function exitClean(){
   previewFocus?.focus({preventScroll:true});
 }
 // #stage is the whole viewport once the console is hidden, so this really is
-// "tap anywhere" — #phone alone left a dead zone either side of the 9:16 frame.
+// "tap anywhere" — #phone alone left a dead zone either side of the frame.
 $('stage').addEventListener('click',()=>{
   if(document.body.classList.contains('clean')) exitClean();
 });

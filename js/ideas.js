@@ -17,6 +17,7 @@ import {prepareDirector} from './director.js';
 import {prepareStructure} from './structure.js';
 import {propose} from './arrange.js';
 import {songLines} from './sections.js';
+import {fitCanvas} from './format.js';
 
 // How often a look repeats shows in the scene strip.
 const SHADES=[1,.62,.4,.8,.25];
@@ -151,6 +152,7 @@ export function initIdeas({ready,apply}){
     shown=data;
     memo={time:audio.currentTime,paused:audio.paused,ended:audio.ended};
     stopPreview();
+    for(const {canvas} of cards) fitCanvas(canvas,state.format,360);
     dialog.showModal();
     grid.scrollLeft=0;
     paint();

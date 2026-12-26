@@ -3,13 +3,17 @@ import {beginOffline} from './offline.js';
 import {state} from './state.js';
 import {planarFrame} from './video-frame.js';
 import {prepareDirector} from './director.js';
+import {W,H} from './format.js';
 
 // Feed the muxer in small interleaved batches. All timestamps start at
 // the excerpt's first frame, even when the visual needs a history pre-roll.
+// The video has the format the stage has when this is called: the project's, or
+// the one withFormat() in render.js lends it. That must not change until it ends.
 export async function makeMP4({from,to},fps,signal,progress){
   if(!globalThis.VideoEncoder || !globalThis.AudioEncoder)
     throw Error('This browser needs WebCodecs and a secure context for MP4.');
-  const video={codec:fps===60?'avc1.64002A':'avc1.640028',width:1080,height:1920,
+  const width=W, height=H;
+  const video={codec:fps===60?'avc1.64002A':'avc1.640028',width,height,
     bitrate:fps===60?12e6:8e6,framerate:fps,avc:{format:'avc'},latencyMode:'realtime'};
   if(!(await VideoEncoder.isConfigSupported(video)).supported)
     throw Error('H.264 unavailable at this frame rate.');
@@ -25,7 +29,7 @@ export async function makeMP4({from,to},fps,signal,progress){
       throw Error('AAC encoding unavailable.');
     const target=new ArrayBufferTarget();
     const mux=new Muxer({target,fastStart:'in-memory',firstTimestampBehavior:'offset',
-      video:{codec:'avc',width:1080,height:1920},
+      video:{codec:'avc',width,height},
       audio:{codec:'aac',sampleRate:rate,numberOfChannels:channels}});
     const error=e=>{failure=e;};
     const output=add=>(chunk,meta)=>{try{add(chunk,meta);}catch(e){error(e);}};

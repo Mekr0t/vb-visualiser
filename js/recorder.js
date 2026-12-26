@@ -6,11 +6,13 @@ import {prepareStructure} from './structure.js';
 import {prepareDirector} from './director.js';
 import {songLines} from './sections.js';
 import {pickHighlight} from './highlight.js';
+import {FORMATS} from './format.js';
+import {OUTPUTS,planBatch,runBatch} from './batch.js';
 
 /*
   In-browser export.
 
-  Live recording pulls frames straight off the 1080x1920 canvas and the
+  Live recording pulls frames straight off the stage's canvas and the
   Web Audio graph feeds a MediaStreamDestination, so what lands in the file is
   the render itself — not a picture of this browser window. That means the
   console, the cursor, the OS notification that arrives mid-take and the size
@@ -49,6 +51,8 @@ export function isSupported(){
 let rec=null, chunks=[], ticker=null, startedAt=0, warned=false, stopAt=null;
 let capture=null;
 let forget=()=>{};     // drops a Best part still being looked for; see initRecorder
+let release=()=>{};    // lets go of the files of the last export of several
+let unroll=null;       // calls off a take that is still seeking to its start
 
 function liveVideo(canvas,fps){
   if(!globalThis.MediaStreamTrackGenerator || !globalThis.VideoFrame){
@@ -86,6 +90,8 @@ export function recWindow(){
 }
 
 export function isRecording(){ return !!rec && rec.state==='recording'; }
+// From the click on, so also while a take is only about to roll or a file is made.
+export const isExporting=()=>!!rec || !!$('exportDialog')?.open;
 
 function recStatus(msg,warn){
   const el=$('recStatus');
@@ -108,12 +114,14 @@ function audioTracks(){
 
 function extFor(mime){ return mime.includes('mp4')?'mp4':'webm'; }
 
-function save(blob,mime){
-  const base=($('projectName').value.trim() || `${(state.artist&&state.artist!=='Unknown artist')?state.artist+' - ':''}${state.title||'visualizer'}`)
-    .replace(/[\\/:*?"<>|]/g,'_');
+const fileBase=()=>($('projectName').value.trim() || `${(state.artist&&state.artist!=='Unknown artist')?state.artist+' - ':''}${state.title||'visualizer'}`)
+  .replace(/[\\/:*?"<>|]/g,'_');
+const megabytes=blob=>`${(blob.size/1048576).toFixed(1)} MB`;
+
+function save(blob,mime,name=`${fileBase()}.${extFor(mime)}`){
   const url=URL.createObjectURL(blob);
   const a=document.createElement('a');
-  a.href=url; a.download=`${base}.${extFor(mime)}`;
+  a.href=url; a.download=name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
@@ -129,7 +137,9 @@ function tick(){
   if(!warned) recStatus(`● Recording ${fmtTime(el)}${total} — keep this tab visible`);
 }
 
+// The take is over before anyone is told, so undo and the format come back.
 function cleanup(){
+  rec=null; unroll=null;
   capture?.stop(); capture=null;
   clearInterval(ticker); ticker=null;
   $('recBtn').classList.remove('recording');
@@ -139,6 +149,7 @@ function cleanup(){
 
 export function stopRecording(){
   if(!rec) return;
+  if(unroll){ unroll(); return; }
   if(rec.state!=='inactive') rec.stop();   // onstop assembles and downloads
   audio.pause();
 }
@@ -160,27 +171,26 @@ export function startRecording(fps){
     const stream=new MediaStream([capture.track,...audioTracks()]);
     rec=new MediaRecorder(stream,{
       mimeType:mime,
-      videoBitsPerSecond: fps>=60 ? 12e6 : 8e6   // 1080x1920 needs the headroom
+      videoBitsPerSecond: fps>=60 ? 12e6 : 8e6   // 1080p either way needs the headroom
     });
   }catch(err){
     cleanup();
-    rec=null;
     recStatus('Could not start the recorder — '+err.message,true);
     return;
   }
 
   forget();
+  release();
   chunks=[]; warned=false;
   rec.ondataavailable=e=>{ if(e.data && e.data.size) chunks.push(e.data); };
   rec.onerror=e=>{
     recStatus('Recording failed — '+((e.error&&e.error.name)||'unknown error'),true);
-    cleanup(); rec=null;
+    cleanup();
   };
   rec.onstop=()=>{
     cleanup();
     const blob=new Blob(chunks,{type:mime});
     chunks=[];
-    rec=null;
     if(!blob.size){ recStatus('Nothing was captured',true); return; }
     save(blob,mime);
     recStatus(`Saved ${extFor(mime).toUpperCase()} · ${(blob.size/1048576).toFixed(1)} MB`);
@@ -192,10 +202,11 @@ export function startRecording(fps){
   stopAt = state.recRange && win.to>win.from ? win.to : null;
 
   const begin=()=>{
+    unroll=null;                       // rolling: from here a stop saves
     // The editor's slow-motion aid must never leak into an export.
     audio.playbackRate=1;
     try{rec.start(1000);}
-    catch(error){cleanup();rec=null;recStatus(error.message,true);return;}
+    catch(error){cleanup();recStatus(error.message,true);return;}
     startedAt=performance.now();
     audio.play().catch(()=>{if(isRecording()) stopRecording();});
     $('recBtn').classList.add('recording');
@@ -208,6 +219,12 @@ export function startRecording(fps){
   audio.pause();
   if(Math.abs(audio.currentTime-win.from)>0.01){
     audio.addEventListener('seeked',begin,{once:true});
+    unroll=()=>{
+      audio.removeEventListener('seeked',begin);
+      cleanup();
+      // Only another song does this, and its range is painted by now.
+      recStatus('Recording cancelled: the song changed',true);
+    };
     audio.currentTime=win.from;
   }else{
     begin();
@@ -223,10 +240,24 @@ export function initRecorder({changed=()=>{}}={}){
   let picked=null;               // the range Best part chose, while it is in use
   let finding=0, ticket=0;       // the length being looked for
   function summary(){
+    const {W,H}=FORMATS[state.format];
     const ready=state.hasTrack && Number.isFinite(audio.duration) && audio.duration>0 && !audio.error;
     const {from,to}=recWindow();
     const valid=ready && to>from;
-    $('mp4Btn').disabled=!valid || !canEncode;
+    const multi=state.multiExport;
+    const plan=planBatch(state,{duration:ready?audio.duration:0,range:{from,to}});
+    const count=plan.filter(o=>o.valid).length;
+    $('mp4Btn').disabled=!(multi?count:valid) || !canEncode;
+    $('mp4Btn').textContent=!multi?'Export MP4':count?`Export ${count} MP4${count>1?'s':''}`:'Export MP4s';
+    $('multiRows').hidden=!multi;
+    for(const o of plan) $(o.key+'Length').textContent=!ready?''
+      :o.choice==='skip'?'Not exported'
+      :!o.valid?'End must come after the start'
+      :o.choice==='full'?`Full song · ${length(o)}`
+      :!state.recRange?`No range set: full song · ${length(o)}`
+      :`${fmtTime(o.from)}–${fmtTime(o.to)} · ${length(o)}`;
+    $('recFormatHint').hidden=!multi;
+    $('recFormatHint').textContent=`Real time records one file, in the project’s ${FORMATS[state.format].label}, over the selected range.`;
     btn.disabled=!isRecording() && (!valid || !canRecord);
     $('fullSong').disabled=!ready;
     $('shortClip').disabled=!ready || audio.duration<=10;
@@ -243,34 +274,108 @@ export function initRecorder({changed=()=>{}}={}){
     });
     $('bestSeg').setAttribute('aria-busy',String(!!finding));
     $('exportPick').hidden=ready || !document.body.classList.contains('starting');
+    const unavailable='MP4 encoding is unavailable here. '+(canRecord?'Use real-time recording below.':'Try a browser with WebCodecs.');
     $('exportSummary').textContent=!ready?'Add a playable song to export your video.'
+      :multi?(!canEncode?unavailable:planned(plan))
       :!valid?'Choose an end time after the start.'
-      :!canEncode?'MP4 encoding is unavailable here. '+(canRecord?'Use real-time recording below.':'Try a browser with WebCodecs.')
-      :[state.recRange?'Clip':'Full song',fmtTime(Math.ceil(to-from-.001)),state.recFps+' fps','1080 × 1920'].join(' · ');
+      :!canEncode?unavailable
+      :[state.recRange?'Clip':'Full song',length({from,to}),state.recFps+' fps',W+' × '+H].join(' · ');
   }
+  const length=({from,to})=>fmtTime(Math.ceil(to-from-.001));
+  // A line for every file asked for, whether it can be made or not.
+  const planned=plan=>plan.filter(o=>o.choice!=='skip').map(o=>{
+    const {W,H}=FORMATS[o.format];
+    return o.valid ? [o.label,length(o),state.recFps+' fps',W+' × '+H].join(' · ')
+      : `${o.label} · end must come after the start`;
+  }).join('\n') || 'Choose at least one file to export.';
   for(const event of ['emptied','loadedmetadata','error','durationchange']) audio.addEventListener(event,summary);
-  const dialog=$('exportDialog');
+  document.addEventListener('vb:format',summary);
+  /* The browser may hold a download back to ask first, long after save() has
+     let its address go, so each file of several stays on offer here. */
+  const files=$('exportFiles');
+  let urls=[];
+  release=()=>{
+    urls.forEach(url=>URL.revokeObjectURL(url));
+    urls=[];
+    files.replaceChildren();
+    files.hidden=true;
+  };
+  audio.addEventListener('emptied',release);
+  function offer(blob,name){
+    const link=document.createElement('a'), size=document.createElement('span');
+    urls.push(link.href=URL.createObjectURL(blob));
+    link.download=link.textContent=name;
+    size.textContent=megabytes(blob);
+    const item=document.createElement('li');
+    item.append(link,size);
+    files.append(item);
+    files.hidden=false;
+  }
+
+  const dialog=$('exportDialog'), heading=dialog.querySelector('strong');
   $('mp4Btn').addEventListener('click',async()=>{
     if(rec || dialog.open) return;
-    const range=recWindow();
+    // Read once: every file of a run belongs to the same choices.
+    const range=recWindow(), multi=state.multiExport, fps=state.recFps, file=state.audioFile;
     if(!state.hasTrack || !Number.isFinite(audio.duration)) return recStatus('Load a track first',true);
-    if(!(range.to>range.from)) return recStatus('End must come after the start',true);
-    const controller=new AbortController();
+    const jobs=multi ? planBatch(state,{duration:audio.duration,range}).filter(o=>o.valid) : [];
+    if(multi ? !jobs.length : !(range.to>range.from))
+      return recStatus('End must come after the start',true);
+    const name=fileBase();
+    const controller=new AbortController(), {signal}=controller;
+    const stop=()=>controller.abort();
     const bar=dialog.querySelector('progress');
     bar.removeAttribute('value');
-    dialog.querySelector('button').onclick=()=>controller.abort();
-    dialog.oncancel=e=>{e.preventDefault(); controller.abort();};
+    dialog.querySelector('button').onclick=stop;
+    dialog.oncancel=e=>{e.preventDefault(); stop();};
+    audio.addEventListener('emptied',stop);   // the next file would be another song's
     forget();
+    release();
+    heading.textContent='Rendering MP4';
     dialog.showModal();
     try{
       const {makeMP4}=await import('./mp4.js');
-      const blob=await makeMP4(range,state.recFps,controller.signal,v=>{bar.value=v;});
-      save(blob,'video/mp4');
-      recStatus(`Saved MP4 · ${(blob.size/1048576).toFixed(1)} MB`);
+      const render=(span,progress)=>makeMP4(span,fps,signal,progress);
+      const progress=v=>{bar.value=v;};
+      if(!multi){
+        const blob=await render(range,progress);
+        save(blob,'video/mp4');
+        recStatus(`Saved MP4 · ${megabytes(blob)}`);
+      }else{
+        // Not imported above: render.js imports this module.
+        const {withFormat}=await import('./render.js');
+        const {saved,failed,cancelled}=await runBatch(jobs,{signal,progress,
+          starting(job,i,count){
+            heading.textContent=`Rendering ${i+1} of ${count} · ${job.label}`;
+            recStatus(heading.textContent);
+          },
+          render:(job,progress)=>withFormat(job.format,()=>render(job,progress)),
+          save(job,blob){
+            const filename=`${name} ${job.tag}.mp4`;
+            save(blob,'video/mp4',filename);
+            if(file===state.audioFile) offer(blob,filename);
+          }});
+        const report=[
+          cancelled && 'Export cancelled.',
+          saved.length && `Saved ${saved.map(j=>j.label).join(' and ')}.`,
+          ...failed.map(({job,error})=>`${job.label} failed: ${error.message}`)
+        ].filter(Boolean).join(' ');
+        recStatus(report||'Export cancelled',cancelled||failed.length>0);
+      }
     }catch(error){
-      recStatus(controller.signal.aborted?'Export cancelled':`MP4 failed: ${error.message} Try real-time recording.`,true);
-    }finally{dialog.close();}
+      recStatus(signal.aborted?'Export cancelled':`MP4 failed: ${error.message} Try real-time recording.`,true);
+    }finally{
+      audio.removeEventListener('emptied',stop);
+      dialog.close();
+    }
   });
+
+  $('tMulti').checked=state.multiExport;
+  $('tMulti').addEventListener('change',e=>{ state.multiExport=e.target.checked; summary(); });
+  for(const {key} of OUTPUTS){
+    $(key).value=state[key];
+    $(key).addEventListener('change',e=>{ state[key]=e.target.value; summary(); });
+  }
 
   const paintFps=()=>document.querySelectorAll('#fpsSeg button')
     .forEach(x=>x.classList.toggle('on',+x.dataset.fps===state.recFps));

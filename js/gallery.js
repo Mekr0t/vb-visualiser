@@ -14,7 +14,8 @@ import {hoverable,lazyStill,refreshStills,stopPreview} from './hover.js';
 import {onPaletteChange} from './palette.js';
 import {onLyricsChange} from './lyrics.js';
 
-// The part of the frame a card shows: the visual and the lyrics.
+// The part of the vertical frame a card shows, in either format: the visual and
+// the lyrics.
 export const CARD_CROP={x:0,y:360,w:1080,h:1200};
 
 const collections={

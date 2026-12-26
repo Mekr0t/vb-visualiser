@@ -106,13 +106,13 @@ export function sampleDisplay(time=0){
 
 /* ---------------- drawing ---------------- */
 
-function drawStill(canvas,style,time,crop,disp,move,song={at:42+time,length:187}){
+function drawStill(canvas,style,time,format,crop,disp,move,song={at:42+time,length:187}){
   const t=time+START;
   Object.assign(clock,{offline:true,step:1,analyser:null,beatAnalyser:null,
     random:mulberry32(Math.round(time*1000)+1)});
   // Trails are the only thing here with a past. Give them a short one.
   const poses=[7,6,5,4,3,2,1,0].map(i=>()=>pose(t-i/24));
-  renderView(canvas,style,{still:true,crop,disp,move,poses,
+  renderView(canvas,style,{still:true,format:crop?'vertical':format,crop,disp,move,poses,
     spectrum:n=>spectrum(clock.media,n), wave:n=>wave(clock.media,n),
     history:waveHistory(t), song});
 }
@@ -126,22 +126,24 @@ function still(...args){
    using the renderer. */
 
 // One frame of `style`, a patch of state keys, at loop time `time` in seconds.
-// `crop` is {x,y,w,h} in frame coordinates. `disp` null leaves the lyrics out.
+// `crop` is {x,y,w,h} in the coordinates of the vertical frame, and shows that
+// one whatever the project's format: a small picture of a style or a setting is
+// about its look. Without it the whole frame is drawn, in the project's `format`. `disp` null leaves the lyrics out.
 // `song` is what the song card shows, {at,length} in seconds.
-export function renderScene(canvas,style,{time=0,crop,disp=sampleDisplay(time),song}={}){
+export function renderScene(canvas,style,{time=0,format,crop,disp=sampleDisplay(time),song}={}){
   if(clock.offline) return false;
-  return still(canvas,style,time,crop,disp,null,song);
+  return still(canvas,style,time,format,crop,disp,null,song);
 }
 
 // `p` is how far through its duration the transition is, 0..1. The easing is
 // applied here, as transitionAt() does.
-export function renderTransition(canvas,kind,from,to,p,{time=0,crop,disp=sampleDisplay(time)}={}){
+export function renderTransition(canvas,kind,from,to,p,{time=0,format,crop,disp=sampleDisplay(time)}={}){
   if(clock.offline) return false;
   const eased=smooth(clamp(p,0,1));
   const between=eased>0 && eased<1 && !state.safe && !reduceMotion;
   const resolved=between ? resolveTransition(kind,{...state,...from},{...state,...to}) : 'cut';
   // Like the real edit: the incoming style owns the frame from the midpoint on.
-  return still(canvas,eased<.5?from:to,time,crop,disp,
+  return still(canvas,eased<.5?from:to,time,format,crop,disp,
     resolved==='cut' ? null : {from,to,kind:resolved,p:eased,sign:1});
 }
 

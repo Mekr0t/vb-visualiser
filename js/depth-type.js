@@ -1,5 +1,6 @@
 import {clamp,withAlpha,wrapFit,mixHex} from './utils.js';
 import {LYRIC_FONTS} from './config.js';
+import {W,G} from './format.js';
 
 const smooth=x=>x*x*(3-2*x);
 
@@ -66,8 +67,10 @@ export function depthPass(c,cue,back,opts){
   const pulse=motion?cue.pulse:0;
   const perspective=930/(1080-150*z);
   const x=540+side*arc*155;
-  const y=cy+(z<0?Math.min(345,cy-300):380+dy*.6)*z;
+  const {k,maxW,rise,drop,line}=G.depth;
+  const y=cy+(z<0?rise(cy):drop(cy,dy))*z;
   c.save();
+  if(k!==1){ c.translate(W/2-540*k,cy-cy*k); c.scale(k,k); }
   c.translate(x,y);
   c.rotate(side*arc*.17+turn);
   c.scale(perspective*(1-.18*arc),perspective*(1+.045*pulse));
@@ -76,7 +79,7 @@ export function depthPass(c,cue,back,opts){
   c.lineJoin='round';
   const size=Math.min(302,228*scale);
   c.font=font.active+' '+size+'px '+font.stack;
-  const px=size*Math.min(1,(820-120*arc)/Math.max(1,c.measureText(text).width));
+  const px=size*Math.min(1,(maxW-120*arc)/Math.max(1,c.measureText(text).width));
   c.font=font.active+' '+px+'px '+font.stack;
   if(back){
     c.globalAlpha=.54+.38*cue.approach;
@@ -116,13 +119,13 @@ export function depthPass(c,cue,back,opts){
   if(back || !cue.line) return;
   c.save();
   const body=LYRIC_FONTS.grotesk;
-  const fit=wrapFit(c,cue.line,880,body.active,body.stack,Math.min(62,50*scale),26,2);
+  const fit=wrapFit(c,cue.line,G.text.maxW,body.active,body.stack,Math.min(62,50*scale),26,2);
   c.font=body.active+' '+fit.px+'px '+body.stack;
   c.textAlign='center';
   c.fillStyle='#fff';
   c.shadowColor='#000';
   c.shadowBlur=shadow;
-  const baseline=clamp(1370+dy*.68,1200,card?1410:1590);
-  fit.rows.forEach((row,i)=>c.fillText(row,540,baseline+i*fit.px*1.22));
+  const baseline=line(dy,card,fit.px*(1.22*(fit.rows.length-1)+.28));
+  fit.rows.forEach((row,i)=>c.fillText(row,W/2,baseline+i*fit.px*1.22));
   c.restore();
 }

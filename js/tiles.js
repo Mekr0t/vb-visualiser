@@ -11,8 +11,10 @@ import {renderScene,renderTransition,resolveTransition,sampleDisplay} from './pr
 import {hoverable,lazyStill} from './hover.js';
 import {lyr,onLyricsChange,wordsFullyTimed} from './lyrics.js';
 import {onPaletteChange} from './palette.js';
+import {fitCanvas} from './format.js';
 
-/* Where each animation puts its text, in frame coordinates, all 8:5. Depth
+/* Where each animation puts its text, in coordinates of the vertical frame,
+   which these tiles show in either format, all 8:5. Depth
    type and Cover story also build words into the picture above, as Satellite
    does around the two sculptures. */
 const BAND={x:170,y:1125,w:740,h:462};
@@ -181,6 +183,7 @@ function initSettingPreviews(current){
       frame(time){
         if(!desktop.matches || innerWidth<=880){ popup.hidden=true; return; }
         const style=current(), [change,label]=patch(style);
+        fitCanvas(canvas,state.format,270);
         if(!renderScene(canvas,{...style,...change},{time})) return;
         if(label!==text || popup.hidden) caption.textContent=text=label;
         popup.hidden=false;

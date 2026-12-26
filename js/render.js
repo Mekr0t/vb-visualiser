@@ -1,18 +1,20 @@
 import {transitionAt,composite} from './transitions.js';
 import {depthCue,depthPass} from './depth-type.js';
 import {ART_MODES} from './config.js';
+import {W,H,G,OW,OH,OVERSCAN,FORMATS,setFrame,inFrame} from './format.js';
 import {artScene,artLyrics,artAnimations} from './art.js';
-import { W, H, THEMES, LYRIC_FONTS, LYRIC_ANIMS, DEPTH_MODES, reduceMotion } from './config.js';
+import { THEMES, LYRIC_FONTS, LYRIC_ANIMS, DEPTH_MODES, reduceMotion } from './config.js';
 import { state } from './state.js';
 import {activeCut,trackCuts,presets,cutStyle,STYLE_KEYS} from './looks.js';
 import { sculpture } from './sculpture.js';
 import { optics } from './optics.js';
 import {depthScene} from './depth.js';
 import { currentShot, depthMotion } from './director.js';
-import { $, hexToRgb, mixHex, withAlpha, rr, ellip, wrapFit, fmtTime, easeOut, clamp, drawImageFramed } from './utils.js';
-import { coverFrame, vidFrame, OVERSCAN } from './assets.js';
+import { $, hexToRgb, mixHex, withAlpha, rr, ellip, wrapFit, squeeze, fmtTime, easeOut, clamp, drawImageFramed } from './utils.js';
+import { coverFrame, vidFrame, fitted } from './assets.js';
 import { video, videoReady } from './videobg.js';
 import { audio, graph } from './audio.js';
+import { isRecording, isExporting } from './recorder.js';
 import { dyn, detectBeat, resetBeat } from './beat.js';
 import { spawnBurst, stepParticles, drawParticles, clearParticles } from './particles.js';
 import { getDisplay, lyr, resetLyricAnim } from './lyrics.js';
@@ -29,7 +31,7 @@ cv.addEventListener('contextrestored',redraw);
 let view=null;
 // Shadows ignore the transform, so on a scaled-down canvas they would come out
 // that much wider than on the stage.
-const blurPx=(c,px)=>!view ? px : c===ctx ? px*view.k : c===view.echo?.c ? px*view.echo.w/TW : px;
+const blurPx=(c,px)=>!view ? px : c===ctx ? px*view.k : c===view.echo?.c ? px*view.echo.w/halfWidth() : px;
 
 /* The overscan rect everything behind the visual is painted into, so screen
    shake can never expose an edge. assets.js prerenders the still backgrounds
@@ -37,7 +39,44 @@ const blurPx=(c,px)=>!view ? px : c===ctx ? px*view.k : c===view.echo?.c ? px*vi
    agree or every background is drawn stretched — a bug that has been fixed
    here once already. So it's imported and derived rather than restated as a
    literal in each of the seven places below. */
-const OX=-OVERSCAN, OY=-OVERSCAN, OW=W+OVERSCAN*2, OH=H+OVERSCAN*2;
+const OX=-OVERSCAN, OY=-OVERSCAN;
+
+/* ---------------- format ----------------
+   The stage has the format of the project, except while withFormat() borrows it. */
+let borrowed=null;
+function fitStage(){
+  const name=borrowed??state.format;
+  if(name===G.name) return;
+  setFrame(name);
+  cv.width=W; cv.height=H;
+  // Everything still on its way across the frame was going somewhere else.
+  trail=null;
+  clearParticles();
+  document.documentElement.dataset.frame=name;      // the page's layout follows
+  redraw();
+}
+// Gives the stage the format in state. Refused, returning false, while a take
+// or a file is using it, or is about to: call again afterwards.
+export function applyFormat(){
+  if(borrowed || clock.offline || isExporting()) return false;
+  fitStage();
+  return true;
+}
+/* Runs the async `work` (makeMP4, say) with the stage in another format, and
+   puts it back however that ends. state.format is left alone, so neither undo
+   nor the autosave nor the previews see any of it. */
+export async function withFormat(name,work){
+  if(!Object.hasOwn(FORMATS,name)) throw Error('Unknown format: '+name);
+  if(borrowed || clock.offline || isRecording()) throw Error('The renderer is busy');
+  borrowed=name;
+  try{
+    fitStage();
+    return await work();
+  }finally{
+    borrowed=null;
+    fitStage();
+  }
+}
 
 /* ---------------- theme-derived caches ---------------- */
 
@@ -59,35 +98,6 @@ buildSpokeColors();
 // The theme colours of a style that isn't applied at the moment.
 const palette=style=>style.theme==='custom'
   ? {bg:style.customBgColor,accents:style.customAccents} : THEMES[style.theme];
-
-/* ---------------- layout ----------------
-   When a lyrics stack is on screen the visual shifts up and shrinks
-   so the zone between visual and song card stays clear. */
-function layout(lyricsOn){
-  return lyricsOn ? {
-    horizon:{cy:705},press:{cy:690},mercury:{cy:672},helix:{cy:645},
-    knot:{cy:650}, alloy:{cy:650},
-    eclipse:{cy:700}, crystal:{cy:688},
-    galaxy:{cy:660}, tunnel:{cy:655}, shatter:{cy:650},
-    silk :{cy:720},
-    bars :{cy:640, amp:420},
-    orbit:{cy:680, r0:225, disc:172, len:235},
-    ring :{cy:680, base:265, amp:118},
-    wave :{cy:660, amp:300},
-    type :{cy:600, size:150, band:280},
-  } : {
-    horizon:{cy:932},press:{cy:885},mercury:{cy:865},helix:{cy:860},
-    knot:{cy:855}, alloy:{cy:855},
-    eclipse:{cy:890}, crystal:{cy:850},
-    galaxy:{cy:860}, tunnel:{cy:840}, shatter:{cy:850},
-    silk :{cy:900},
-    bars :{cy:810, amp:620},
-    orbit:{cy:830, r0:280, disc:218, len:300},
-    ring :{cy:830, base:330, amp:150},
-    wave :{cy:820, amp:430},
-    type :{cy:790, size:215, band:430},
-  };
-}
 
 /* ---------------- spectrum sampling ----------------
 
@@ -195,7 +205,7 @@ function getWave(n){
 /* ---------------- visual modes ---------------- */
 
 function drawBars(g,c=ctx){
-  const n=56, spec=getSpectrum(n);
+  const n=G.bars, spec=getSpectrum(n);
   const x0=90, x1=W-90, span=x1-x0;
   const cy=g.cy;
   const bw=span/n*0.6, gap=span/n;
@@ -400,14 +410,14 @@ function drawWave(g,c=ctx){
    line. Reacting the lyrics themselves would mean two copies of the same words
    on screen at once — this one and the lyric stack below it — and suppressing
    the stack would cost the word animations, which are the better feature. */
-let typeCv=null, typeCtx=null;
+let typeLayers={};
 function typeLayer(){
-  if(!typeCv){
-    typeCv=document.createElement('canvas');
-    typeCv.width=W; typeCv.height=H;
-    typeCtx=typeCv.getContext('2d');
+  if(!typeLayers[G.name]){
+    const cv=document.createElement('canvas');
+    cv.width=W; cv.height=H;
+    typeLayers[G.name]=cv.getContext('2d');
   }
-  return typeCtx;
+  return typeLayers[G.name];
 }
 
 function typeText(){
@@ -469,11 +479,11 @@ function drawType(g,c=ctx){
   }
   t.globalCompositeOperation='source-over';
 
-  if(scale===1){ c.drawImage(typeCv,0,0); }
+  if(scale===1){ c.drawImage(t.canvas,0,0); }
   else{
     c.save();
     c.translate(W/2,g.cy); c.scale(scale,scale); c.translate(-W/2,-g.cy);
-    c.drawImage(typeCv,0,0);
+    c.drawImage(t.canvas,0,0);
     c.restore();
   }
 }
@@ -593,18 +603,19 @@ const WORD_FX={
 
 // A twisted sheet of light. Low frequencies open the folds, upper bands
 // ripple along their edges. Use the track clock so pausing freezes the weave.
-function drawSilk({cy},c){
+function drawSilk({cy,k=1},c){
   const spectrum=getSpectrum(48);
   const t=(state.hasTrack?mediaTime():wallMs()/1000)*(reduceMotion?0.12:0.65);
   const a=THEMES[state.theme].accents;
-  const amp=180+155*spectrum[2]+(reduceMotion?0:80*dyn.pulse);
+  const {beyond,glow:reach}=G.silk, margin=OW*beyond/96;
+  const amp=(180+155*spectrum[2]+(reduceMotion?0:80*dyn.pulse))*k;
   c.save();
   c.globalCompositeOperation='screen';
-  const glow=c.createRadialGradient(W*.5,cy,0,W*.5,cy,740);
+  const glow=c.createRadialGradient(W*.5,cy,0,W*.5,cy,reach);
   glow.addColorStop(0,withAlpha(a[2],.32));
   glow.addColorStop(1,withAlpha(a[2],0));
   c.fillStyle=glow;
-  c.fillRect(OX,OY,OW,OH);
+  c.fillRect(OX-margin,OY,OW+2*margin,OH);
   const ink=c.createLinearGradient(0,cy-190,W,cy+190);
   a.forEach((v,i)=>ink.addColorStop(i/2,v));
   c.strokeStyle=ink;
@@ -613,10 +624,10 @@ function drawSilk({cy},c){
     c.globalAlpha=.13+.63*Math.pow(Math.abs(2*v-1),6);
     c.lineWidth=i%11===0?3:1.5;
     c.beginPath();
-    for(let j=0;j<=96;j++){
+    for(let j=-beyond;j<=96+beyond;j++){
       const u=j/96, x=OX+OW*u;
-      const ripple=spectrum[Math.min(47,j>>1)]*32*Math.sin(22*u+3*t+v*5);
-      const y=cy+amp*Math.sin(6*u+t+v*2.7)+120*Math.cos(10*u-1.6*t-v*2)+ripple;
+      const ripple=spectrum[Math.max(0,Math.min(47,j>>1))]*32*k*Math.sin(22*u+3*t+v*5);
+      const y=cy+amp*Math.sin(6*u+t+v*2.7)+120*k*Math.cos(10*u-1.6*t-v*2)+ripple;
       c.lineTo(x,y);
     }
     c.stroke();
@@ -643,6 +654,15 @@ export function posterGroup(words,active){
   return {first,end:words.length,group};
 }
 
+// Maps the vertical frame's lettering, laid out around (540,1370), into the
+// frame. See `display` in format.js.
+function lettering(){
+  const {k}=G.display;
+  if(k===1) return;
+  ctx.translate(W/2-540*k,G.text.base-1370*k);
+  ctx.scale(k,k);
+}
+
 // Keep the lyric clock independent of frame rate. A seek or an offline
 // excerpt can start halfway through a phrase, with no preceding animation.
 function kineticLyrics(disp,font,s,hi,y,maxW){
@@ -658,9 +678,9 @@ function kineticLyrics(disp,font,s,hi,y,maxW){
     ctx.font=`${font.active} ${px}px ${font.stack}`;
     return px;
   };
-  const mid=Math.min(y,state.card?1310:1580);
+  const mid=Math.min(y,G.display.kinetic(state.card));
   ctx.save();
-  ctx.translate(W/2,mid);
+  ctx.translate(540,mid);
   ctx.textBaseline='middle';
   if(state.lyrAnim==='roll' && words.length){
     // The incoming word travels up from the next slot, the old one shrinks
@@ -759,7 +779,7 @@ export function spatialCue(disp,animation){
 function coverTitle(cue,cy,accent){
   ctx.save();
   const move=reduceMotion||state.safe?0:1-easeOut(clamp(cue.elapsed/.36,0,1));
-  ctx.translate(W/2+cue.direction*move*34,Math.max(state.wm?354:298,cy-342));
+  ctx.translate(W/2+cue.direction*move*34,G.display.title(cy,state.wm));
   ctx.textAlign='center';
   ctx.textBaseline='middle';
   ctx.font='400 360px "Anton",Impact,sans-serif';
@@ -768,7 +788,7 @@ function coverTitle(cue,cy,accent){
   ink.addColorStop(0,withAlpha(accent,.96));
   ink.addColorStop(1,withAlpha(accent,.2));
   ctx.fillStyle=ink;
-  ctx.fillText(title,0,0,W-132);
+  ctx.fillText(title,0,0,G.display.titleW);
   ctx.restore();
 }
 
@@ -781,7 +801,8 @@ function spatialFront(cue,font,s,hi,y,maxW){
   ctx.font=`${orbit?'':'italic '}${font.active} ${size}px ${font.stack}`;
   const px=size*Math.min(1,maxW/Math.max(1,ctx.measureText(text).width));
   ctx.textBaseline='middle';
-  let baseline=Math.min(y,state.card?1390:1630);
+  const lowest=G.display.spatial(state.card);
+  let baseline=Math.min(y,lowest);
   if(cue.caption){
     const body=LYRIC_FONTS.grotesk;
     ctx.font=`${orbit?'':'italic '}${font.active} ${px}px ${font.stack}`;
@@ -794,7 +815,7 @@ function spatialFront(cue,font,s,hi,y,maxW){
     // lead-in. Lower a two-line caption as a unit to clear the sculpture.
     const gap=ascent+fit.px*.72;
     const extra=Math.max(0,gap+(fit.rows.length-1)*fit.px*1.18-180);
-    baseline=Math.min(baseline+extra,state.card?1390:1630);
+    baseline=Math.min(baseline+extra,lowest);
     fit.rows.forEach((row,i)=>{
       const top=baseline-gap-fit.px*1.18*(fit.rows.length-1-i);
       paintWord(row,540,top,fit.px,1,-enter*22,1,'#FFFFFF');
@@ -825,10 +846,10 @@ function drawLyrics(disp,cue){
   const font=LYRIC_FONTS[state.lyrFont]||LYRIC_FONTS.grotesk;
   const hi=state.lyrThemeColor?acc[1]:state.lyrColor;
   const s=(state.lyrSize/100)*(font.scale||1);
-  const dy=(state.lyrPos-50)*7;
-  const maxW=W-200;
-  const yActive=1370+dy;
-  const slide=(1-easeOut(disp.animP))*46;
+  const {base,step,maxW,floor,phrase}=G.text;
+  const steps=state.lyrPos-50;
+  let yActive=base+steps*step;
+  const slide=(1-easeOut(disp.animP))*G.text.slide;
   const FAMILY=font.stack;
   const ghostPx=34*s;
 
@@ -844,19 +865,22 @@ function drawLyrics(disp,cue){
 
   ctx.save();
   if(artAnimations.includes(animKey)){
-    artLyrics(ctx,animKey,disp,font,s,hi,yActive,lyricCase,!reduceMotion&&!state.safe);
+    lettering();
+    artLyrics(ctx,animKey,disp,font,s,hi,1370+steps*7,lyricCase,!reduceMotion&&!state.safe);
     ctx.restore();
     return;
   }
   ctx.textAlign='center';
   ctx.textBaseline='alphabetic';
   if(animKey==='satellite'||animKey==='editorial'){
-    if(cue) spatialFront(cue,font,s,hi,yActive,maxW);
+    lettering();
+    if(cue) spatialFront(cue,font,s,hi,1370+steps*7,G.display.maxW);
     ctx.restore();
     return;
   }
   if(animKey==='poster'||animKey==='roll'){
-    kineticLyrics(disp,font,s,hi,yActive,maxW);
+    lettering();
+    kineticLyrics(disp,font,s,hi,1370+steps*7,G.display.maxW);
     ctx.restore();
     return;
   }
@@ -875,9 +899,10 @@ function drawLyrics(disp,cue){
       p=clamp((disp.t-words[first].time)/.19,0,1);
     }
     if(text){
-      const fit=wrapFit(ctx,lyricCase(text),maxW,font.active,FAMILY,Math.min(154,108*s),28,3);
+      const fit=wrapFit(ctx,lyricCase(text),maxW,font.active,FAMILY,Math.min(phrase.max,phrase.size*s),28,phrase.rows);
+      if(G.squeeze) squeeze(ctx,fit,maxW,font.active,FAMILY);
       const lift=reduceMotion?0:(1-easeOut(p))*36;
-      const mid=Math.min(yActive,(state.card?1570:1840)-fit.rows.length*fit.px*.56);
+      const mid=Math.min(yActive,phrase.floor(state.card)-fit.rows.length*fit.px*.56);
       fit.rows.forEach((row,i)=>{
         const y=mid+(i-(fit.rows.length-1)/2)*fit.px*1.1+fit.px*.34;
         paintWord(row,W/2,y,fit.px,1,lift,1,i===fit.rows.length-1?hi:'#FFFFFF');
@@ -896,9 +921,10 @@ function drawLyrics(disp,cue){
     if(cur){
       const glyph=lyricCase(cur.text).trim();
       if(glyph){
-        const fit=wrapFit(ctx,glyph,maxW,font.active,FAMILY,150*s,44*s,1);
+        const fit=wrapFit(ctx,glyph,maxW,font.active,FAMILY,G.text.word*s,44*s,1);
+        if(G.squeeze) squeeze(ctx,fit,maxW,font.active,FAMILY);
         const p=clamp((disp.t-cur.time)/0.22,0,1);
-        paintWord(fit.rows[0], W/2, yActive, fit.px, 1+0.16*Math.sin(p*Math.PI), 0, 1, hi);
+        paintWord(fit.rows[0], W/2, Math.min(yActive,floor(state.card)-fit.px*.3), fit.px, 1+0.16*Math.sin(p*Math.PI), 0, 1, hi);
       }
     }
     ctx.restore();
@@ -910,13 +936,16 @@ function drawLyrics(disp,cue){
   const act = disp.active
     ? wrapFit(ctx,lyricCase(disp.active),maxW,font.active,FAMILY,54*s,30*s,maxRows)
     : null;
+  if(act && G.squeeze) squeeze(ctx,act,maxW,font.active,FAMILY);
   const activeFont = act ? `${font.active} ${act.px}px ${FAMILY}` : null;
   const lineH = act ? act.px*1.26 : 0;
   const spread = act ? ((act.rows.length-1)/2)*lineH : 0;
   // Keep the original spacing for the common one- and two-row cases; only
   // push the ghosts further out when the active block actually needs it.
+  const below = Math.max(108*s, spread + (act?act.px*0.35:0) + ghostPx*1.2);
+  yActive=Math.min(yActive,floor(state.card)-below-ghostPx*.3);
   const yPrev = yActive - Math.max(102*s, spread + (act?act.px*0.85:0) + ghostPx*0.5);
-  const yNext = yActive + Math.max(108*s, spread + (act?act.px*0.35:0) + ghostPx*1.2);
+  const yNext = yActive + below;
 
   // previous line (ghosted) — shrinks to fit instead of cutting the line short
   if(disp.prev){
@@ -1006,7 +1035,7 @@ function drawLyrics(disp,cue){
 /* ---------------- overlays ---------------- */
 
 function drawCard(){
-  const x=80, w=W-160, y=1600, h=230, r=32;
+  const {x,y,w,h,r,pad,art:as,artR,hole,text,title,artist,bar,time}=G.card;
   ctx.save();
   ctx.fillStyle='rgba(12,14,20,0.74)';
   rr(ctx,x,y,w,h,r); ctx.fill();
@@ -1014,34 +1043,39 @@ function drawCard(){
   ctx.lineWidth=2;
   rr(ctx,x,y,w,h,r); ctx.stroke();
 
-  const as=166, ax=x+32, ay=y+32;
+  const ax=x+pad, ay=y+pad;
   ctx.save();
-  rr(ctx,ax,ay,as,as,22); ctx.clip();
+  rr(ctx,ax,ay,as,as,artR); ctx.clip();
   if(state.art){
     drawImageFramed(ctx,state.art,ax,ay,as,as,coverFrame());
   }else{
     ctx.fillStyle='#181B24'; ctx.fillRect(ax,ay,as,as);
     ctx.fillStyle=THEMES[state.theme].accents[1];
-    ctx.beginPath(); ctx.arc(ax+as/2,ay+as/2,26,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(ax+as/2,ay+as/2,hole[0],0,Math.PI*2); ctx.fill();
     ctx.fillStyle='#0B0D12';
-    ctx.beginPath(); ctx.arc(ax+as/2,ay+as/2,7,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(ax+as/2,ay+as/2,hole[1],0,Math.PI*2); ctx.fill();
   }
   ctx.restore();
 
-  const tx=x+230, maxW=x+w-32-tx;
+  const tx=x+text, maxW=x+w-pad-tx;
+  const font=(weight,px)=>{ ctx.font=weight+' '+px+'px "Space Grotesk", system-ui, sans-serif'; };
+  const {at,length}=view?.song??{at:mediaTime(),length:audio.duration};
+  // Beside the artist where they share a row, under the bar otherwise.
+  const beside=time[1]===artist[1], clockText=fmtTime(at)+' / '+fmtTime(length);
+  font(500,time[0]);
+  const room=beside ? maxW-ctx.measureText(clockText).width-18 : maxW;
   ctx.textAlign='left'; ctx.textBaseline='alphabetic';
   ctx.fillStyle='#FFFFFF';
-  ctx.font='700 46px "Space Grotesk", system-ui, sans-serif';
-  ctx.fillText(ellip(ctx, state.hasTrack?state.title:'No track yet', maxW), tx, y+88);
+  font(700,title[0]);
+  ctx.fillText(ellip(ctx, state.hasTrack?state.title:'No track yet', maxW), tx, y+title[1]);
   ctx.fillStyle='rgba(255,255,255,0.6)';
-  ctx.font='500 32px "Space Grotesk", system-ui, sans-serif';
-  ctx.fillText(ellip(ctx, state.hasTrack?state.artist:'Drop an MP3 or WAV', maxW), tx, y+136);
+  font(500,artist[0]);
+  ctx.fillText(ellip(ctx, state.hasTrack?state.artist:'Drop an MP3 or WAV', room), tx, y+artist[1]);
 
-  const px=tx, pw=maxW, py=y+172, ph=10;
+  const px=tx, pw=maxW, py=y+bar[0], ph=bar[1];
   const acc=THEMES[state.theme].accents;
   ctx.fillStyle='rgba(255,255,255,0.14)';
   rr(ctx,px,py,pw,ph,ph/2); ctx.fill();
-  const {at,length}=view?.song??{at:mediaTime(),length:audio.duration};
   const frac=(length>0)?(at/length):0;
   if(frac>0){
     const g=ctx.createLinearGradient(px,0,px+pw,0);
@@ -1049,26 +1083,27 @@ function drawCard(){
     ctx.fillStyle=g;
     rr(ctx,px,py,Math.max(ph,pw*frac),ph,ph/2); ctx.fill();
     ctx.fillStyle='#fff';
-    ctx.beginPath(); ctx.arc(px+pw*frac,py+ph/2,9,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(px+pw*frac,py+ph/2,bar[2],0,Math.PI*2); ctx.fill();
   }
   ctx.fillStyle='rgba(255,255,255,0.55)';
-  ctx.font='500 26px "Space Grotesk", system-ui, sans-serif';
-  ctx.fillText(fmtTime(at), px, py+42);
+  font(500,time[0]);
+  if(!beside) ctx.fillText(fmtTime(at), px, y+time[1]);
   ctx.textAlign='right';
-  ctx.fillText(fmtTime(length), px+pw, py+42);
+  ctx.fillText(beside?clockText:fmtTime(length), px+pw, y+time[1]);
   ctx.restore();
 }
 
 function drawWatermark(){
   if(!state.wmText) return;
+  const {dot,text}=G.mark;
   const acc=THEMES[state.theme].accents;
   ctx.save();
   ctx.textAlign='left'; ctx.textBaseline='alphabetic';
   ctx.fillStyle=acc[1];
-  ctx.beginPath(); ctx.arc(92,106,10,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(...dot,10,0,Math.PI*2); ctx.fill();
   ctx.fillStyle='rgba(255,255,255,0.9)';
   ctx.font='700 40px "Space Grotesk", system-ui, sans-serif';
-  ctx.fillText(state.wmText, 116, 120);
+  ctx.fillText(state.wmText, ...text);
   ctx.restore();
 }
 
@@ -1083,7 +1118,7 @@ function drawWatermark(){
    nothing visually — but it quarters the pixels in the three full-frame passes
    this adds (fade, draw, blit), which is the whole of the effect's cost. */
 const TRAIL_SCALE=0.5;
-const TW=Math.round(W*TRAIL_SCALE);
+const halfWidth=()=>Math.round(W*TRAIL_SCALE);
 let trail=null;
 
 function trailLayer(w){
@@ -1161,11 +1196,14 @@ function glitchSlices(power){
 }
 
 // Cached because it only changes with the slider, not per frame.
-let vigGrad=null, vigFor=-1;
+let vigGrad=null, vigFor='';
 function vignette(strength){
-  if(vigFor!==strength){
-    vigFor=strength;
-    const g=ctx.createRadialGradient(W/2,H/2,H*0.30,W/2,H/2,H*0.72);
+  const key=G.name+strength;
+  if(vigFor!==key){
+    vigFor=key;
+    // By the longer side: both formats have the same diagonal.
+    const long=Math.max(W,H);
+    const g=ctx.createRadialGradient(W/2,H/2,long*0.30,W/2,H/2,long*0.72);
     g.addColorStop(0,'rgba(0,0,0,0)');
     g.addColorStop(1,`rgba(0,0,0,${(0.85*strength).toFixed(3)})`);
     vigGrad=g;
@@ -1228,14 +1266,14 @@ function pageGlow(color,target){
 // The still backgrounds bake their bottom fade in at prerender time. Video
 // needs it drawn live, so the gradient is built once and reused rather than
 // re-created sixty times a second for a thing that never changes.
-let footerGrad=null;
+const footers={};
 function footerFade(){
-  if(!footerGrad){
-    footerGrad=ctx.createLinearGradient(0,H*0.6,0,H);
-    footerGrad.addColorStop(0,'rgba(0,0,0,0)');
-    footerGrad.addColorStop(1,'rgba(0,0,0,0.5)');
+  if(!footers[G.name]){
+    const g=footers[G.name]=ctx.createLinearGradient(0,H*0.6,0,H);
+    g.addColorStop(0,'rgba(0,0,0,0)');
+    g.addColorStop(1,'rgba(0,0,0,0.5)');
   }
-  return footerGrad;
+  return footers[G.name];
 }
 
 let lastFrame=0;
@@ -1283,6 +1321,17 @@ function withStyle(patch,draw){
   }
 }
 
+// The scenes are drawn around x=540 at the size they have in the vertical frame.
+function centred(c,{cy,k},draw){
+  if(!k) return draw();
+  c.save();
+  c.translate(W/2,cy);
+  c.scale(k,k);
+  c.translate(-540,-cy);
+  draw();
+  c.restore();
+}
+
 function drawVisual(layer,L,theme,geo,camera,disp,cue,fx,push){
   if(state.visualiser){
     if(state.mode==='bars') drawBars(L.bars, layer);
@@ -1293,8 +1342,8 @@ function drawVisual(layer,L,theme,geo,camera,disp,cue,fx,push){
     else if(ART_MODES.includes(state.mode)){
       const bands=getSpectrum(32), still=reduceMotion||!fx;
       const time=state.hasTrack?mediaTime():wallMs()/1000;
-      artScene(layer,state.mode,theme.accents,geo.cy,still?1:time,
-        still ? .3 : Math.min(1,bands[1]+dyn.pulse*.44),still ? .2 : bands[12],disp?.active||'');
+      centred(layer,geo,()=>artScene(layer,state.mode,theme.accents,geo.cy,still?1:time,
+        still ? .3 : Math.min(1,bands[1]+dyn.pulse*.44),still ? .2 : bands[12],disp?.active||''));
     }
     else if(DEPTH_MODES.includes(state.mode)){
       const time=state.hasTrack?mediaTime():wallMs()/1000;
@@ -1303,8 +1352,8 @@ function drawVisual(layer,L,theme,geo,camera,disp,cue,fx,push){
       const {burst,travel}=depthMotion(view?.still?null:state.audioFile,time);
       const bass=still ? .3 : Math.min(1,(bands[1]+bands[3])*.5+dyn.pulse*.45);
       const air=still ? .2 : (bands[10]+bands[17]+bands[23])/3;
-      depthScene(layer,state.mode,theme.accents,geo.cy,still?1:time,bass,air,
-        still?0:burst,still?0:travel+push);
+      centred(layer,geo,()=>depthScene(layer,state.mode,theme.accents,geo.cy,still?1:time,bass,air,
+        still?0:burst,still?0:travel+push));
     }
     else if(['knot','alloy','eclipse','crystal'].includes(state.mode)){
       const bands=getSpectrum(32);
@@ -1316,9 +1365,9 @@ function drawVisual(layer,L,theme,geo,camera,disp,cue,fx,push){
         color:state.lyrThemeColor?theme.accents[1]:state.lyrColor
       } : null;
       const draw=state.mode==='eclipse'||state.mode==='crystal'?optics:sculpture;
-      draw(layer,state.mode,theme.accents,geo.cy,reduceMotion?1:time*.84+spin,
+      centred(layer,geo,()=>draw(layer,state.mode,theme.accents,geo.cy,reduceMotion?1:time*.84+spin,
         reduceMotion ? .3 : Math.min(1,(bands[1]+bands[3])*.5+dyn.pulse*.45),
-        reduceMotion?0:(bands[10]+bands[17]+bands[23])/3,ribbon);
+        reduceMotion?0:(bands[10]+bands[17]+bands[23])/3,ribbon));
     }
     else drawType(L.type, layer);
   }
@@ -1353,13 +1402,14 @@ function drawFrame(now,move){
   const disp = view?.still ? view.disp : getDisplay();
   const cue=spatialCue(disp,state.lyrAnim);
   const lyricsOn = !!(disp && (disp.active||disp.prev||disp.next));
-  const L = layout(lyricsOn);
+  // The visual makes room for the lyrics.
+  const L = G.visual(lyricsOn);
   const depth=state.lyrAnim==='depth' ? depthCue(disp) : null;
   // Bars and wave spawn particles along a baseline; orbit and ring burst from
   // a radius, so those two need one.
   const geo = (state.mode==='orbit' || state.mode==='ring')
     ? {cy:L[state.mode].cy, r0:state.mode==='orbit'?L.orbit.r0+20:L.ring.base+10}
-    : {cy:L[state.mode].cy};
+    : L[state.mode];
 
   const strength = view ? -1 : detectBeat(now);
   if(strength>=0){
@@ -1375,7 +1425,7 @@ function drawFrame(now,move){
   // screen shake offset (drawn area is expanded so edges never show)
   let dx=0, dy=0;
   if(dyn.shakeAmp>0.01){
-    const shakePx=32*(state.shakeIntensity/50); // 50% slider = 2x original baseline
+    const shakePx=32*(state.shakeIntensity/50)*G.shake; // 50% slider = 2x original baseline
     dx=(rand()*2-1)*dyn.shakeAmp*shakePx;
     dy=(rand()*2-1)*dyn.shakeAmp*shakePx;
     dyn.shakeAmp*=Math.pow(0.86,dyn.step);
@@ -1389,7 +1439,7 @@ function drawFrame(now,move){
   // Beat zoom punches the whole frame. Only ever scales up — going below 1
   // would pull the canvas edges inside the overscan and expose them.
   if(fx && state.fxZoom>0 && dyn.pulse>0.01){
-    const z=1+dyn.pulse*(state.fxZoom/100)*0.14;
+    const z=1+dyn.pulse*(state.fxZoom/100)*G.zoom;
     ctx.translate(W/2,H/2); ctx.scale(z,z); ctx.translate(-W/2,-H/2);
   }
 
@@ -1407,9 +1457,9 @@ function drawFrame(now,move){
     ctx.fillStyle=footerFade();
     ctx.fillRect(OX,H*0.6,OW,H*0.4+OVERSCAN);
   }else if(state.customBg && state.customBgCanvas){
-    ctx.drawImage(state.customBgCanvas,OX,OY,OW,OH);
+    ctx.drawImage(fitted(state.customBgCanvas),OX,OY,OW,OH);
   }else if(state.artBg && state.artBgCanvas){
-    ctx.drawImage(state.artBgCanvas,OX,OY,OW,OH);
+    ctx.drawImage(fitted(state.artBgCanvas),OX,OY,OW,OH);
   }
   if(bgActive){
     // slider sets a base dim level; each beat flash briefly punches through it
@@ -1423,7 +1473,7 @@ function drawFrame(now,move){
 
   // beat flash glow
   if(state.flash && dyn.flash>0.01){
-    const g=ctx.createRadialGradient(W/2,geo.cy,0,W/2,geo.cy,1200);
+    const g=ctx.createRadialGradient(W/2,geo.cy,0,W/2,geo.cy,G.flash);
     g.addColorStop(0,withAlpha(theme.accents[1],dyn.flash*0.22));
     g.addColorStop(1,'rgba(0,0,0,0)');
     ctx.fillStyle=g;
@@ -1444,14 +1494,14 @@ function drawFrame(now,move){
     font:typeFont,accent,
     scale:state.lyrSize/100*(typeFont.scale||1),format:lyricCase,
     cy:move ? L[move.from.mode].cy*(1-move.p)+L[move.to.mode].cy*move.p : geo.cy,
-    dy:(state.lyrPos-50)*7,motion:fx&&!reduceMotion,card:state.card,outline:state.lyrOutline,shadow:blurPx(ctx,14),
+    dy:(state.lyrPos-50)*G.text.step,motion:fx&&!reduceMotion,card:state.card,outline:state.lyrOutline,shadow:blurPx(ctx,14),
     turn:move ? move.sign*(move.kind==='roll' ? .15 : .045)*Math.sin(Math.PI*move.p) : 0
   };
   if(depth) depthPass(ctx,depth,true,typeOptions);
   if(cue && state.lyrAnim==='editorial')
     coverTitle(cue,geo.cy,state.lyrThemeColor?theme.accents[1]:state.lyrColor);
   const trailing = fx && !move && state.fxTrails>0;
-  const echo = !trailing ? null : view ? view.echo : trail??=trailLayer(TW);
+  const echo = !trailing ? null : view ? view.echo : trail??=trailLayer(halfWidth());
   const layer = trailing ? echo.c : ctx;
   if(trailing){
     // Longer trails = slower decay. Squared so the slider's top half does the
@@ -1497,9 +1547,9 @@ function drawFrame(now,move){
     ctx.save();
     ctx.translate(-dx,-dy); // cancel the screen-shake offset — lyrics stay put
     if(camera){
-      const pivot=1370+(state.lyrPos-50)*7;
+      const pivot=G.text.base+(state.lyrPos-50)*G.text.step;
       const zoom=1+.06*(1-camera.power)+.04*camera.impact;
-      ctx.translate(W/2,pivot-camera.lift);
+      ctx.translate(W/2,pivot-camera.lift*G.text.lift);
       ctx.scale(zoom,zoom);
       ctx.translate(-W/2,-pivot);
     }
@@ -1536,11 +1586,15 @@ function drawFrame(now,move){
      poses     one function per frame to draw, setting clock and dyn. All but the
                last are drawn for the sake of trails only.
      move      a transition to draw, as transitionAt() returns it
+   `format` is the frame it shows, the project's unless told otherwise.
    Particles are left out: they are one shared simulation, seeded by the look
    on the stage. */
 const viewTrails=new WeakMap();
-let stillTrail=null, viewShake=0;
-export function renderView(canvas,patch,{crop={x:0,y:0,w:W,h:H},move=null,poses=[null],...source}={}){
+let stillTrails={}, viewShake=0;
+export function renderView(canvas,patch,{format=state.format,...options}={}){
+  inFrame(format,()=>drawView(canvas,patch,options));
+}
+function drawView(canvas,patch,{crop={x:0,y:0,w:W,h:H},move=null,poses=[null],...source}){
   const saved={cv,ctx,view,dyn:{...dyn},clock:{...clock},lastIdx:lyr.lastIdx,animStart:lyr.animStart};
   // Fill the canvas, centred, when the crop has another shape.
   const k=Math.max(canvas.width/crop.w,canvas.height/crop.h);
@@ -1552,12 +1606,12 @@ export function renderView(canvas,patch,{crop={x:0,y:0,w:W,h:H},move=null,poses=
     withStyle(patch,()=>{
       const fx=!state.safe;
       if(fx && !move && state.fxTrails>0){
-        if(view.still) clearTrail(view.echo=stillTrail??=trailLayer(TW));
+        if(view.still) clearTrail(view.echo=stillTrails[G.name]??=trailLayer(halfWidth()));
         else{
           // No sharper than the canvas it ends up on.
-          const w=Math.max(1,Math.min(TW,Math.round(W*k)));
+          const w=Math.max(1,Math.min(halfWidth(),Math.round(W*k)));
           view.echo=viewTrails.get(canvas);
-          if(view.echo?.w!==w) viewTrails.set(canvas,view.echo=trailLayer(w));
+          if(view.echo?.w!==w || view.echo.h!==Math.round(w*H/W)) viewTrails.set(canvas,view.echo=trailLayer(w));
         }
       }else{
         if(!view.still) viewTrails.delete(canvas);
@@ -1577,7 +1631,7 @@ export function renderView(canvas,patch,{crop={x:0,y:0,w:W,h:H},move=null,poses=
     });
   }catch(error){
     // Layers interrupted halfway may be left clipped or transformed.
-    stillTrail=typeCv=typeCtx=null;
+    stillTrails={}; typeLayers={};
     viewTrails.delete(canvas);
     canvas.width=canvas.width;
     throw error;
@@ -1602,7 +1656,7 @@ export function tickLive(now){
   spin();
   getDisplay();
   if(playing()){
-    for(const n of [32,48,56,64,110]) getSpectrum(n);
+    for(const n of [32,48,G.bars,64,110]) getSpectrum(n);
     getWave(200);
   }
   pushWaveColumn(now);

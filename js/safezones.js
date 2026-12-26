@@ -5,7 +5,8 @@
 
   Margins in pixels of the 1080x1920 video, taken from third-party reports of
   the platforms' ad safe-zone templates. Ordinary posts have no official
-  numbers, so treat them as approximate.
+  numbers, so treat them as approximate. These platforms are all vertical, so
+  with a 16:9 project the overlay is off and the choice waits.
 */
 import {state} from './state.js';
 
@@ -27,12 +28,15 @@ export function initSafeZones(changed){
   const id=name=>document.getElementById(name);
   const overlay=id('safeZone'), buttons=document.querySelectorAll('#safeSeg button');
   function paint(){
-    const zone=ZONES[state.safeZone];
+    const wide=state.format==='wide', zone=!wide && ZONES[state.safeZone];
     buttons.forEach(b=>{
       const on=b.dataset.zone===state.safeZone;
       b.classList.toggle('on',on);
       b.setAttribute('aria-pressed',String(on));
+      b.disabled=wide;
     });
+    id('safeHint').textContent=wide?'For vertical video only. Your choice comes back with 9:16.'
+      :'Approximate areas the app’s own buttons and captions cover. A preview guide, never exported.';
     // An SVG element has no `hidden` property, only the attribute.
     overlay.toggleAttribute('hidden',!zone);
     id('safeName').hidden=!zone;
@@ -50,5 +54,6 @@ export function initSafeZones(changed){
     paint();
     changed();
   }));
+  document.addEventListener('vb:format',paint);
   paint();
 }

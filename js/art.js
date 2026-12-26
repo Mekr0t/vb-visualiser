@@ -1,7 +1,9 @@
-import {mixHex,withAlpha,clamp,wrapFit} from './utils.js';
+import {mixHex,withAlpha,clamp,wrapFit,squeeze} from './utils.js';
 import {sculpture} from './sculpture.js';
 import {LYRIC_FONTS} from './config.js';
+import {G} from './format.js';
 import {timedWords} from './depth-type.js';
+import {state} from './state.js';
 
 const tau=2*Math.PI;
 const noise=i=>Math.abs(Math.sin(i*31.71+7)*4751.97)%1;
@@ -11,27 +13,28 @@ function disc(c,x,y,r,color){
 }
 
 function horizon(c,t,bass,air,ink){
+  const {half,sky:reach,top,bottom}=G.horizon;
   const sunX=115*Math.sin(t*.12), sunY=-102+16*Math.sin(.28*t);
-  const sky=c.createRadialGradient(sunX,sunY,22,sunX,sunY,670);
+  const sky=c.createRadialGradient(sunX,sunY,22,sunX,sunY,reach);
   sky.addColorStop(0,withAlpha(ink,.85));
   sky.addColorStop(.38,withAlpha(ink,.26));
   sky.addColorStop(1,withAlpha(ink,0));
-  c.fillStyle=sky; c.fillRect(-720,-800,1440,1500);
+  c.fillStyle=sky; c.fillRect(-reach-50,top,2*reach+100,bottom-top);
   disc(c,sunX,sunY,136+12*bass,'#fff5dc');
   for(let ridge=0;ridge<5;ridge++){
-    c.beginPath(); c.moveTo(-780,106);
-    for(let x=-780;x<=780;x+=5){
+    c.beginPath(); c.moveTo(-half,106);
+    for(let x=-half;x<=half;x+=5){
       const u=x+t*(4+ridge*3)+ridge*255;
       const h=35*Math.sin(u*.012)+12*Math.cos(u*.035)+5*Math.sin(u*.1)+3*Math.sin(u*.37);
       c.lineTo(x,-42+ridge*31+h-Math.abs(x)*(.33-.038*ridge));
     }
-    c.lineTo(780,106); c.closePath();
+    c.lineTo(half,106); c.closePath();
     c.fillStyle=mixHex('#101318',ink,.39*(1-ridge/4));
     c.fill();
   }
   const water=c.createLinearGradient(0,105,0,500);
   water.addColorStop(0,'#1b1b20');water.addColorStop(1,'rgba(12,13,16,0)');
-  c.fillStyle=water;c.fillRect(-780,105,1560,395);
+  c.fillStyle=water;c.fillRect(-half,105,2*half,395);
   for(let i=0;i<320;i++){
     const u=(noise(i)+.053*t)%1;
     const x=sunX+Math.sin(7*i+t)*u*126+Math.sin(13*i)*36;
@@ -129,12 +132,15 @@ export function artLyrics(c,anim,disp,font,s,ink,y,format,motion){
   const pair=anim==='offset';
   const first=pair?Math.floor(i/2)*2:i;
   const text=still||!words.length?disp.active:words.slice(first,first+(pair?2:1)).map(w=>w.text).join(' ');
-  const fit=wrapFit(c,format(text),stamp||pair?772:834,font.active,font.stack,
+  const maxW=stamp||pair?G.display.pair:G.display.solo;
+  const fit=wrapFit(c,format(text),maxW,font.active,font.stack,
     Math.min(256,(still?84:pair?125:191)*s),30,3);
+  if(G.squeeze) squeeze(c,fit,maxW,font.active,font.stack);
   const px=Math.min(fit.px,424/(fit.rows.length*1.28));
   c.font=font.active+' '+px+'px '+font.stack;
   c.textBaseline='middle'; c.textAlign='center';
-  const mid=clamp(y-(stamp?68:mirror?42:still?65:0),1060,1530);
+  const lowest=G.display.artMax(state.card,fit.rows.length*px*.64+(stamp?px*.1:pair?px*.39:0));
+  const mid=clamp(y-(stamp?68:mirror?42:still?65:0),G.display.artMin,lowest);
   c.translate(540,mid);
   if(still){
     const p=motion?clamp((disp.t-disp.lineStart)/.65,0,1):1;

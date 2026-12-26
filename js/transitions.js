@@ -1,4 +1,4 @@
-import {W,H} from './config.js';
+import {W,H,G} from './format.js';
 import {cutStyle} from './looks.js';
 import {clamp,withAlpha} from './utils.js';
 
@@ -26,39 +26,46 @@ export function transitionAt(cuts,t,base){
   return {from,to,kind,p:smooth(.5+.5*dt/half),sign:i%2?-1:1};
 }
 
-let buffer;
+const buffers={};
 function texture(draw,style,travel){
+  let buffer=buffers[G.name];
   if(!buffer){
     const cv=document.createElement('canvas');
     cv.width=W; cv.height=H;
-    buffer=cv.getContext('2d');
+    buffer=buffers[G.name]=cv.getContext('2d');
   }
   buffer.clearRect(0,0,W,H);
   buffer.save();
   const {canvas}=buffer;
   try{ draw(buffer,style,travel); buffer.restore(); }
   // An interrupted drawing leaves its own saves behind: start over next time.
-  catch(error){ buffer=null; throw error; }
+  catch(error){ buffers[G.name]=null; throw error; }
   return canvas;
 }
 
 // Shared irregular mesh. Each triangle retains its own piece of the live
 // outgoing scene and spins around a tilted axis at a different depth.
 const noise=i=>Math.abs(Math.sin(i*81.71+3.1)*4358.18)%1;
-const mesh=[];
-const grid=Array.from({length:9},(_,j)=>Array.from({length:6},(_,i)=>[
-  W/5*(i+(i && i<5 ? .68*(noise(i+j*6)-.5) : 0)),
-  H/8*(j+(j && j<8 ? .68*(noise(i+j*6+90)-.5) : 0))
-]));
-for(let j=0;j<8;j++) for(let i=0;i<5;i++){
-  const [a,b]=grid[j].slice(i,i+2), [d,c]=grid[j+1].slice(i,i+2);
-  mesh.push(...((i+j)%2?[[a,b,c],[c,d,a]]:[[a,b,d],[d,b,c]]));
+const meshes={};
+function shards(){
+  if(meshes[G.name]) return meshes[G.name];
+  // Five pieces along the short side, eight along the long one.
+  const [m,n]=W<H?[5,8]:[8,5], mesh=[];
+  const grid=Array.from({length:n+1},(_,j)=>Array.from({length:m+1},(_,i)=>[
+    W/m*(i+(i && i<m ? .68*(noise(i+j*(m+1))-.5) : 0)),
+    H/n*(j+(j && j<n ? .68*(noise(i+j*(m+1)+90)-.5) : 0))
+  ]));
+  for(let j=0;j<n;j++) for(let i=0;i<m;i++){
+    const [a,b]=grid[j].slice(i,i+2), [d,c]=grid[j+1].slice(i,i+2);
+    mesh.push(...((i+j)%2?[[a,b,c],[c,d,a]]:[[a,b,d],[d,b,c]]));
+  }
+  return meshes[G.name]=mesh;
 }
 
 function fracture(c,img,p,cy,tint){
   c.save();
   c.globalAlpha=1-smooth(clamp((p-.42)/.58,0,1));
-  mesh.forEach((tri,i)=>{
+  shards().forEach((tri,i)=>{
     const x=(tri[0][0]+tri[1][0]+tri[2][0])/3, y=(tri[0][1]+tri[1][1]+tri[2][1])/3;
     const r=noise(i), k=p*p, depth=1/(1-k*(.3+.64*r));
     const dx=x-W/2, dy=y-cy, a=(noise(i+55)-.5)*6*p;

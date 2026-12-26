@@ -1832,6 +1832,176 @@ group('safe zones — the platform margins');
   state.safeZone=was;
 }
 
+group('format — 9:16 and 16:9');
+{
+  const F=await import('./js/format.js');
+  const V=await import('./js/preview.js');
+  const R=await import('./js/render.js');
+  const {buildCustomBg,fitted}=await import('./js/assets.js');
+  const {STYLE_KEYS,presets}=await import('./js/looks.js');
+  const {clock:CK}=await import('./js/clock.js');
+  const keep={...state}, cv=document.getElementById('cv'), size=()=>cv.width+'x'+cv.height;
+  R.stopRenderLoop();
+  ok('vertical is the default',keep.format==='vertical' && F.W===1080 && F.H===1920);
+  ok('the frame sizes',eq(Object.values(F.FORMATS).map(f=>[f.name,f.W,f.H,f.label]),
+    [['vertical',1080,1920,'9:16'],['wide',1920,1080,'16:9']]));
+  const shape=o=>typeof o!=='object'||!o?typeof o:Array.isArray(o)?'array':Object.keys(o).sort().map(k=>k+':'+shape(o[k])).join();
+  const {squeeze,...wide}=F.FORMATS.wide;
+  ok('both layouts describe the same things',shape(wide)===shape(F.FORMATS.vertical));
+  ok('every mode has a place in both',Object.values(F.FORMATS).every(f=>[true,false].every(on=>MODES.every(m=>f.visual(on)[m]?.cy>0))));
+
+  for(const bad of ['16:9','toString','',null,1]){
+    let refused=false;
+    try{ P.validateSettings({format:bad}); }catch{ refused=true; }
+    ok('refuses the format '+JSON.stringify(bad),refused);
+  }
+  ok('takes the real ones',P.validateSettings({format:'wide'}) && P.validateSettings({format:'vertical'}));
+  ok('is not part of a style',!STYLE_KEYS.includes('format') && ![...presets.values()].some(p=>'format' in p));
+  ok('a Director cannot set it',!('format' in P.directorSchema().properties));
+
+  ok('another frame lasts one call',F.inFrame('wide',()=>F.W+'x'+F.H)==='1920x1080' && F.W===1080);
+  try{ F.inFrame('wide',()=>{ throw 1; }); }catch{}
+  ok('also when the drawing throws',F.W===1080 && F.G.name==='vertical');
+
+  const canvas=(w,h)=>{ const c=document.createElement('canvas'); c.width=w; c.height=h;
+    c.getContext('2d',{willReadFrequently:true}); return c; };
+  const read=c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+  const off=(a,b)=>{ let n=0; for(let i=0;i<a.length;i++) if(Math.abs(a[i]-b[i])>6) n++; return n; };
+  const image=canvas(300,200); {const c=image.getContext('2d'); c.fillStyle='#f00'; c.fillRect(0,0,150,200); c.fillStyle='#00f'; c.fillRect(150,0,150,200);}
+  buildCustomBg(image);
+  const bg=state.customBgCanvas;
+  const twin=F.inFrame('wide',()=>fitted(bg));
+  ok('a background is made for each format',bg.width===1240 && twin.width===2080 && twin.height===1240);
+  ok('once',fitted(bg)===bg && F.inFrame('wide',()=>fitted(bg))===twin);
+
+  const card=()=>{ const c=canvas(150,166); V.renderScene(c,presets.get('Crystal'),{time:.4,crop:{x:0,y:360,w:1080,h:1200}}); return read(c); };
+  Object.assign(state,{customBg:true,wm:true,wmText:'VB'});
+  const vertical=card();
+  state.format='wide';
+  ok('a style card looks the same in either project',off(vertical,card())===0);
+  ok('and a view leaves the frame alone',F.W===1080 && size()==='1080x1920',size());
+
+  // Where the song card goes, nothing of the lyrics may show.
+  Object.assign(state,{customBg:false,artBg:false,wm:false,hasTrack:true,title:'t',artist:'a',safe:true});
+  const long='An unreasonably long line that goes on and on until the very last bar is over and done with, and then some more of it';
+  const {splitWords}=await import('./js/lyrics.js');
+  const words=splitWords(long).map((w,i)=>({...w,time:i*.3}));
+  const disp={prev:long,active:long,next:long,words,t:2.5,lineStart:0,lineEnd:8,progress:.4,chars:20,plain:false,animP:1};
+  const single={...disp,active:'Donaudampfschifffahrtsgesellschaft',words:[{text:'Donaudampfschifffahrtsgesellschaft',time:0}]};
+  const {y}=F.FORMATS.wide.card, page=canvas(480,270);
+  let empty=null;
+  const bad=[], cut=[];
+  for(const lyrAnim of Object.keys(LYRIC_ANIMS)) for(const [lyrPos,lyrSize] of [[0,140],[50,100],[50,140],[100,140]]) for(const d of [disp,single]){
+    const look={...presets.get('Studio'),visualiser:false,flash:false,fxVignette:0,card:true,lyrAnim,lyrPos,lyrSize,lyrFont:'bebas',lyrCaps:true};
+    const at=[[0,y/4-1,480,270-y/4+1],[0,0,4,270],[476,0,4,270]];
+    const paint=disp=>{ V.renderScene(page,look,{disp}); return at.map(r=>page.getContext('2d').getImageData(...r).data); };
+    empty??=paint(null);
+    const [low,left,right]=paint(d).map((part,i)=>off(part,empty[i]));
+    if(low) bad.push([lyrAnim,lyrPos,lyrSize,d===single].join());
+    if(left || right) cut.push([lyrAnim,lyrPos,lyrSize,d===single].join());
+  }
+  ok('no lyric reaches down to the wide song card',!bad.length,bad.join(' | '));
+  ok('or out of the sides',!cut.length,cut.join(' | '));
+  Object.assign(state,{safe:false});
+
+  ok('the stage takes the format',R.applyFormat() && size()==='1920x1080' && F.W===1920,size());
+  ok('and tells the page',document.documentElement.dataset.frame==='wide');
+  state.format='vertical'; R.applyFormat();
+  ok('and back',size()==='1080x1920' && F.G.name==='vertical',size());
+
+  let inside='', changes=0;
+  const got=await R.withFormat('wide',async()=>{
+    await null;
+    inside=size()+state.format+F.W;
+    if(R.applyFormat()) changes++;
+    V.renderScene(canvas(60,60),presets.get('Pulse'));
+    inside+=size()+F.W;
+    try{ await R.withFormat('vertical',async()=>0); changes++; }catch{}
+    return 7;
+  });
+  ok('a borrowed format reaches the stage, not the project',inside==='1920x1080vertical19201920x10801920',inside);
+  ok('nobody else moves it meanwhile',!changes);
+  ok('it is given back',got===7 && size()==='1080x1920' && F.W===1080);
+  let message='';
+  try{ await R.withFormat('wide',async()=>{ throw Error('stop'); }); }catch(e){ message=e.message; }
+  ok('also after a failure',message==='stop' && size()==='1080x1920');
+  CK.offline=true; state.format='wide';
+  let busy=false; try{ await R.withFormat('wide',async()=>0); }catch{ busy=true; }
+  ok('refused during a take',busy && !R.applyFormat() && size()==='1080x1920');
+  CK.offline=false;
+  Object.assign(state,keep);
+  R.applyFormat();
+}
+
+group('several files at once — the queue and its settings');
+{
+  const B=await import('./js/batch.js');
+  const choices={exportVertical:'range',exportWide:'full'};
+  const plan=B.planBatch(choices,{duration:200,range:{from:30,to:60}});
+  ok('the defaults: the selection as 9:16, the song as 16:9',
+     eq(plan.map(o=>[o.format,o.label,o.tag,o.from,o.to,o.valid]),
+       [['vertical','9:16','9x16',30,60,true],['wide','16:9','16x9',0,200,true]]),JSON.stringify(plan));
+  const made=(a,b,range={from:30,to:60},duration=200)=>B.planBatch({exportVertical:a,exportWide:b},{duration,range})
+    .filter(o=>o.valid).map(o=>o.format).join();
+  ok('a skipped one is not made',made('skip','full')==='wide' && made('skip','skip')==='');
+  ok('nor one over an empty selection',made('range','full',{from:60,to:30})==='wide');
+  ok('nothing without a song',made('full','full',{from:0,to:0},0)==='');
+
+  const jobs=[{id:'a',from:0,to:10},{id:'b',from:5,to:35},{id:'c',from:0,to:60}];
+  async function run({fail='',stopAt=''}={}){
+    const control=new AbortController(), log=[], seen=[];
+    const result=await B.runBatch(jobs,{signal:control.signal,
+      starting:(job,i,n)=>log.push(`${job.id} ${i+1}/${n}`),
+      async render(job,progress){
+        progress(.5);
+        if(job.id===stopAt){ control.abort(); control.signal.throwIfAborted(); }
+        if(job.id===fail) throw Error('no');
+        progress(1); progress(.2);
+        return job.id.toUpperCase();
+      },
+      save:(job,file)=>log.push('saved '+file),
+      progress:v=>seen.push(v)});
+    return {...result,log,seen,ids:[result.saved.map(j=>j.id).join(),result.failed.map(f=>f.job.id+':'+f.error.message).join()]};
+  }
+  const rising=seen=>seen.every((v,i)=>v>=0 && v<=1 && (!i || v>=seen[i-1]));
+  const all=await run();
+  ok('one after another, each handed over as it is done',
+     eq(all.log,['a 1/3','saved A','b 2/3','saved B','c 3/3','saved C']),all.log);
+  ok('progress is weighted by length and never goes back',
+     rising(all.seen) && all.seen.includes(.05) && all.seen.includes(.1) && all.seen.includes(.25) &&
+     all.seen.includes(.4) && all.seen.at(-1)===1,all.seen.join());
+  const broken=await run({fail:'b'});
+  ok('a failure does not stop the others',eq(broken.ids,['a,c','b:no']) && !broken.cancelled,broken.ids);
+  ok('and progress still rises to the end',rising(broken.seen) && broken.seen.at(-1)===1);
+  const stopped=await run({stopAt:'b'});
+  ok('a cancel keeps what was saved and starts nothing more',
+     eq(stopped.ids,['a','']) && stopped.cancelled && !stopped.log.includes('c 3/3'),stopped.log);
+
+  const KEY='vb.prefs.v1', keep=localStorage.getItem(KEY), was={...state};
+  const fresh=()=>Object.assign(state,{multiExport:false,exportVertical:'range',exportWide:'full'});
+  fresh();
+  const first=(await import('./js/state.js?untouched')).state;   // a copy nothing has loaded into
+  ok('off to begin with',eq([first.multiExport,first.exportVertical,first.exportWide],[false,'range','full']));
+  for(const bad of [{exportVertical:'all'},{exportWide:''},{exportWide:1},{multiExport:'yes'}]){
+    localStorage.setItem(KEY,JSON.stringify(bad));
+    P.loadPrefs();
+    let refused=false;
+    try{ P.validateSettings(bad); }catch{ refused=true; }
+    ok('refuses '+JSON.stringify(bad),refused && !state.multiExport &&
+       state.exportVertical==='range' && state.exportWide==='full');
+  }
+  Object.assign(state,{multiExport:true,exportVertical:'skip',exportWide:'range'}); P.savePrefs();
+  fresh(); P.loadPrefs();
+  ok('the choices are remembered',state.multiExport && state.exportVertical==='skip' && state.exportWide==='range');
+  ok('settings saved without them still validate',!!P.validateSettings({recFps:30}));
+  const {STYLE_KEYS}=await import('./js/looks.js');
+  const own=['multiExport','exportVertical','exportWide'];
+  ok('they are no part of a style',own.every(k=>!STYLE_KEYS.includes(k)));
+  ok('a Director cannot set them',own.every(k=>!(k in P.directorSchema().properties)));
+  if(keep===null) localStorage.removeItem(KEY); else localStorage.setItem(KEY,keep);
+  for(const k of own) state[k]=was[k];
+}
+
 /* --------------------------------------------------------------- report */
 const sum=document.getElementById('summary');
 sum.innerHTML = fail

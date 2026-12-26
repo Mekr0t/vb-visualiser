@@ -69,6 +69,15 @@ export function wrapFit(c,text,maxW,weight,family,startPx,minPx,maxRows){
   return {rows:[ellip(c,text,maxW)], px:minPx};
 }
 
+// wrapFit() accepts a lone word that is too wide. This shrinks what it settled
+// on, `fit`, until the widest row is no more than maxW.
+export function squeeze(c,fit,maxW,weight,family){
+  const widest=Math.max(...fit.rows.map(row=>c.measureText(row).width));
+  if(widest>maxW) fit.px*=maxW/widest;
+  c.font=`${weight} ${fit.px}px ${family}`;
+  return fit;
+}
+
 // Draws img into the x/y/w/h box under an explicit framing, never stretching:
 //   fit   'cover'   fill the box, crop what overflows
 //         'contain' fit the whole image in, leaving gaps

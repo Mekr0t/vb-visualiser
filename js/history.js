@@ -20,7 +20,7 @@ import {audio} from './audio.js';
 import {video} from './videobg.js';
 import {sequence} from './looks.js';
 import {clock} from './clock.js';
-import {isRecording} from './recorder.js';
+import {isExporting} from './recorder.js';
 import {lyr,onLyricsChange,onLyricsEdit,rebuildTimed,saveSync,discardSync} from './lyrics.js';
 
 const LIMIT=100;
@@ -28,12 +28,14 @@ const PAUSE=1000;      // ms without an input event that end a burst
 const REPEAT=800;      // ms within which the same key continues its step
 
 // About the app or the machine rather than the video.
-const APP=['openSections','panelW','recFps','studio','safe','safeZone'];
+const APP=['openSections','panelW','recFps','studio','safe','safeZone',
+  'multiExport','exportVertical','exportWide'];
 const KEYS=[...Object.keys(currentPrefs()).filter(key=>!APP.includes(key)),
   'title','artist','customBg','useCustomArt','videoBg','vidRate',
   ...['bg','cover','vid'].flatMap(p=>['Fit','Zoom','X','Y'].map(k=>p+k))];
 
 const NAMES={
+  format:'Format',
   mode:'Visual mode',theme:'Theme',visualiser:'Show visualiser',flash:'Beat flash',particles:'Particles',
   shake:'Screen shake',card:'Song card',artBg:'Album-art background',wm:'Watermark',lyrics:'Show lyrics',
   sensV:'Beat sensitivity',bgDarkness:'Background darkness',shakeIntensity:'Shake intensity',
@@ -268,7 +270,9 @@ function observe(e){
 
 /* ---------------- undo and redo ---------------- */
 
-const blocked=()=>isRecording() || clock.offline || busy() ||
+// From the click on Record, not from the first frame: a format step in that gap
+// would be refused by the stage and leave it disagreeing with `state`.
+const blocked=()=>isExporting() || clock.offline || busy() ||
   !!document.querySelector('dialog[open],.modal-overlay:not([hidden])');
 
 function move(forward){

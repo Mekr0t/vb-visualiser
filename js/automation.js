@@ -18,6 +18,8 @@ function settings(patch,{replace=false}={}){
   // A candidate is a complete look relative to a fresh page. Partial calls
   // remain available to tools/tests, but must not contaminate the next review.
   validateSettings(patch);
+  // The pipeline's checks, encoder and review pages are for vertical video.
+  if('format' in patch) throw new TypeError('The pipeline renders vertical video only');
   if(replace) applySettings(structuredClone(defaultPrefs));
   applySettings(patch);
   THEMES.custom.bg=state.customBgColor;

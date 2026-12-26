@@ -76,7 +76,8 @@ class PerformanceTests(unittest.TestCase):
             self.assertEqual(self.draws(page), 0, 'a moving preview leaves the stage alone')
             page.mouse.move(900, 5)
             page.click('#playBtn')
-            self.assertGreater(self.draws(page), 3, 'playing')
+            # Without a graphics card a WebGL style draws only a few frames a second.
+            self.assertGreater(self.draws(page, ms=1500), 3, 'playing')
             page.click('#playBtn')
             self.rest(page)
 

@@ -1393,7 +1393,8 @@ class BrowserTests(unittest.TestCase):
 
             page.click('#watchExit')
             left()
-            self.assertEqual(page.evaluate('document.activeElement.id'), 'fullscreenBtn')
+            # The page can take focus only once the browser has put its window back.
+            page.wait_for_function("document.activeElement.id==='fullscreenBtn'", timeout=5000)
             self.assertFalse(page.evaluate("document.querySelector('#console').inert"))
             self.assertFalse(page.is_visible('#watchBar'))
 

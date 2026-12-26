@@ -2492,7 +2492,18 @@ class BrowserTests(unittest.TestCase):
                   tile:document.querySelector('[aria-label="Lyric animation"] [aria-checked=true]').dataset.value})""")
 
             def seek(t):
-                page.evaluate("async t=>{(await import('./js/audio.js')).audio.currentTime=t}", t)
+                """Up to 5 s for the panel to follow. If it doesn't, the check after this says how."""
+                page.evaluate("""async t=>{
+                  const {audio}=await import('./js/audio.js'), {state}=await import('./js/state.js');
+                  const {sequence,activeCut,cutStyle}=await import('./js/looks.js');
+                  audio.currentTime=t;
+                  const cut=state.lyrAnim==='depth'?null:activeCut(sequence.cuts,t), style=cut?cutStyle(cut):state;
+                  for(let i=0;i<100;i++){
+                    await new Promise(r=>setTimeout(r,50));
+                    if(!audio.seeking && lyrAnim.value===style.lyrAnim && lyrFont.value===style.lyrFont &&
+                      +lyrSize.value===style.lyrSize && tLyrThemeColor.checked===style.lyrThemeColor) break;
+                  }
+                }""", t)
                 page.wait_for_timeout(100)
 
             def tile(anim):

@@ -1,6 +1,7 @@
 # VB Visualizer
 
-Browser-first 9:16 music visualizer for TikTok / Reels. Drop in a track, get
+Browser-first music visualizer, 9:16 for TikTok, Reels and Shorts or 16:9 for
+YouTube. Drop in a track, get
 reactive visuals with synced lyrics, export the video. No backend, no build
 step — plain ES modules.
 
@@ -63,8 +64,8 @@ absolute origin, because most scrapers won't resolve a relative one — update
 both if the site moves, and re-run `python make_og.py` after a rebrand.
 
 Both serve HTTPS, which is what `MediaRecorder`, `captureStream` and the Web
-Audio APIs need. LRCLIB, cdnjs and Google Fonts all send
-`access-control-allow-origin: *`, so nothing is blocked cross-origin.
+Audio APIs need. Include `pipeline/fonts/` in static deployments so previews
+and offline renders use the same bundled typefaces.
 
 One trap if you swap in your own demo assets: serve them from the same origin.
 A cross-origin image or video without CORS taints the canvas, and while the
@@ -73,7 +74,7 @@ palette extractor handles that, `captureStream()` then throws and the recorder
 
 ## Tests
 
-Open `test.html` on the same server: 136 assertions, no framework, no install,
+Open `test.html` on the same server: 598 assertions, no framework, no install,
 no network. Test audio is synthesised in the page, so it runs offline, and the
 tab title carries the result so you don't have to read the page to know.
 
@@ -90,7 +91,22 @@ a second — far too coarse to observe anything that accumulates over frames. Fo
 the same reason the suite takes appreciably longer to finish when its tab isn't
 visible; it isn't stuck.
 
-Not covered, deliberately: LRCLIB, and the DOM wiring in `main.js`.
+The LRCLIB word timings are covered with a faked `fetch`, made-up words and
+synthesised clicks: parsing including malformed files, the audio check, falling
+back to another record, races with edits and track changes, and the search list.
+
+`python -m unittest pipeline.test_performance` checks when the live app draws
+and when it rests, `pipeline.test_export` the exported file itself, and
+`pipeline.test_devices` phone layouts and browsers that can't encode MP4. Set
+`PIPELINE_BROWSER_CHANNEL=msedge` (or `chrome`) to use an installed browser.
+
+**GitHub Actions** (`.github/workflows/tests.yml`) runs everything for each pull
+request and each push to `main`, on Windows with Edge: exports need an H.264 and
+an AAC encoder, and browsers on Linux have no AAC. `.github/ci_tests.py` finds the
+tests by itself and spreads those that need a browser over five machines. A test
+that is skipped or missing fails the run.
+
+Not covered, deliberately: the real LRCLIB, and the DOM wiring in `main.js`.
 
 ## Features
 
@@ -100,13 +116,26 @@ editable. Dropping routes by what the file actually is: audio becomes the track,
 video and images become backgrounds, `.lrc`/`.txt` files and dragged text become
 lyrics.
 
-**Five visual modes** — Bars; Orbit, a spectrum around a rotating cover disc;
+**Thirteen visual modes** — Particle Galaxy projects 6,500 stars along
+three spiral arms. Infinity Tunnel accelerates through neon rings on strong
+attacks. Shatter splits a sphere into 128 pieces that reassemble in 2.2 seconds.
+These three styles use the same local track analysis even when the optional
+Director camera is off. Quiet passages can have no bursts. Safe mode or
+reduced motion holds their geometry still.
+
+Black Hole pairs a stylised gravitational lens and a
+tilted accretion disk with Kinetic Poster. Crystal traces reflections and
+refraction through a cut gemstone, paired with Cover Story. Both use a
+simpler Canvas drawing if WebGL is unavailable. Knot and Alloy are reactive WebGL surfaces with a
+wireframe fallback. Silk draws a ribbon of light. Other modes include Bars;
+Orbit, a spectrum around a rotating cover disc;
 Ring, a waveform; Wave, a DAW-style scrolling history where time runs along the
 frame rather than radiating from a centre; and Type, which makes the letters the
 visualiser, cutting big text out of a live spectrum. Or off entirely (`V`) for
 the plain lyric-video look, with flash and particles still firing from where the
 visual would have been. Pausing holds the last frame drawn rather than
-collapsing to a flat line.
+collapsing to a flat line. A few seconds later the app stops drawing
+altogether, film grain included, until something changes.
 
 **Six themes** — Studio, Neon, Ember, Soda, plus **Auto**, which extracts a
 palette from the cover art — discarding the near-black, near-white and near-grey
@@ -118,7 +147,9 @@ grey ramp rather than invented colour.
 **Beat reactions** — spectral-flux detection on a dedicated unsmoothed analyser
 drives flash, particle bursts and optional screen shake, with a sensitivity
 control over how many beats count. Motion scales by the frame delta, so a
-project looks the same at 60 Hz, 120 Hz, or on a machine dropping frames.
+project looks the same at 60 Hz, 120 Hz, or on a machine dropping frames. On
+displays faster than 100 Hz the live picture is drawn at an even 50-72 fps;
+recording takes every frame.
 
 **Lyrics** — auto-fetched from [LRCLIB](https://lrclib.net) on track load, with
 a search picker when the exact match misses. Synced LRC renders as a 3-line
@@ -126,7 +157,51 @@ stack, active line centred and neighbours ghosted; plain-lyrics results get
 evenly distributed timing, clearly labelled as approximate. Manual fallback:
 upload, paste or drop `.lrc` or plain text. Sync offset ±3 s, also on `[` / `]`.
 
-**Six line animations** — *Karaoke sweep* fills the line as it plays,
+**Word timings from LRCLIB** — many records also carry crowd-sourced per-word
+times, often a second or so off, so they are checked against the loaded audio
+before being used automatically: word starts have to sit on onsets much better
+than at any other shift (the same test the [pipeline](pipeline/README.md)
+applies; it runs locally and the audio never leaves the browser). The
+line-synced lyrics appear first; if the record's words don't fit, other records of the same song
+are tried, and if none fits the line times stay and the status says so. A record
+you pick yourself gets its word timings even if they don't fit or can't be
+checked, unshifted and with a warning; only unreadable ones are left out. A new
+track, a manual pick, an edit or a restored sync made meanwhile always wins.
+In the search list, records are badged **Word sync**, **Synced** or **Plain**;
+word-synced ones about as long as your track are then marked ✓ or *off*, and a
+length that differs by more than 3 s is flagged. With no track loaded, a picked
+record's words are used unverified. The check needs at least 30 words.
+
+**Art styles** — Afterglow pairs a layered mountain landscape and moving
+reflections with serif film titles. Rough Print uses torn edges, halftone
+dots and stamped words. Liquid Chrome pairs a deforming silver ring with
+reflective lettering. Type Helix wraps the active line around a spiral,
+with offset pairs of words in front. Without lyrics the helix uses bars.
+Choose each scene separately under Adjust and its text under Lyrics → Animation.
+
+**Depth type** — Choose the style card for a neon Alloy scene, or select
+**Lyrics → Animation → Depth type** to keep your current visual. When set
+on the base style, this animation and its font continue across timeline cuts.
+The next word travels behind the object and comes forward on its timestamp.
+Time individual syllables in enhanced LRC by placing tags inside a word,
+for example `[00:15.05]<00:15.05>po<00:15.41>ma<00:15.83>ly <00:16.20>zmyje`.
+Keep a space between distinct words. With word times alone the pulse uses
+an approximate vowel-based split. This leaves saved timestamps untouched.
+Lines without timed words use the full phrase. Reduced motion keeps a static
+foreground word and hides the rear pass.
+
+**Spatial lyrics** — *Satellite* wraps the line around Knot or Alloy with
+depth-tested WebGL lettering. The current word stays in front. Without
+WebGL the wireframe carries a flat caption instead. *Cover story* places
+the main word behind the visual and pairs an italic foreground with a
+smaller sans-serif lead-in. Both keep a readable phrase when only line
+times are available. Each animation can also be chosen under Lyrics.
+
+**Lyric animation** — Choose Chrome knot for a stacked *Kinetic poster*
+or Molten for *Word roll*. For line-timed songs, use **Estimate word timings**
+on the Style tab to activate individual word movement. Without word timings
+these styles animate a complete line. *Phrase focus* groups up to three
+timed words. *Karaoke sweep* fills the line as it plays,
 word-accurate on enhanced `.lrc`. *Word pop*, *Word reveal*, *Spotlight word*
 and *One word only* need real word timings and fall back to a plain line without
 them. None will run on approximated timing: an effect keyed to a beat that was
@@ -168,20 +243,307 @@ then album art. Live darkness control that the beat flash punches through. Each
 image layer gets Fill or Fit whole, zoom and position, and framing resets on each
 new upload — a crop belongs to the picture it was made for.
 
-**Export** — `captureStream()` pulls frames off the 1080×1920 canvas and the Web
-Audio graph feeds a `MediaStreamDestination`, so the file contains the render
-itself: no console, cursor, window size or mid-take notification. MP4
-(H.264/AAC) where the browser supports it, WebM otherwise, at 30 or 60 fps, with
-optional in/out points. Recording is real time and the tab must stay visible,
-since a hidden tab pauses `requestAnimationFrame`. **Clean screen** remains as
-the fallback for an external recorder.
+**Dynamic Director** — Enable this on the Style tab to analyse track energy
+and bass locally. The seek bar shows the amplitude envelope, with white
+markers at sustained energy jumps. The camera pulls back for quieter sections,
+pushes in around jumps and reframes the lyrics. Intro and outro are timed
+relative to the full song. The camera follows energy only; the verse and
+chorus labels of the **Sections** lane play no part in it. Safe mode and reduced motion suppress camera movement.
 
-**Console** — 12 collapsible sections over ~85 controls, resizable from 240 to
+**Format** (in Export) — 9:16 at 1080×1920 or 16:9 at 1920×1080. It belongs to
+the project: saved with it, in its versions and backups, and one step in Undo.
+Projects from before the choice open as 9:16. A new song starts in the format
+used last, like the rest of the look. The wide picture has a layout of its own:
+visual above, longer lyric lines in the lower third, the song card in the lower
+left corner, and full-width bars, waves and landscapes. Lyrics stay clear of the
+card at every size and height. Uploaded backgrounds are cropped anew for each
+format, so check their framing after switching. A word too wide for the picture
+shrinks to fit, and a very long line takes more rows rather than tiny letters. Style cards and the animation
+and transition tiles always show the vertical picture; Smart Create, Compare,
+hover previews and project pictures show the project's own. The format can't
+change during a recording or an export, and the Python pipeline makes vertical
+video only.
+
+**Export MP4** — WebCodecs encodes each frame at 30 or 60 fps.
+The browser combines H.264 video and AAC audio locally using the bundled
+`mp4-muxer` 5.2.2 (MIT, see `js/vendor/mp4-muxer.LICENSE`). Use localhost
+or HTTPS and a browser with both encoders; the panel says so where one is missing.
+Where only 60 fps can't be encoded, choose 30 fps.
+The dialog shows how far it is and about how long is left. You can switch to
+another tab meanwhile, but keep the browser open and the computer awake. A full
+song is fine: five minutes at 60 fps made a 414 MB file in under eight minutes on
+a laptop-class GPU (Radeon 780M), with about 1.1 GB in all browser processes at
+the end. Heavy WebGL styles take up to about 1.6 GB for the first minute or two.
+Memory for the finished file is freed once it is saved, or after several files
+with the next export or song.
+
+**Other ways to record**, folded away below, holds two more. **Record in real time**
+uses MediaRecorder instead (MP4 or WebM). Keep the tab visible for live
+recording. **Clean screen** (also C) hides everything but the
+picture for an external recorder.
+
+**Export several files** (a switch above the button, off by default) makes the
+9:16 and the 16:9 MP4 with one click, whatever the project's format. Each takes
+the **Selected range** (From/To, or the full song without them), the **Full
+song**, or **Don't export**: to begin with the selection as 9:16 (a Best part,
+say) and the full song as 16:9. The files are rendered one after the other with
+the same frame rate, and each downloads as soon as it is done, with ` 9x16` or
+` 16x9` after its name. The browser may ask to allow several downloads; the
+finished files also stay as links under the button until the next export or
+another song. **Cancel** stops the current file and the rest. A file that fails
+is named and the other is still made. Real-time recording still makes one file,
+in the project's format. The three choices are remembered like the frame rate
+and are not undo steps.
+
+**Safe zones** (in Export) shade what TikTok, Reels or Shorts cover with their
+own buttons and captions, and outline the clear area. It is an overlay on the
+preview, never part of the canvas, so no export or recording contains it; Clean
+screen, the full screen player and the start screen hide it. These platforms
+are vertical, so in 16:9 it is off and the choice waits. Margins on
+1080×1920, in `js/safezones.js`:
+
+| | Top | Bottom | Left | Right |
+|---|---|---|---|---|
+| TikTok | 240 | 660 | 120 | 120, plus a 180 px button column from y=840 |
+| Reels | 269 | 672 | 65 | 65 |
+| Shorts | 288 | 672 | 48 | 192 |
+
+They come from the platforms' ad safe-zone templates as reported by third
+parties. Ordinary posts have no official numbers, so treat them as approximate.
+
+**Console** — Style, Lyrics, Adjust and Export tabs, resizable from 240 to
 640 px. Folded sections still say what's set inside them where the canvas
 doesn't make it obvious. Look, layers and lyric styling persist per device and
 are validated on the way back in, so a stale entry falls back to defaults rather
-than wedging the app. Deliberately not persisted: per-track data, the sync
-offset, and anything backed by an upload.
+than wedging the app. Per-track settings and uploads are part of Projects.
+
+## Projects
+
+Opening a song starts a local project. Wait for **Saved locally** before
+closing the editor. **Projects** shows them as cards with a picture of each
+look, its length, number of scenes and when it was last edited. Click a card
+to open it. Its ⋯ menu renames, duplicates, exports, deletes it or shows its
+history. With more than six projects you can search by name and sort by last
+edit, name or creation. **Resume** on the start screen opens the latest one.
+
+A card's picture is drawn when the project is saved and something visible has
+changed. It is kept beside the project, not in its versions or backups, and is
+drawn again from the saved style and lyrics where it is missing (older,
+imported or restored projects). Such a picture can't show cover art embedded
+in the audio file until the project is opened, and a video background is never
+in the picture.
+
+A project stores the audio, background and
+cover uploads, framing, typography, lyric and word timestamps, sync offset,
+scene cuts, transitions, export range and playback position. Loading another
+track starts a separate project. The fixed showcase does not save projects.
+
+Choose **Save version** for a checkpoint. Automatic checkpoints retain the
+previous state on changes at least a minute apart. The latest 12 manual and
+automatic checkpoints are kept in addition to the current edit. **⋯ → History →
+Restore as copy** opens a previous version without overwriting newer edits.
+**Duplicate** creates an independent edit sharing the same stored media.
+**Delete** asks on the card itself. To delete the open project, switch to
+another one or choose **New project** first.
+
+### Portable backups
+
+In **Projects**, choose **⋯ → Export .vbproject** on any saved project. The browser
+downloads a single editable backup containing the latest saved edit, retained
+checkpoints and all media they reference, including older uploads. Shared files
+are included once. The backup is unencrypted and can be as large as the original
+media combined. Use the main **Export** button for a finished video.
+
+On the destination device, choose **Projects → Import project** and select
+the backup. VB Studio checks the format and CRC32 checksums before saving
+the project and its media together. Import opens an independent copy and adds
+an “imported” suffix if the name is taken. Keep the backup outside browser
+storage and export again after further edits.
+
+Projects live in IndexedDB for the current browser profile and site address.
+Changing ports, browsers or devices does not transfer them. Clearing site
+data, private browsing or browser storage eviction can remove saved work.
+Keep the original media. If another tab saves first, use **Save my edits as
+a copy** in Projects to keep both edits.
+
+## Workspaces
+
+On the first screen choose a local audio file, drop it on the page or try
+**City of Glass**. This optional sample pairs the bundled instrumental with
+word timestamps in `demo/sample.lrc`. It opens at the first line. **Use my
+song** replaces it while keeping your style. The fixed showcase above still
+uses the original line-timed demo.
+
+The compact player offers **Add lyrics** or **Play first line**. In Export,
+**10s clip** selects ten seconds starting at the playhead's whole second,
+moving the start back if necessary to fit. **Custom** lets you type From and To
+or take them from the playhead. Select **Full song** for the
+complete track. Loading a new track clears the previous export range.
+
+**Best part** (15, 30 or 60 s) sets the range to the most interesting stretch of
+about that length and moves the playhead there, so you can listen first. It
+weighs the sections Smart Create detects (chorus and drop most), words that come
+back, energy, and whether the clip opens as a part or a rise begins; silence and
+long unsung gaps count against it. It avoids starting or ending inside a sung
+line and may run up to a fifth short to do so. Lengths as long as the song are
+unavailable. Like the sections, it is an estimate, and lyrics help.
+
+**Manual Editor** starts with your chosen style. Select **Smart Create**
+before loading audio to get three edits to choose from as soon as it loads. Selecting a style card
+on the start screen switches back to Manual Editor.
+
+**Quick** opens with Style, Audio and Lyrics. Choose a track or drop it on
+the app. Open Audio to replace the song or edit the title and artist.
+The name in the top bar sets the export filename for this session. It does
+not rename the source file or change the song card. Open Export in the
+top bar to choose a range and format.
+Filter the style cards by 3D, Typography, Art, Minimal, Favorites or My
+presets. Some styles fit more than one category. The active style stays
+visible above the cards.
+
+**Studio** adds Adjust, detailed lyric settings and the editing timeline.
+Click a scene to open its style controls or a lyric block to show the line
+and move its onset in 100 ms steps. Word times follow the line.
+Click **Timeline** beside the player to open Studio from Quick, or collapse
+the editing lanes in Studio for a larger preview. Switching workspaces keeps
+your edits and playback position. The app remembers your workspace locally.
+
+**Full screen player** (the expand icon beside the timeline, or F) shows the
+picture as large as the screen allows, with play, seek, the song's sections
+and an exit button. The controls fade after two seconds and come back when you
+move, tap or tab to them. Space plays, ← and → skip 5 s, Escape or F leaves.
+Where the browser has no full screen (iPhone), the player fills the page. It
+also works before a song is loaded.
+
+**Clean screen** (C, or Export → Other ways to record) is for recording the screen with
+another program: the picture and nothing else, no controls at all. Click it or
+press Escape to exit.
+
+Double-click a slider or its value, or press Delete on it, to put it back to
+the value the app starts with. That is one undo step.
+
+## Browsers
+
+| | App | Export MP4 | Record in real time |
+|---|---|---|---|
+| Edge, Chrome (desktop) | yes | yes | MP4 or WebM |
+| Firefox | yes | no, it can't encode AAC | WebM |
+| Safari 26, iPhone, Android | not tested on real devices | needs WebCodecs with AAC | depends on the browser |
+
+Tested with Edge 159, Chromium 149 and Firefox 157 on Windows. Phone layouts
+are checked by emulation only. Held sideways, a phone shows the picture and the
+panel side by side. To try a real phone, open the deployed site
+(encoders need HTTPS), then: play the sample, turn the phone on its side, open
+every panel, export a 10s clip and play the file from the gallery.
+
+On a weak computer Galaxy, Bars and Shatter are the first to drop frames while
+playing. **Safe mode** (Adjust → Beat reactions) helps. An export draws frame by
+frame outside real time, so it only takes longer and loses nothing.
+
+## Preset gallery
+
+Each style card is a frame drawn by the same renderer as the video, from a
+made-up beat and a lyric line (your own once lyrics are loaded). Rest the
+mouse on a card, or focus it with the keyboard, to see it move. Only one
+preview animates at a time, and none with reduced motion. Particles are not
+shown in previews.
+
+The star on a card adds it to **Favorites**. **Save look** keeps the style on
+screen, including the active scene's, as your own preset under **My presets**.
+Its ⋯ menu renames it, updates it to the current look or deletes it, with
+Undo. Presets apply to the base style or the current scene and appear in the
+timeline's style list for new cuts. Favorites and presets are kept in this
+browser for all projects. A scene made from a preset carries its own copy, so
+projects, `.vbproject` backups and exports don't depend on the library.
+
+**Lyrics → Animation** shows a tile for every animation, and a selected scene
+shows one for every transition, drawn from the two styles on either side of
+the cut. With a mouse, resting on a visual mode, color theme, effect slider,
+Beat flash or Screen shake shows that change beside the panel before you make
+it.
+
+**Compare** puts two designs side by side at the same moment of the song. Pick
+the current look, a preset, a favorite or any built-in style on each side,
+swap them, and **Use A** or **Use B** to apply one.
+
+## Smart Create
+
+Load a track, then click **Smart Create** in Style. The audio is analysed on
+your device and three edits of the whole song open side by side: **Cinematic**
+(wide, slow scenes and film titles), **Kinetic** (fast cuts, hard hits, huge
+type) and **Graphic** (print, rhythm and moving letters). All three play in
+step with the song, starting just before its strongest part. The strip under
+each picture shows its scenes across the song. Press Space to play or pause,
+seek with the slider or jump to a section by its name. **Show 3 more** offers
+other looks for the same three concepts and **Back** returns to the last set.
+On a phone, swipe between the pictures. With reduced motion they are still
+frames that follow the slider.
+
+Scenes follow the song's sections: intro, verse, pre-chorus, chorus, drop,
+bridge, break and outro. A section that returns gets the same look again, and
+the chorus hits harder than the verse. A song with little but verse and chorus
+lets every second return of the verse take another look, and a part that goes on
+for very long gets extra cuts. These labels are estimates from
+loudness, tone colour, harmony and repeated words; there is no model behind
+them. Synced lyrics help a lot, so load them first if you can. Lyrics that
+arrive while the dialog is open (from LRCLIB, say) update the three edits.
+Without lyrics, or with approximately timed ones, expect fewer and more
+neutral names. Short or steady tracks may keep a single look.
+
+**Use this** replaces the current base style and cuts; the lyrics and their
+timestamps stay intact. **Undo** restores the previous style and cuts in one
+step; the button in Style is there while Smart Create is the latest change. Closing the dialog changes nothing, and either way
+the playhead returns to where it was. **Edit timeline** refines individual
+scenes, and export uses the same timeline. No external generation service is
+used.
+
+## Timeline
+
+The **Sections** lane under the waveform shows the parts Smart Create detects,
+filled in shortly after a track loads and updated when the lyrics or the sync
+offset change. Click a block to jump to it. It is an estimate to steer by: it
+can't be edited, isn't saved in projects, and stays hidden when there is only
+one section.
+
+Choose a base style, seek on the waveform, choose a style or one of your
+presets in the timeline and click **+ Cut**. That style stays
+active until the next cut, including in MP4 exports. Clicking a style card
+inside a cut replaces its preset. Manual controls adjust the base style.
+
+Click a block to jump to its start. Drag a cut or lyric line to retime it.
+Word timestamps move with their line. Focus a block and press left or right
+to nudge it by 50 ms, or hold Shift for 500 ms. Zoom with the timeline buttons.
+Cuts are
+stored locally for each track in this browser.
+
+New cuts use **Auto** transitions. Click a scene block and open **Style**
+to change its entrance to **Auto**, **Fly through**, **Fracture**,
+**Camera roll** or **Hard cut**. **Snap to hit** moves that cut to the closest detected
+strong attack within 0.6 seconds without crossing another cut. Transitions
+are centred on the cut and shorten automatically for close edits. Very
+short scenes, Safe mode and reduced motion use hard cuts. Existing cuts
+keep their original hard cut until you change them.
+
+## Undo
+
+The arrows in the top bar, Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z (or Ctrl+Y) step
+back and forth through one history of everything that shapes the video: styles,
+the format, colours, effects, typography, text, backgrounds and covers with their framing,
+Director, Smart Create, cuts, line times, sync offset and lyrics. The tooltip
+names the step. A slider drag, a burst of typing, a preset or a whole **Edit &
+sync** session is one step each, and quick repeats of a shortcut are one
+together. The last 100 steps are kept until the page closes or another song or
+project loads.
+
+Lyrics and tags that arrive by themselves after a song loads are not a step.
+When lyrics do, earlier steps keep their other changes but forget the lyrics
+they knew, so undoing one can neither lose the new lyrics nor mix old lines
+into them.
+
+Left out are playback, zoom, panels and workspace, the project name, export
+settings, Safe mode (it is about the computer, not the video), and favorites
+and presets, which have their own Undo. In a text field Ctrl/Cmd+Z is the
+browser's own, and dialogs, the lyrics editor and recording suspend it.
 
 ## Keyboard
 
@@ -195,20 +557,29 @@ offset, and anything backed by an upload.
 | Enter | Stamp the current line / word (lyrics editor) |
 | ← / → | Move the tap cursor without stamping (lyrics editor) |
 | [ / ] | Nudge lyrics offset ∓100 ms |
-| C | Clean screen |
-| Esc | Exit clean screen |
+| F | Full screen player, with controls |
+| C | Clean screen, without controls |
+| ← / → | Skip 5 s (full screen player) |
+| Delete | Reset the focused slider |
+| Ctrl/Cmd+Z | Undo |
+| Ctrl/Cmd+Shift+Z, Ctrl+Y | Redo |
+| Esc | Leave the full screen player or clean screen; close a menu or confirmation in Projects |
 
 Shortcuts stand down for whatever control has focus, so Space activates a
-focused button or checkbox and the arrows drive a focused slider.
+focused button or checkbox and the arrows drive a focused slider. Undo and
+redo work from any control except text fields, which keep the browser's own.
 
 ## Structure
 
 ```
 index.html          UI markup (console panel + phone stage)
 css/style.css       UI chrome styling
-js/config.js        Canvas size, themes, lyric faces, modes, reduced-motion
+js/format.js        The two formats: frame size and the layout of each
+js/config.js        Themes, lyric faces, modes, reduced-motion
 js/state.js         Single shared mutable state object
 js/prefs.js         Settings persistence (localStorage, validated on load)
+js/history.js       Undo and redo for the whole edit
+js/library.js       Favourites and own presets (localStorage, all projects)
 js/utils.js         Canvas + color + misc helpers
 js/audio.js         <audio> element, Web Audio graph, file/tag loading
 js/assets.js        Prerendered backgrounds, effective-cover-art logic
@@ -218,12 +589,34 @@ js/videobg.js       Looping muted video background, slaved to the audio
 js/beat.js          Spectral-flux onset detection (per-frame dynamics)
 js/particles.js     Burst + ambient particle system
 js/lyrics.js        LRC parsing, LRCLIB fetch/search, timing, editing, autosave
+js/wordsync.js      LRCLIB word timings: parsing and the check against the audio
+js/structure.js     Song sections: intro, verse, chorus, drop, tempo
+js/fft.js           FFT shared by the audio check, sections and offline rendering
+js/vendor/          js-yaml 4.1.0 (MIT), loaded only to read LRCLIB word timings
 js/editor.js        Tap-to-time lyrics editor (modal UI)
 js/recorder.js      Canvas + audio capture to MP4/WebM (MediaRecorder)
+js/batch.js         Several files in one export: what to make, the queue, time left
 js/render.js        Frame loop, visual modes, lyrics stack, overlays
+js/preview.js       Previews and A/B views drawn by the same renderer
+js/hover.js         One preview animator, lazy stills and their fonts
+js/gallery.js       Style cards, favourites and preset management
+js/tiles.js         Animation and transition tiles, setting hover previews
+js/compare.js       A/B compare dialog
+js/ideas.js         Smart Create dialog: three edits side by side
+js/arrange.js       Smart Create planner: looks and cuts for the sections
+js/sections.js      Sections lane in the timeline
+js/director.js      Track energy, strong hits and the camera that follows them
+js/highlight.js     Best part: which stretch of the song to clip
+js/safezones.js     Platform safe zones: margins and the preview overlay
+js/pace.js          When a frame loop draws: even frame rate, rest while paused
 js/clock.js         Time, randomness and analysers the frame loop reads
 js/offline.js       Analyser emulation and frame stepping for offline renders
 js/automation.js    Entry point used by the Python pipeline instead of main.js
+js/projects.js      Projects in IndexedDB: autosave, versions, backups
+js/project-gallery.js  The Projects dialog: cards, menu, history, search
+js/thumbs.js        A project's picture, drawn by the renderer
+js/watch.js         Full screen player
+js/sliders.js       Slider fill and reset
 js/main.js          Entry point — all DOM bindings and orchestration
 ```
 
@@ -235,6 +628,19 @@ a saved sync or asking LRCLIB. `editor.js` owns only its modal; every line
 mutation goes through `lyrics.js` so the playback view and the autosave can't
 drift from what's on screen.
 
+`history.js` compares the edit before and after every input, change, click and
+key press, so an ordinary control bound to `state` can be undone without being
+registered. It needs a name in `NAMES`, a setting outside `prefs.js` a place in
+`KEYS`, and its painting a `control()` in `main.js`, which runs at boot and
+after every undo. Changes that don't happen inside such an event go through
+`edit()`; any other counts as automatic.
+
+`format.js` holds every position that depends on the frame, one table per
+format; `W`, `H` and `G` are those of the frame being drawn. A preview draws in
+another with `renderView(…,{format})`, and `withFormat(name,work)` in `render.js`
+lends the stage one for the length of an export without touching the project.
+Whatever is derived from the frame's size and kept has to be kept per format.
+
 Two arrays, deliberately: `lyr.lines` is authoring order (what you read,
 possibly with untimed rows mid-sync) and `lyr.timed` is the sorted, timed-only
 view the render loop binary-searches. Sorting `lines` in place would scramble
@@ -243,6 +649,7 @@ the lyrics the moment a timestamp went backwards.
 ## Credits
 
 Lyrics data from [LRCLIB](https://lrclib.net) — free, open synced-lyrics
-database. ID3 reading via [jsmediatags](https://github.com/aadsm/jsmediatags),
+database. YAML parsing via [js-yaml](https://github.com/nodeca/js-yaml), vendored
+with its licence in `js/vendor/`. ID3 reading via [jsmediatags](https://github.com/aadsm/jsmediatags),
 loaded from cdnjs at runtime under a pinned SRI hash; the app degrades
 gracefully without it.

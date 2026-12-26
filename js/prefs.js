@@ -1,5 +1,8 @@
 import { MODES, THEMES, LYRIC_FONTS, LYRIC_ANIMS } from './config.js';
 import { state } from './state.js';
+import { ZONES } from './safezones.js';
+import { FORMATS } from './format.js';
+import { CHOICES } from './batch.js';
 
 /*
   Settings persistence.
@@ -20,11 +23,13 @@ import { state } from './state.js';
 const KEY='vb.prefs.v1';
 
 const KEYS=[
+  'format',
   'mode','theme','visualiser','flash','particles','shake','card','artBg','wm','safe','lyrics',
-  'sensV','bgDarkness','shakeIntensity','wmText','recFps','panelW',
+  'sensV','bgDarkness','shakeIntensity','wmText','recFps','panelW','safeZone',
+  'multiExport','exportVertical','exportWide',
   'fxTrails','fxZoom','fxGlitch','fxVignette','fxGrain','typeSource',
   'lyrFont','lyrSize','lyrPos','lyrOutline','lyrColor','lyrThemeColor','lyrCaps','lyrAnim',
-  'customAccents','customBgColor','openSections','estimateMode'
+  'customAccents','customBgColor','openSections','estimateMode','director','studio'
 ];
 
 const isHex=v=>typeof v==='string' && /^#[0-9a-f]{6}$/i.test(v);
@@ -37,6 +42,7 @@ const num=(lo,hi)=>Object.assign(
 // Booleans are covered by the typeof check in loadPrefs; these are the ones
 // where the wrong value would break something rather than just look odd.
 const VALID={
+  format:        v=>Object.hasOwn(FORMATS,v),
   mode:          v=>MODES.includes(v),
   theme:         v=>Object.prototype.hasOwnProperty.call(THEMES,v),
   lyrFont:       v=>Object.prototype.hasOwnProperty.call(LYRIC_FONTS,v),
@@ -51,6 +57,9 @@ const VALID={
   openSections:  v=>Array.isArray(v) && v.every(s=>typeof s==='string'),
   wmText:        v=>typeof v==='string' && v.length<=40,
   recFps:        v=>v===30||v===60,
+  safeZone:      v=>v==='off'||Object.hasOwn(ZONES,v),
+  exportVertical:v=>CHOICES.includes(v),
+  exportWide:    v=>CHOICES.includes(v),
   panelW:        num(240,640),
   sensV:         num(0,100),
   bgDarkness:    num(0,150),
@@ -126,11 +135,12 @@ export function loadPrefs(){
   return applied>0;
 }
 
+export function currentPrefs(){
+  return Object.fromEntries(KEYS.map(k=>[k,state[k]]));
+}
 export function savePrefs(){
   try{
-    const out={};
-    for(const k of KEYS) out[k]=state[k];
-    localStorage.setItem(KEY,JSON.stringify(out));
+    localStorage.setItem(KEY,JSON.stringify(currentPrefs()));
   }catch(_){/* private mode or quota — settings just won't stick */}
 }
 

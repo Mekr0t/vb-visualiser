@@ -1,17 +1,26 @@
 // Loaded only by the loopback pipeline server, in place of main.js.
+import {planarFrame} from './video-frame.js';
 import { state } from './state.js';
-import { THEMES } from './config.js';
+import { THEMES, DEPTH_MODES } from './config.js';
+import {prepareDirector} from './director.js';
 import { audio, loadFile } from './audio.js';
-import { applySettings, directorSchema } from './prefs.js';
+import { applySettings, validateSettings, currentPrefs, directorSchema } from './prefs.js';
 import { refreshArt } from './assets.js';
-import { buildSpokeColors, startRenderLoop } from './render.js';
+import { buildSpokeColors, startRenderLoop, resetRenderState } from './render.js';
 import { ingestLyricsText, lyr, estimateWordTimes, snapWordsToOnsets,
   wordsFullyTimed, outOfOrderRows } from './lyrics.js';
 import { getOnsets } from './onsets.js';
 import { initRecorder, startRecording } from './recorder.js';
 import { beginOffline } from './offline.js';
 
-function settings(patch){
+const defaultPrefs=structuredClone(currentPrefs());
+function settings(patch,{replace=false}={}){
+  // A candidate is a complete look relative to a fresh page. Partial calls
+  // remain available to tools/tests, but must not contaminate the next review.
+  validateSettings(patch);
+  // The pipeline's checks, encoder and review pages are for vertical video.
+  if('format' in patch) throw new TypeError('The pipeline renders vertical video only');
+  if(replace) applySettings(structuredClone(defaultPrefs));
   applySettings(patch);
   THEMES.custom.bg=state.customBgColor;
   THEMES.custom.accents=[...state.customAccents];
@@ -99,7 +108,7 @@ async function renderOffline({from=0,to=audio.duration,fps=30,seed=1,warmup=0,en
       if(hashFrames) hashes.push(await hashCanvas(canvas));
       if(!video) continue;
       video.check();
-      const frame=new VideoFrame(canvas,{timestamp:Math.round(i*1e6/fps), duration:Math.round(1e6/fps)});
+      const frame=planarFrame(canvas,Math.round(i*1e6/fps),Math.round(1e6/fps));
       try{ video.encoder.encode(frame,{keyFrame:i%Math.round(fps*2)===0}); }
       finally{ frame.close(); }
       while(video.encoder.encodeQueueSize>4) await drained(video.encoder);
@@ -175,21 +184,30 @@ window.pipeline={
       cover:coverData};
   },
   settings,
-  async preview(time,warmup=1.5){
+  async preview(time,warmup=state.mode==='wave'?9:1.5){
+    if(!Number.isFinite(time) || time<0 || time>=audio.duration ||
+       !Number.isFinite(warmup) || warmup<0) throw new Error('Invalid preview time or warmup');
     audio.pause();
+    if(DEPTH_MODES.includes(state.mode)) await prepareDirector(state.audioFile);
     await seek(Math.max(0,time-warmup));
+    // Neither trails nor particles from another candidate belong to this still.
+    resetRenderState();
     await audio.play();
     await new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{ clearInterval(poll); reject(new Error('Preview timed out')); },10000);
+      const timer=setTimeout(()=>{
+        clearInterval(poll); audio.pause(); reject(new Error('Preview timed out'));
+      },(Math.min(warmup,time)+5)*1000);
       const poll=setInterval(()=>{
         if(audio.currentTime>=time || audio.ended){ clearInterval(poll); clearTimeout(timer); resolve(); }
       },10);
     });
     audio.pause();
-    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    // The loop skips some frames of a fast display.
+    await new Promise(resolve=>setTimeout(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)),50));
     return audio.currentTime;
   },
-  record({from=0,to=audio.duration,fps=30}){
+  async record({from=0,to=audio.duration,fps=30}){
+    if(DEPTH_MODES.includes(state.mode)) await prepareDirector(state.audioFile);
     state.recRange=true; state.recFrom=from; state.recTo=to;
     startRecording(fps);
   },

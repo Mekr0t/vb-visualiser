@@ -1,7 +1,3 @@
-// Canvas dimensions (9:16, TikTok/Reels native)
-export const W = 1080;
-export const H = 1920;
-
 // The last two are filled in at runtime — `auto` from the cover art (see
 // palette.js), `custom` from the user's pickers — but they live here so the
 // theme row and every THEMES[state.theme] lookup treat them like any other.
@@ -16,12 +12,24 @@ export const THEMES = {
            dynamic:'custom'},
 };
 
-export const MODES = ['bars','orbit','ring','wave','type'];
+export const DEPTH_MODES = ['galaxy','tunnel','shatter'];
+export const ART_MODES=['horizon','press','mercury','helix'];
+export const MODES = ['bars','orbit','ring','wave','type','silk','knot','alloy','eclipse','crystal',...DEPTH_MODES,...ART_MODES];
 
 // Active-line animations. `word:true` means it needs per-word timings and
 // quietly falls back to a plain line on a line that doesn't have them.
 export const LYRIC_ANIMS = {
   none     : {label:'None',           word:false},
+  phrase   : {label:'Phrase focus',   word:false},
+  depth    : {label:'Depth type',     word:false},
+  stills   : {label:'Film titles',    word:false},
+  stamp    : {label:'Ink stamp',      word:false},
+  mirror   : {label:'Mirror type',    word:false},
+  offset   : {label:'Offset type',    word:false},
+  poster   : {label:'Kinetic poster', word:false},
+  roll     : {label:'Word roll',      word:false},
+  satellite: {label:'Satellite',      word:false},
+  editorial: {label:'Cover story',    word:false},
   sweep    : {label:'Karaoke sweep',  word:false},
   pop      : {label:'Word pop',       word:true},
   reveal   : {label:'Word reveal',    word:true},

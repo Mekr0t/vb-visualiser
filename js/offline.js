@@ -5,43 +5,20 @@
   emulated over those samples, and the caller asks for frame i. See clock.js
   for what the renderer reads while this is active.
 */
-import { LYRIC_FONTS } from './config.js';
+import { LYRIC_FONTS, DEPTH_MODES } from './config.js';
+import {prepareDirector} from './director.js';
+import {trackCuts,cutStyle} from './looks.js';
 import { state } from './state.js';
 import { audio, graph, ensureAudioGraph } from './audio.js';
 import { clock, mulberry32 } from './clock.js';
 import { renderFrame, resetRenderState, startRenderLoop, stopRenderLoop } from './render.js';
 import { video, videoReady } from './videobg.js';
 import { lyr } from './lyrics.js';
+import { fft } from './fft.js';
+
+export { fft };
 
 /* ---------------- analyser emulation ---------------- */
-
-// In-place iterative radix-2 FFT; re.length must be a power of two.
-export function fft(re,im){
-  const n=re.length;
-  for(let i=1,j=0;i<n;i++){
-    let bit=n>>1;
-    for(;j&bit;bit>>=1) j^=bit;
-    j^=bit;
-    if(i<j){
-      let t=re[i]; re[i]=re[j]; re[j]=t;
-      t=im[i]; im[i]=im[j]; im[j]=t;
-    }
-  }
-  for(let len=2;len<=n;len<<=1){
-    const ang=-2*Math.PI/len, wr=Math.cos(ang), wi=Math.sin(ang);
-    for(let i=0;i<n;i+=len){
-      let cr=1, ci=0;
-      for(let k=i;k<i+len/2;k++){
-        const m=k+len/2;
-        const xr=re[m]*cr-im[m]*ci, xi=re[m]*ci+im[m]*cr;
-        re[m]=re[k]-xr; im[m]=im[k]-xi;
-        re[k]+=xr; im[k]+=xi;
-        const next=cr*wr-ci*wi;
-        ci=cr*wi+ci*wr; cr=next;
-      }
-    }
-  }
-}
 
 /* The parts of AnalyserNode the renderer uses, following the Web Audio spec's
    processing steps (Blackman window, magnitude / fftSize, smoothing, dB, byte
@@ -98,7 +75,7 @@ async function decodeMono(file){
     const data=buffer.getChannelData(c);
     for(let i=0;i<mono.length;i++) mono[i]+=data[i]/buffer.numberOfChannels;
   }
-  return {samples:mono, rate:buffer.sampleRate};
+  return {samples:mono, rate:buffer.sampleRate, buffer};
 }
 
 /* ---------------- session ---------------- */
@@ -120,6 +97,12 @@ async function loadFonts(){
   const styled=[`${lyric.active} 54px ${lyric.stack}`, `${lyric.ghost} 34px ${lyric.stack}`];
   const ui=['500 32px "Space Grotesk"', '700 46px "Space Grotesk"'];
   const wanted=[...ui, ...styled];
+  for(const style of new Set(trackCuts(state.audioFile).map(cutStyle))){
+    const face=LYRIC_FONTS[style.lyrFont];
+    wanted.push(`${face.active} 54px ${face.stack}`, `${face.ghost} 34px ${face.stack}`);
+    if(style.lyrAnim==='editorial') wanted.push('400 120px "Anton"');
+  }
+  if(state.lyrAnim==='editorial') wanted.push('400 120px "Anton"');
   let timer;
   await Promise.race([
     Promise.allSettled(wanted.map(f=>document.fonts.load(f,text))).then(()=>document.fonts.ready),
@@ -169,11 +152,15 @@ export async function beginOffline({from=0, fps=30, seed=1, warmup=0}={}){
   let audioData, font;
   try{
     ensureAudioGraph();
+    if(state.director || DEPTH_MODES.includes(state.mode) ||
+       trackCuts(state.audioFile).some(c=>DEPTH_MODES.includes(cutStyle(c).mode)))
+      await prepareDirector(state.audioFile);
     audioData=await decodeMono(state.audioFile);
     font=await loadFonts();
   }catch(error){ busy=false; throw error; }
 
   const wasRunning=stopRenderLoop();
+  const backgroundTime=videoReady()?video.currentTime:null;
   audio.pause();
   if(state.videoBg) video.pause();
 
@@ -192,7 +179,7 @@ export async function beginOffline({from=0, fps=30, seed=1, warmup=0}={}){
   resetRenderState();
 
   return {
-    warmFrames, font,
+    warmFrames, font, audioBuffer:audioData.buffer,
     async frame(i){
       clock.media=from+i/fps;
       clock.wall=(i+warmFrames)*1000/fps;
@@ -205,6 +192,7 @@ export async function beginOffline({from=0, fps=30, seed=1, warmup=0}={}){
       renderFrame(clock.wall);
     },
     end(){
+      if(backgroundTime!==null && videoReady()) video.currentTime=backgroundTime;
       clock.offline=false;
       clock.analyser=clock.beatAnalyser=clock.random=null;
       resetRenderState();      // no virtual timestamps left behind for live

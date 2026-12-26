@@ -6,6 +6,7 @@ import {
   downloadLRC, saveSync, discardSync,
   ensureWords, stampWord, clearWordTimes, wordsFullyTimed
 } from './lyrics.js';
+import {beginEdit,endEdit} from './history.js';
 
 /*
   Tap-to-time lyrics editor.
@@ -24,6 +25,7 @@ let wCursor = 0;         // word within that row, used when grain === 'word'
 let grain = 'line';      // 'line' | 'word'
 let syncing = false;
 let rows = [];           // DOM row cache, index-aligned with lyr.lines
+let shown = null;        // the lyr.lines array those rows were built from
 let saveTimer = null;
 
 const el = {};
@@ -157,6 +159,7 @@ export function renderEditor(){
   const list=el.lyrEdList;
   list.innerHTML='';
   rows=[];
+  shown=lyr.lines;
   if(!lyr.lines.length){
     const empty=document.createElement('div');
     empty.className='led-empty';
@@ -187,6 +190,16 @@ function paintWarnings(){
 // only structural changes recreate rows; everything else updates in place.
 function syncRowsToModel(){
   if(!isEditorOpen()) return;
+  // A different array means different lyrics (LRCLIB's word timings land a
+  // moment after its lines), not an edit: the cursor points into the old ones,
+  // and the same number of rows says nothing about the words on them.
+  if(shown!==lyr.lines){
+    cursor=grain==='word'?Math.max(0,firstTappableFrom(0,1)):0;
+    wCursor=0;
+    renderEditor();
+    updateStampLabel();
+    return;
+  }
   if(rows.length!==lyr.lines.length){ renderEditor(); return; }
   lyr.lines.forEach((l,i)=>{
     rows[i].querySelector('.led-time').textContent=fmtStamp(l.time);
@@ -397,6 +410,7 @@ function setGrain(g){
 
 export function openEditor(){
   cache();
+  if(!isEditorOpen()) beginEdit('Edit lyrics');   // one undo step for the whole session
   el.lyrEditor.hidden=false;
   cursor=0; wCursor=0;
   setSyncing(false);
@@ -420,6 +434,7 @@ export function closeEditor(){
   el.lyrEditor.hidden=true;
   clearTimeout(saveTimer);
   saveSync();
+  endEdit();
 }
 
 /* ---------------- wiring ---------------- */

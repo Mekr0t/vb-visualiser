@@ -57,29 +57,32 @@ function lockUI(){
   // Say why the controls are missing, rather than leaving a visitor to wonder.
   const note = document.createElement('div');
   note.className = 'demo-note';
-  note.innerHTML = '<strong>Showcase demo</strong> — the track and lyrics are fixed. '
-                 + 'Everything else is yours to play with: modes, themes, effects, '
-                 + 'typography, backgrounds, and the video export.';
+  note.innerHTML = '<strong>Demo</strong> · Music and lyrics are fixed. Try a style below.';
   const head = document.querySelector('#console > div:first-child');
   if(head) head.after(note);
+}
+
+export async function sampleTrack(){
+  const lyrics=DEMO.enabled?DEMO.lrc:'demo/sample.lrc';
+  const name=DEMO.enabled?DEMO.fileName:'VB Studio - City of Glass.wav';
+  const [aRes,lRes]=await Promise.all([fetch(DEMO.audio),fetch(lyrics).catch(()=>null)]);
+  if(!aRes.ok) throw new Error('track '+aRes.status);
+  const blob=await aRes.blob();
+  const type=blob.type||aRes.headers.get('content-type')||'audio/mpeg';
+  return {file:new File([blob],name,{type}),text:lRes?.ok?await lRes.text():''};
 }
 
 export async function initDemo(){
   if(!DEMO.enabled) return;
   lockUI();
   try{
-    const [aRes, lRes] = await Promise.all([fetch(DEMO.audio), fetch(DEMO.lrc)]);
-    if(!aRes.ok) throw new Error('track ' + aRes.status);
-    // Take the type from the response, not a literal: swapping track.wav for an
-    // .mp3 would otherwise hand the <audio> element a blob labelled as WAV.
-    // Chrome sniffs past that, Safari and Firefox are entitled not to.
-    const blob = await aRes.blob();
-    const type = blob.type || aRes.headers.get('content-type') || 'audio/mpeg';
+    const {file,text}=await sampleTrack();
     // autoplay:false — a page that loads its own track would otherwise trip the
     // autoplay policy on boot and greet every visitor with a warning.
-    loadFile(new File([blob], DEMO.fileName, {type}), {autoplay:false});
+    loadFile(file,{autoplay:false});
     setStatus('Demo track loaded — press play');
-    if(lRes.ok) ingestLyricsText(await lRes.text(), 'the demo track');
+    audio.addEventListener('play',()=>setStatus(''),{once:true});
+    if(text) ingestLyricsText(text, 'the demo track');
   }catch(err){
     setStatus(`Couldn't load the demo track (${err.message})`, true);
   }

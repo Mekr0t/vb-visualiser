@@ -3,16 +3,38 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VB Visualizer</title>
+<title>VB Studio · Music video editor</title>
+<script>
+/* After an update the browser may still hold some files from before it, and then
+   the app doesn't start. Fetch them all anew and try again, once. */
+{
+  const key='vb.refetched';
+  let failed=false;
+  const heal=async()=>{
+    failed=true;
+    removeEventListener('error',heal);
+    try{ if(sessionStorage.getItem(key)) return; sessionStorage.setItem(key,'1'); }catch{ return; }
+    await new Promise(done=>document.readyState==='complete'?done():addEventListener('load',done,{once:true}));
+    const own=performance.getEntriesByType('resource').map(e=>e.name).filter(url=>/^\/.*\.(js|css)$/.test(url.replace(location.origin,'')));
+    await Promise.allSettled(own.map(url=>fetch(url,{cache:'reload'})));
+    location.reload();
+  };
+  addEventListener('error',heal);
+  addEventListener('load',()=>{
+    removeEventListener('error',heal);
+    if(!failed) try{ sessionStorage.removeItem(key); }catch{}     // ready for the next update
+  },{once:true});
+}
+</script>
 
 <!-- Link preview. og:image has to be an ABSOLUTE url — most scrapers won't
      resolve a relative one — so it names the deployed origin. Change both it
      and og:url if the site moves. Regenerate the image with: python make_og.py -->
-<meta name="description" content="Browser-first 9:16 music visualizer for TikTok and Reels. Drop a track for beat-reactive visuals, word-level synced lyrics and MP4 export. No backend, no build step.">
+<meta name="description" content="Browser-first music visualizer in 9:16 for TikTok, Reels and Shorts and 16:9 for YouTube. Drop a track for beat-reactive visuals, word-level synced lyrics and MP4 export. No backend, no build step.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VB Visualizer">
 <meta property="og:url" content="https://mekr0t.github.io/vb-visualiser/">
-<meta property="og:title" content="VB Visualizer — 9:16 music visuals with synced lyrics">
+<meta property="og:title" content="VB Visualizer — 9:16 and 16:9 music visuals with synced lyrics">
 <meta property="og:description" content="Drop a track: beat-reactive visuals, word-level karaoke and MP4 export, entirely in the browser.">
 <meta property="og:image" content="https://mekr0t.github.io/vb-visualiser/og.png">
 <meta property="og:image:width" content="1200">
@@ -25,8 +47,8 @@
      Static browser app, now with synced lyrics. Still no backend:
      lyrics come from the LRCLIB public API (CORS-open) or from a
      local .lrc file / pasted text. Everything renders on a
-     1080x1920 canvas so a screen recording of "Clean screen"
-     mode is TikTok-ready.
+     1080x1920 or 1920x1080 canvas so a screen recording of
+     "Clean screen" mode is ready to upload.
      ------------------------------------------------------------
      v2.0 changes:
        - Split single-file app into modules (js/*, css/*)
@@ -44,28 +66,55 @@
      Requires a local server (ES modules don't run from file://):
        python -m http.server 8000   ->  http://localhost:8000
      ============================================================ -->
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=Anton&family=Bebas+Neue&family=Playfair+Display:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="pipeline/fonts/fonts.css">
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/studio.css">
 </head>
 <body>
 <div id="app">
 
+  <header id="studioBar">
+        <div class="wordmark"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="8" fill="currentColor"/><path d="M5 12v3m4-8v13m4-16v14m4-10v9m4-7v4" stroke="#101412" stroke-width="2.4" stroke-linecap="round"/></svg>VB Studio</div>
+        <button id="projectsBtn" aria-haspopup="dialog" title="Projects on this device" aria-label="Projects">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 5h8l2 3h10v12H2z"/></svg><span>Projects</span>
+        </button>
+        <label id="projectTitle">
+          <input id="projectName" maxlength="96" placeholder="Untitled project" aria-label="Project name and export filename" autocomplete="off">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 16L17 3l4 4L8 20l-5 1zM14 6l4 4"/></svg>
+        </label>
+        <div id="undoTools" role="group" aria-label="History">
+          <button id="undoBtn" aria-label="Undo" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4L3 9l5 5M3 9h11a6 6 0 0 1 0 12h-4"/></svg></button>
+          <button id="redoBtn" aria-label="Redo" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4l5 5-5 5M21 9H10a6 6 0 0 0 0 12h4"/></svg></button>
+        </div>
+        <button id="saveState" hidden aria-live="polite" title="Save a version"></button>
+        <div id="workspace" role="group" aria-label="Workspace">
+          <button data-space="quick" title="Styles, lyrics and export">Quick</button>
+          <button data-space="studio" title="Full controls and timeline">Studio</button>
+        </div>
+        <button data-tool="export" id="openExport"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6"/></svg>Export</button>
+  </header>
+    <nav id="tools" aria-label="Studio tools">
+      <button data-tool="style"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><path d="M17.5 2v9M13 6.5h9"/></svg>Style</button>
+      <button data-tool="track"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V6l12-3v12M9 10l12-3"/><ellipse cx="6" cy="18" rx="3" ry="2.7"/><ellipse cx="18" cy="16" rx="3" ry="2.7"/></svg>Audio</button>
+      <button data-tool="lyrics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5h18v3M12 5v15m-4 0h8"/></svg>Lyrics</button>
+      <button data-tool="edit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>Adjust</button>
+    </nav>
+
   <aside id="console">
-    <div>
-      <div class="wordmark">VB Visualizer</div>
-      <div class="tagline">9:16 music visuals for TikTok &amp; Reels</div>
-    </div>
+    <div id="panelHeading"><h2 id="toolTitle">Styles</h2><button id="backToStyle" aria-label="Back to styles" hidden>×</button></div>
+    <div id="baseNotice" class="hint" hidden></div>
 
     <details class="sec" id="sec-track" open>
-      <summary class="sec-label">Track</summary>
+      <summary class="sec-label">Track <span class="sec-sum" id="trackSummary"></span></summary>
       <div class="sec-body">
       <div id="dropzone" tabindex="0" role="button" aria-label="Choose an audio file">
-        <strong>Drop MP3 / WAV anywhere</strong><br>or tap to choose a file
+        <strong id="pickLabel">Choose audio</strong>
+        <span id="pickHint">or drag an MP3 or WAV here</span>
       </div>
       <input type="file" id="fileInput" accept="audio/*" hidden>
       <div id="filename"></div>
+      <details class="fold" id="trackInfo">
+      <summary>Title &amp; artist</summary>
       <div class="field">
         <label for="titleInput">Title</label>
         <input type="text" id="titleInput" placeholder="Song title" autocomplete="off">
@@ -74,40 +123,96 @@
         <label for="artistInput">Artist</label>
         <input type="text" id="artistInput" placeholder="Artist" autocomplete="off">
       </div>
+      </details>
       </div>
     </details>
 
-    <details class="sec" id="sec-playback" open>
-      <summary class="sec-label">Playback</summary>
-      <div class="sec-body">
-      <div class="transport">
-        <button id="playBtn" aria-label="Play">
-          <svg id="iconPlay" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-          <svg id="iconPause" viewBox="0 0 24 24" style="display:none"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
-        </button>
-        <div style="flex:1;display:flex;flex-direction:column;gap:6px">
-          <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek" autocomplete="off">
-          <div id="timeLabel">0:00 / 0:00</div>
+    <section id="looks">
+      <div id="createRow">
+      <button id="smartCreate" hidden title="Three edits of the song to choose from. Undo restores the previous one." aria-haspopup="dialog">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 3l2.4 7.6L20 13l-7.6 2.4L10 23l-2.4-7.6L0 13l7.6-2.4zM19 0l1.2 3.8L24 5l-3.8 1.2L19 10l-1.2-3.8L14 5l3.8-1.2z"/></svg>
+        <span id="smartLabel">Smart Create</span>
+      </button>
+      <label class="toggle" title="Automatic camera movement based on track energy">Director
+        <input type="checkbox" id="director" autocomplete="off"><span class="sw2"></span>
+      </label>
+      </div>
+      <div id="smartResult">
+        <span id="smartStatus" role="status"></span>
+        <button id="smartEdit">Edit timeline</button>
+        <button id="smartUndo" hidden>Undo</button>
+      </div>
+      <div id="direction" class="hint" hidden></div>
+      <div id="cutSettings" hidden>
+        <label for="transition">Transition</label>
+        <select id="transition" autocomplete="off"></select>
+        <button id="snapHit" class="mini-btn" title="Move this cut to the nearest strong hit within 0.6 seconds">Snap to hit</button>
+      </div>
+      <div id="styleHeading">
+        <div>
+          <h2 class="sec-label">Styles <span id="styleCount"></span></h2>
+          <div id="activeLook"></div>
         </div>
+        <select id="styleFilter" aria-label="Filter styles" autocomplete="off">
+          <option value="all">All styles</option>
+          <option value="favorites">Favorites</option>
+          <option value="mine">My presets</option>
+          <option value="3d">3D</option>
+          <option value="type">Typography</option>
+          <option value="art">Art</option>
+          <option value="minimal">Minimal</option>
+        </select>
       </div>
-      <div id="status" role="status" aria-live="polite"></div>
+      <div id="styleActions">
+        <button type="button" id="saveLook" aria-expanded="false" aria-controls="saveForm">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Save look
+        </button>
+        <button type="button" id="compareBtn" aria-haspopup="dialog">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/></svg>Compare
+        </button>
       </div>
-    </details>
+      <form id="saveForm" hidden>
+        <input id="saveName" maxlength="40" placeholder="Name this look" aria-label="Preset name" autocomplete="off">
+        <button type="submit">Save</button>
+        <button type="button" id="saveCancel">Cancel</button>
+        <div id="saveError" class="hint warn" role="alert"></div>
+      </form>
+      <div class="hint" id="libraryHint" hidden>Presets and favorites last only until this tab closes.</div>
+      <div class="hint" id="styleHelp"></div>
+      <button class="mini-btn" id="quickTiming" hidden>Estimate word timings</button>
+      <div id="lookGrid"></div>
+      <p class="hint" id="styleEmpty" hidden></p>
+      <div id="styleNotice" role="status" hidden><span></span><button type="button">Undo</button></div>
+    </section>
 
     <details class="sec" id="sec-lyrics" open>
       <summary class="sec-label">Lyrics</summary>
       <div class="sec-body">
+      <div id="lineInspector" hidden>
+        <div id="lineText"></div>
+        <div><time id="lineTime"></time>
+          <button id="lineEarlier" aria-label="Move line 100 milliseconds earlier">−0.1s</button>
+          <button id="lineLater" aria-label="Move line 100 milliseconds later">+0.1s</button>
+        </div>
+      </div>
       <label class="toggle">Show lyrics
         <input type="checkbox" id="tLyrics" checked autocomplete="off"><span class="sw2"></span>
       </label>
       <button class="mini-btn" id="lyrFetchBtn">Find lyrics on LRCLIB</button>
+      <div class="sourceRow">
+        <button class="mini-btn" id="lrcFileBtn">Upload LRC</button>
+        <input type="file" id="lrcInput" accept=".lrc,.txt,text/plain" hidden>
+        <button class="mini-btn" id="lrcPasteBtn">Paste lyrics</button>
+      </div>
+      <textarea id="lrcPasteArea" hidden placeholder="[00:12.00] First line…&#10;[00:15.40] Second line…&#10;(plain text works too — timing gets approximated)"></textarea>
+      <button class="mini-btn" id="lrcApplyBtn" hidden>Apply pasted lyrics</button>
       <div id="lyrStatus" class="hint" role="status" aria-live="polite"></div>
       <div class="slider-row">
         <div class="lbl"><span>Sync offset</span><span id="lyrOffVal">0.00 s</span></div>
         <input type="range" id="lyrOff" min="-3000" max="3000" step="50" value="0" aria-label="Lyrics sync offset" autocomplete="off">
       </div>
       <div class="field">
-        <label for="lyrAnim">Animation</label>
+        <label>Animation</label>
         <select id="lyrAnim" autocomplete="off"></select>
       </div>
       <div id="lyrAnimHint" class="hint"></div>
@@ -118,11 +223,6 @@
       <button class="mini-btn" id="lyrEstimateBtn">Estimate word timings</button>
       <div id="estModeHint" class="hint"></div>
       <button class="mini-btn" id="lyrEditBtn">Edit &amp; sync lyrics…</button>
-      <button class="mini-btn" id="lrcFileBtn">Upload .lrc file</button>
-      <input type="file" id="lrcInput" accept=".lrc,.txt,text/plain" hidden>
-      <button class="mini-btn" id="lrcPasteBtn">Paste lyrics / LRC</button>
-      <textarea id="lrcPasteArea" hidden placeholder="[00:12.00] First line…&#10;[00:15.40] Second line…&#10;(plain text works too — timing gets approximated)"></textarea>
-      <button class="mini-btn" id="lrcApplyBtn" hidden>Apply pasted lyrics</button>
       </div>
     </details>
 
@@ -170,7 +270,19 @@
         <button data-mode="orbit">Orbit</button>
         <button data-mode="ring">Ring</button>
         <button data-mode="wave">Wave</button>
+        <button data-mode="silk">Silk</button>
+        <button data-mode="knot">Knot</button>
+        <button data-mode="alloy">Alloy</button>
+        <button data-mode="eclipse">Black Hole</button>
+        <button data-mode="crystal">Crystal</button>
+        <button data-mode="galaxy">Galaxy</button>
+        <button data-mode="tunnel">Tunnel</button>
+        <button data-mode="shatter">Shatter</button>
         <button data-mode="type">Type</button>
+        <button data-mode="horizon">Horizon</button>
+        <button data-mode="press">Press</button>
+        <button data-mode="mercury">Mercury</button>
+        <button data-mode="helix">Helix</button>
       </div>
       <div class="field" id="typeSourceField" hidden>
         <label for="typeSource">Type shows</label>
@@ -373,15 +485,31 @@
     <details class="sec" id="sec-export">
       <summary class="sec-label">Export</summary>
       <div class="sec-body">
-      <button id="recBtn">Record video</button>
-      <div id="recStatus" class="hint" role="status" aria-live="polite"></div>
-      <div class="seg" id="fpsSeg" role="group" aria-label="Frame rate">
-        <button data-fps="30" class="on">30 fps</button>
-        <button data-fps="60">60 fps</button>
+      <div id="exportSummary" role="status"></div>
+      <div class="pickRow">
+        <span id="formatLabel">Format</span>
+        <div class="seg" id="formatSeg" role="group" aria-labelledby="formatLabel">
+          <button type="button" data-format="vertical" class="on" aria-pressed="true"><b>9:16</b> <span>TikTok, Reels, Shorts</span></button>
+          <button type="button" data-format="wide" aria-pressed="false"><b>16:9</b> <span>YouTube</span></button>
+        </div>
       </div>
-      <label class="toggle">Record a section only
-        <input type="checkbox" id="tRecRange" autocomplete="off"><span class="sw2"></span>
-      </label>
+      <button id="exportPick" class="mini-btn" hidden>Choose audio</button>
+      <div class="pickRow">
+        <span id="lengthLabel">Length</span>
+        <div class="seg" id="rangeShortcuts" role="group" aria-labelledby="lengthLabel">
+          <button type="button" id="fullSong" class="on" aria-pressed="true">Full song</button>
+          <button type="button" id="shortClip" aria-pressed="false" title="Select 10 seconds around the playhead">10s clip</button>
+          <button type="button" id="customRange" aria-pressed="false" title="Set the start and end yourself">Custom</button>
+        </div>
+      </div>
+      <div class="pickRow">
+        <span id="bestLabel">Best part</span>
+        <div class="seg" id="bestSeg" role="group" aria-labelledby="bestLabel">
+          <button type="button" data-best="15" aria-pressed="false" disabled>15 s</button>
+          <button type="button" data-best="30" aria-pressed="false" disabled>30 s</button>
+          <button type="button" data-best="60" aria-pressed="false" disabled>60 s</button>
+        </div>
+      </div>
       <div id="recRangeRow" hidden>
         <div class="rr-row">
           <label for="recFrom">From</label>
@@ -394,9 +522,61 @@
           <button class="mini-btn rr-set" data-t="to" title="Use the current playhead">Set</button>
         </div>
       </div>
-      <div class="hint">Captures the 1080&times;1920 canvas itself, so the console, your cursor and any notifications stay out of the file. Records in real time — keep this tab visible.</div>
-      <button id="cleanBtn" class="mini-btn">Clean screen</button>
-      <div class="hint">Full-screen preview with the UI hidden. Tap anywhere to come back.</div>
+      <div class="pickRow">
+        <span id="fpsLabel">Frame rate</span>
+        <div class="seg" id="fpsSeg" role="group" aria-labelledby="fpsLabel">
+          <button data-fps="30" class="on">30 fps</button>
+          <button data-fps="60">60 fps</button>
+        </div>
+      </div>
+      <label class="toggle">Export several files
+        <input type="checkbox" id="tMulti" autocomplete="off"><span class="sw2"></span>
+      </label>
+      <div id="multiRows" hidden>
+        <div class="mx-row">
+          <label for="exportVertical"><b>9:16</b> TikTok, Reels, Shorts</label>
+          <select id="exportVertical" aria-describedby="exportVerticalLength" autocomplete="off">
+            <option value="range">Selected range</option>
+            <option value="full">Full song</option>
+            <option value="skip">Don't export</option>
+          </select>
+          <div class="hint" id="exportVerticalLength"></div>
+        </div>
+        <div class="mx-row">
+          <label for="exportWide"><b>16:9</b> YouTube</label>
+          <select id="exportWide" aria-describedby="exportWideLength" autocomplete="off">
+            <option value="range">Selected range</option>
+            <option value="full">Full song</option>
+            <option value="skip">Don't export</option>
+          </select>
+          <div class="hint" id="exportWideLength"></div>
+        </div>
+        <div class="hint">Your browser may ask to allow several downloads.</div>
+      </div>
+      <button id="mp4Btn">Export MP4</button>
+      <div id="recStatus" class="hint" role="status" aria-live="polite"></div>
+      <ul id="exportFiles" aria-label="Exported files, save again" hidden></ul>
+      <div class="hint">Rendered locally, frame by frame. Try a short clip first.</div>
+      <div class="pickRow">
+        <span id="safeLabel">Safe zones</span>
+        <div class="seg" id="safeSeg" role="group" aria-labelledby="safeLabel">
+          <button type="button" data-zone="off" class="on" aria-pressed="true">Off</button>
+          <button type="button" data-zone="tiktok" aria-pressed="false">TikTok</button>
+          <button type="button" data-zone="reels" aria-pressed="false">Reels</button>
+          <button type="button" data-zone="shorts" aria-pressed="false">Shorts</button>
+        </div>
+      </div>
+      <div class="hint" id="safeHint">Approximate areas the app’s own buttons and captions cover. A preview guide, never exported.</div>
+      <details class="fold" id="otherWays">
+      <summary>Other ways to record</summary>
+      <div class="sec-body">
+      <button id="recBtn">Record in real time</button>
+      <div class="hint" id="recFormatHint" hidden></div>
+      <div class="hint" id="recHint">Alternative for browsers without MP4 encoding. Keep this tab visible while recording.</div>
+      <button id="cleanBtn" class="mini-btn" title="Hide everything but the picture (C)">Clean screen</button>
+      <div class="hint">No controls at all, for an external screen recorder. Press Esc or tap to exit.</div>
+      </div>
+      </details>
       </div>
     </details>
 
@@ -409,7 +589,7 @@
     </details>
 
     <footer>
-      <b>Space</b> play/pause &nbsp;·&nbsp; <b>M</b> mode &nbsp;·&nbsp; <b>V</b> visualiser &nbsp;·&nbsp; <b>T</b> theme &nbsp;·&nbsp; <b>L</b> lyrics &nbsp;·&nbsp; <b>[ ]</b> offset &nbsp;·&nbsp; <b>C</b> clean screen
+      <b>Space</b> play/pause &nbsp;·&nbsp; <b>M</b> mode &nbsp;·&nbsp; <b>V</b> visualiser &nbsp;·&nbsp; <b>T</b> theme &nbsp;·&nbsp; <b>L</b> lyrics &nbsp;·&nbsp; <b>[ ]</b> offset &nbsp;·&nbsp; <b>F</b> full screen &nbsp;·&nbsp; <b>C</b> clean screen
     </footer>
   </aside>
 
@@ -417,10 +597,100 @@
           aria-valuemin="240" aria-valuemax="640" aria-valuenow="300"
           aria-label="Resize panel — drag, arrow keys, or double-click to reset" tabindex="0"></button>
 
-  <main id="stage">
-    <div id="phone"><canvas id="cv" width="1080" height="1920"></canvas></div>
+  <main id="stage" tabindex="-1">
+    <section id="startPanel" hidden aria-label="Start a video">
+      <div class="startFormat">MUSIC VIDEO &nbsp; / &nbsp; <span id="startRatio">9:16</span></div>
+      <h1>Start with a song</h1>
+      <p>Drop an audio file or choose one below.</p>
+      <div id="launchChoice" role="group" aria-label="How to start">
+        <button data-launch="smart" aria-pressed="false"><strong>Smart Create</strong><span>Pick one of three edits of your song.</span></button>
+        <button data-launch="manual" aria-pressed="true"><strong>Manual Editor</strong><span>Pick a style and build your own edit.</span></button>
+      </div>
+      <button id="startAudio">Choose audio</button>
+      <button id="startSample">Try a sample with lyrics</button>
+      <button id="resumeProject" hidden></button>
+      <p id="storageHint">Projects and media autosave in this browser.</p>
+    </section>
+    <div id="phone">
+      <canvas id="cv" width="1080" height="1920"></canvas>
+      <svg id="safeZone" viewBox="0 0 1080 1920" preserveAspectRatio="none" aria-hidden="true" hidden>
+        <path id="safeShade" fill-rule="evenodd"/>
+        <path class="safeLine under"/>
+        <path class="safeLine"/>
+      </svg>
+      <div id="safeName" aria-hidden="true" hidden></div>
+      <div id="welcome" hidden aria-hidden="true">Live style preview</div>
+    </div>
+    <div id="watchBar" role="group" aria-label="Full screen player" hidden>
+      <button type="button" id="watchExit" aria-label="Exit full screen" title="Exit full screen (Esc or F)">
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 2V7H2M18 7H13V2M13 18V13H18M2 13H7V18"/></svg>
+      </button>
+      <div id="watchControls">
+        <button type="button" id="watchPlay" aria-label="Play">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+        </button>
+        <div id="watchTrack">
+          <div id="watchMarks" aria-hidden="true"></div>
+          <input type="range" id="watchSeek" min="0" max="100000" value="0" aria-label="Seek" autocomplete="off">
+        </div>
+        <div id="watchInfo"><span id="watchTime"></span><span id="watchSection"></span></div>
+      </div>
+    </div>
   </main>
+    <div id="player">
+      <div class="transport">
+        <button id="playBtn" aria-label="Play">
+          <svg id="iconPlay" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          <svg id="iconPause" viewBox="0 0 24 24" style="display:none"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+        </button>
+        <div id="transportBody">
+          <div id="timeLabel">0:00 / 0:00</div>
+          <div id="viewTools">
+            <button id="timelineToggle" aria-controls="cutTools sceneLane lyricLane">Timeline</button>
+            <button id="fullscreenBtn" aria-label="Full screen player" title="Full screen player with controls (F)">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 7V2H7M13 2H18V7M18 13V18H13M7 18H2V13"/></svg>
+            </button>
+          </div>
+          <div id="cutTools" hidden>
+            <select id="nextLook" aria-label="Style for new cut"></select>
+            <button id="addCut" title="Start a new scene at the playhead">+ Cut</button>
+            <button id="removeCut" title="Remove current cut" aria-label="Remove current cut">− Cut</button>
+            <button id="zoomOut" aria-label="Zoom out">−</button>
+            <button id="zoomIn" aria-label="Zoom in">+</button>
+          </div>
+        </div>
+      </div>
+      <div id="timelineBody">
+      <div id="laneLabels">
+        <button data-lane="track">Audio</button>
+        <span id="sectionLabel" title="Detected from the audio and lyrics. An estimate." hidden>Sections</span>
+        <button data-lane="style">Scenes</button>
+        <button data-lane="lyrics">Lyrics</button>
+      </div>
+      <div id="trackScroll">
+        <div id="trackContent">
+          <div id="ruler" aria-hidden="true"></div>
+          <div id="timeline">
+            <canvas id="energy" width="1000" height="72" aria-hidden="true" hidden></canvas>
+            <input type="range" id="seek" min="0" max="100000" value="0" aria-label="Seek" autocomplete="off">
+          </div>
+          <div id="sectionLane" class="lane" role="group" aria-label="Song sections, estimated" hidden></div>
+          <div id="sceneLane" class="lane" aria-label="Styles"></div>
+          <div id="lyricLane" class="lane" aria-label="Lyric timings"></div>
+          <div id="cursorLine"></div>
+        </div>
+      </div>
+      </div>
+      <div id="editHint" role="status"></div>
+      <div id="nextSteps" hidden>
+        <span id="trackName"></span>
+        <button id="replaceSample" hidden>Use my song</button>
+        <button id="lyricJump">Add lyrics</button>
+      </div>
+      <div id="status" role="status" aria-live="polite"></div>
+    </div>
 </div>
+<div id="undoNotice" role="status" aria-live="polite"></div>
 <div id="cleanHint">Recording-ready — tap anywhere to exit</div>
 
 <div id="lyrModal" class="modal-overlay" hidden>
@@ -482,6 +752,91 @@
   </div>
 </div>
 
+<dialog id="projectsDialog" aria-labelledby="projectsTitle">
+  <div class="libraryTop">
+    <h2 id="projectsTitle">Projects</h2>
+    <button id="closeProjects" aria-label="Close projects">×</button>
+  </div>
+  <p class="hint">Saved in this browser only. Export a .vbproject backup with all media and versions. Import opens a new copy.</p>
+  <div class="libraryActions">
+    <button id="newProject">New project</button>
+    <button id="importProject">Import project</button>
+    <input type="file" id="projectFile" accept=".vbproject" hidden>
+    <button id="saveVersion">Save version</button>
+    <button id="recoverProject" hidden>Save my edits as a copy</button>
+  </div>
+  <div id="libraryStatus" role="status"></div>
+  <div id="projectFilters" hidden>
+    <input type="search" id="projectSearch" placeholder="Search projects" aria-label="Search projects" autocomplete="off">
+    <label>Sort
+      <select id="projectSort" autocomplete="off">
+        <option value="edited">Last edited</option>
+        <option value="name">Name</option>
+        <option value="created">Created</option>
+      </select>
+    </label>
+  </div>
+  <div id="projectList"></div>
+</dialog>
+<dialog id="exportDialog">
+  <strong aria-live="polite">Rendering MP4</strong>
+  <progress max="1" aria-label="Export progress"></progress>
+  <div class="hint" id="exportTime"></div>
+  <button class="mini-btn">Cancel</button>
+</dialog>
+<div id="lookMenu" role="menu" hidden>
+  <button type="button" role="menuitem" data-action="rename">Rename</button>
+  <button type="button" role="menuitem" data-action="update">Update to current look</button>
+  <button type="button" role="menuitem" data-action="delete">Delete</button>
+</div>
+<dialog id="compareDialog" aria-labelledby="compareTitle">
+  <div class="compareTop">
+    <h2 id="compareTitle">Compare styles</h2>
+    <button type="button" id="closeCompare" aria-label="Close comparison">×</button>
+  </div>
+  <p class="hint">Particles are not shown here. <span id="compareHint"></span></p>
+  <div class="compareGrid">
+    <section aria-label="Design A">
+      <label><b>A</b><select id="compareA" aria-label="Design A" autocomplete="off"></select></label>
+      <canvas id="canvasA" width="540" height="960" role="img" aria-label="Preview of design A"></canvas>
+      <button type="button" id="useA">Use A</button>
+    </section>
+    <section aria-label="Design B">
+      <label><b>B</b><select id="compareB" aria-label="Design B" autocomplete="off"></select></label>
+      <canvas id="canvasB" width="540" height="960" role="img" aria-label="Preview of design B"></canvas>
+      <button type="button" id="useB">Use B</button>
+    </section>
+  </div>
+  <div class="compareBar">
+    <div id="compareTransport">
+      <button type="button" id="comparePlay">Play</button>
+      <input type="range" id="compareSeek" min="0" max="100000" value="0" aria-label="Seek" autocomplete="off">
+      <span id="compareTime"></span>
+    </div>
+    <button type="button" id="compareSwap">Swap</button>
+  </div>
+</dialog>
+<dialog id="ideasDialog" aria-labelledby="ideasTitle" aria-describedby="ideasHint">
+  <div class="ideasTop">
+    <h2 id="ideasTitle">Choose a direction</h2>
+    <button type="button" id="closeIdeas" aria-label="Close without changes">×</button>
+  </div>
+  <p class="hint" id="ideasHint">Three edits of your song. Sections are estimates, synced lyrics make them better. Particles are not shown here.</p>
+  <div id="ideasGrid"></div>
+  <div id="ideasSections" role="group" aria-label="Jump to a section"></div>
+  <div class="ideasBar">
+    <div class="ideasTransport">
+      <button type="button" id="ideasPlay">Play</button>
+      <input type="range" id="ideasSeek" min="0" max="100000" value="0" aria-label="Seek" autocomplete="off">
+      <span id="ideasTime"></span>
+    </div>
+    <div class="ideasRounds">
+      <button type="button" id="ideasBack">Back</button>
+      <span id="ideasRound" role="status"></span>
+      <button type="button" id="ideasMore">Show 3 more</button>
+    </div>
+  </div>
+</dialog>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

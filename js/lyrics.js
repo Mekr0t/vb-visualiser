@@ -2,6 +2,8 @@ import { state } from './state.js';
 import { $, fmtTime, clamp } from './utils.js';
 import { audio } from './audio.js';
 import { mediaTime, wallMs } from './clock.js';
+import { parseLyricsfile, wordStarts, buildLines, gate, noveltyFor, sameSong, tidy, breathe,
+  MIN_WORDS, DURATION_TOLERANCE } from './wordsync.js';
 
 /*
   Lyrics pipeline (v2 — LRCLIB, no backend):
@@ -11,6 +13,9 @@ import { mediaTime, wallMs } from './clock.js';
   3. syncedLyrics (LRC) is parsed into [{time, text}].
   4. plainLyrics-only records get lines distributed evenly across the
      track — clearly labelled as approximate.
+  Records with word timings (`lyricsfile`) replace the line-synced text once
+  wordsync.js has found they fit the loaded audio. A record picked by hand
+  gets its word timings even when they don't, with a warning.
   5. Manual fallback: upload a .lrc file or paste LRC/plain text.
   Offset is in-memory only (resets on reload) by design.
 */
@@ -32,21 +37,35 @@ export const lyr = {
 };
 
 // Callbacks fired when the line list changes, so the editor UI and the
-// autosave can react without lyrics.js needing to know about either.
+// autosave can react without lyrics.js needing to know about either. They get
+// true for lyrics that come with the track: a saved sync or the LRCLIB fetch.
 const changeHooks=[];
 export function onLyricsChange(fn){ changeHooks.push(fn); }
+let automatic=false;
+const notifyChange=()=>{ for(const fn of changeHooks) fn(automatic); };
+
+// What the user loads goes through here, so history.js can make it a step.
+// `step` is what an earlier call returned, when this completes the same load.
+let userEdit=(name,change)=>change();
+export function onLyricsEdit(fn){ userEdit=fn; }
+
+// Moves on every change to the lines. Anything that awaits before writing
+// lyrics compares it, so a new track, a pick, an edit or a clear always wins.
+let revision=0;
+export const lyricsRevision=()=>revision;
 
 // Sorting `lines` would scramble the lyric order the moment a timestamp is
 // mistyped, so the sorted copy lives here instead. A stable sort keeps
 // equal-timed lines (common in hand-syncing) in authoring order.
 export function rebuildTimed(notify=true){
+  revision++;
   lyr.timed=lyr.lines
     .map((l,i)=>({l,i}))
     .filter(e=>e.l.time!=null)
     .sort((a,b)=>(a.l.time-b.l.time)||(a.i-b.i))
     .map(e=>e.l);
   lyr.lastIdx=-2;
-  if(notify) for(const fn of changeHooks) fn();
+  if(notify) notifyChange();
 }
 
 /* ---------------- parsing ---------------- */
@@ -135,6 +154,7 @@ function setPlain(text, duration, source){
 }
 
 export function clearLyrics(){
+  revision++;
   lyr.lines=[];
   lyr.timed=[];
   lyr.loaded=false;
@@ -143,7 +163,7 @@ export function clearLyrics(){
   lyr.lastIdx=-2;
   closeLyricsModal();
   lyrStatus('');
-  for(const fn of changeHooks) fn();
+  notifyChange();
 }
 
 /* ---------------- timing ---------------- */
@@ -178,7 +198,7 @@ export function wordsFullyTimed(line){
 
 // Fractional characters revealed for a word-timed line, or null when the line
 // carries no usable word timings (the caller falls back to line progress).
-function sweepChars(line, t, end){
+export function sweepChars(line, t, end){
   const w=line.words;
   if(!wordsFullyTimed(line)) return null;
   let i=-1;
@@ -225,6 +245,8 @@ export function getDisplay(){
   return {
     prev: prv?prv.text:'',
     active: cur?cur.text:'',
+    lineStart: cur?.time ?? t,
+    lineEnd: nxt?.time ?? (cur?.time??t)+LAST_LINE_HOLD,
     next: nxt?nxt.text:'',
     progress,
     chars,               // non-null only for word-timed lines
@@ -643,6 +665,8 @@ const STORE_PREFIX='vb.sync.';
 const STORE_KEEP=20;
 
 export function syncKey(){
+  const projectId=new URL(location.href).searchParams.get('project');
+  if(projectId) return STORE_PREFIX+'project.'+projectId;
   const id=state.fileName || `${state.title}|${state.artist}`;
   if(!id) return null;
   const dur=isFinite(audio.duration)?Math.round(audio.duration):0;
@@ -727,7 +751,8 @@ export function restoreSync(){
   lyr.plain=false;
   lyr.edited=true;
   lyr.source=typeof rec.source==='string' ? rec.source : 'hand-synced';
-  rebuildTimed();
+  automatic=true;
+  try{ rebuildTimed(); }finally{ automatic=false; }
   return true;
 }
 
@@ -754,21 +779,24 @@ export async function fetchFromLRCLIB(){
   const title=state.title, artist=state.artist;
   if(!title){ lyrStatus('No title — fill in Track fields first',true); return; }
   lyrStatus('Searching LRCLIB…');
+  const mine=++revision;
   try{
     const u=new URL('https://lrclib.net/api/get');
     u.searchParams.set('track_name',title);
     if(artist && artist!=='Unknown artist') u.searchParams.set('artist_name',artist);
     if(audio.duration>0) u.searchParams.set('duration',Math.round(audio.duration));
     const r=await fetch(u);
-    if(r.ok){ applyRecord(await r.json()); return; }
-    if(r.status===404){ await searchFallback(title,artist); return; }
+    const rec=r.ok?await r.json():null;
+    if(mine!==revision) return;       // another track or a manual choice since
+    if(rec){ await applyRecord(rec,true); return; }
+    if(r.status===404){ await searchFallback(title,artist,mine); return; }
     lyrStatus('LRCLIB error '+r.status,true);
   }catch(_){
-    lyrStatus('Fetch failed — offline, or open the app via a local server',true);
+    if(mine===revision) lyrStatus('Fetch failed — offline, or open the app via a local server',true);
   }
 }
 
-async function searchFallback(title,artist){
+async function searchFallback(title,artist,mine){
   const query=(artist && artist!=='Unknown artist'?artist+' ':'')+title;
   lyrStatus('No exact match — searching…');
   try{
@@ -784,6 +812,7 @@ async function searchFallback(title,artist){
       r=await fetch(u2);
       arr=r.ok?await r.json():[];
     }
+    if(mine!==revision) return;
     openLyricsModal(query);
     if(!arr.length){
       lyrStatus('No match on LRCLIB — search manually below',true);
@@ -792,42 +821,163 @@ async function searchFallback(title,artist){
     }
     lyrStatus('Multiple matches — pick one below');
     modalStatus(`${arr.length} result${arr.length===1?'':'s'} — pick one:`);
-    renderModalResults(arr.slice(0,20));
+    renderModalResults(arr);
   }catch(_){
-    lyrStatus('Search failed — offline?',true);
+    if(mine===revision) lyrStatus('Search failed — offline?',true);
   }
 }
 
-async function applyRecord(rec){
+// Length of the loaded track, or 0 when there is none to compare against.
+function trackDuration(){
+  const d=audio.duration;
+  return state.hasTrack && isFinite(d) && d>0 ? d : 0;
+}
+
+/* Shows a record's lyrics at once, line-synced, then swaps in its word timings.
+   `auto` marks the fetch on track load, which uses them only if they fit the
+   audio and may borrow them from another record of the same song. A manual
+   pick uses any that can be read. */
+export async function applyRecord(rec, auto=false){
+  const change=(fn,step)=>{
+    if(!auto) return userEdit('Load lyrics',fn,step);
+    automatic=true;
+    try{ fn(); }finally{ automatic=false; }
+  };
+  const none=(message,warn)=>change(()=>{ clearLyrics(); lyrStatus(message,warn); });
+  let mine=++revision;
   if(rec.instrumental){
-    clearLyrics();
-    lyrStatus('Instrumental track — no lyrics');
+    none('Instrumental track — no lyrics');
     return;
   }
+  let base, step, warn=false;
   if(rec.syncedLyrics){
-    setSynced(parseLRC(rec.syncedLyrics),'LRCLIB');
-    lyrStatus(`Synced lyrics found (${lyr.lines.length} lines)`);
+    step=change(()=>{
+      setSynced(parseLRC(rec.syncedLyrics),'LRCLIB');
+      lyrStatus(base=`Synced lyrics found (${lyr.lines.length} lines)`);
+    });
   }else if(rec.plainLyrics){
-    setPlain(rec.plainLyrics, audio.duration, 'LRCLIB');
-    lyrStatus('Plain lyrics only — timing is approximated',true);
+    warn=true;
+    step=change(()=>{
+      setPlain(rec.plainLyrics, audio.duration, 'LRCLIB');
+      lyrStatus(base='Plain lyrics only — timing is approximated',true);
+    });
   }else if(rec.id){
     // search results occasionally omit the lyric bodies — fetch by id
     try{
       const r=await fetch('https://lrclib.net/api/get/'+rec.id);
-      if(r.ok){ const full=await r.json(); if(full.syncedLyrics||full.plainLyrics){ applyRecord(full); return; } }
+      const full=r.ok?await r.json():null;
+      if(mine!==revision) return;
+      if(full && (full.syncedLyrics||full.plainLyrics)) return applyRecord(full,auto);
     }catch(_){/* fall through */}
-    clearLyrics();
-    lyrStatus('Record has no lyrics',true);
+    if(mine!==revision) return;
+    none('Record has no lyrics',true);
+    return;
   }else{
-    clearLyrics();
-    lyrStatus('Record has no lyrics',true);
+    none('Record has no lyrics',true);
+    return;
   }
+  // The automatic fetch also looks further when this record has none.
+  if(!rec.hasWordSync && !(auto && trackDuration())) return;
+
+  mine=revision;
+  const checking=`${base} — checking word timings…`;
+  lyrStatus(checking,warn);
+  const found=await findWords(rec, auto, ()=>mine!==revision);
+  if(mine!==revision){
+    // An edit keeps its lines; just don't leave "checking…" behind.
+    if($('lyrStatus').textContent===checking) lyrStatus(base,warn);
+    return;
+  }
+  if(found.lines){
+    change(()=>{
+      setSynced(found.lines,'LRCLIB');
+      const n=found.lines.filter(l=>l.text).length;
+      if(found.unverified) lyrStatus(`Word-synced lyrics loaded (${n} lines) — unverified, no track to check against`,true);
+      else if(found.why) lyrStatus(`Word-synced lyrics loaded (${n} lines) — ${found.why}`,true);
+      else lyrStatus(`Word-synced lyrics found (${n} lines)`);
+    },step??null);
+    return;
+  }
+  lyrStatus(found.why?`${base} — ${found.why}`:base, warn);
+}
+
+const WHY={
+  off:'word timings didn\'t fit this audio',
+  few:'too few word timings to check',
+  broken:'word timings unreadable',
+  error:'couldn\'t check word timings'
+};
+
+/* One record's word timings against the loaded track: {verdict, lines, z}.
+   `lines` are safe to use; `unchecked` are unshifted ones that did not pass.
+   `seen` remembers results by timings, since LRCLIB holds many copies. */
+async function judgeRecord(rec, duration, seen){
+  let parsed;
+  try{ parsed=await parseLyricsfile(rec.lyricsfile, Math.max(duration,+rec.duration||0)); }
+  catch(_){ return {verdict:'broken'}; }
+  const starts=wordStarts(parsed);
+  if(!starts.length) return {verdict:'broken'};
+  if(!duration) return {verdict:'unverified', lines:buildLines(parsed,0,0)};
+  const failed=verdict=>({verdict, unchecked:buildLines(parsed,0,duration)});
+  if(starts.length<MIN_WORDS) return failed('few');
+  const key=starts.join();
+  let result=seen && seen.get(key);
+  if(!result){
+    try{ result=gate(await noveltyFor(state.audioFile), starts); }
+    catch(_){ return failed('error'); }
+    if(seen) seen.set(key,result);
+  }
+  if(!result.accepted) return {...failed('off'), z:result.z};
+  return {verdict:'fit', z:result.z, lines:buildLines(parsed,result.shift,duration)};
+}
+
+// {lines} when some word timings can be used (with `why` if a manual pick's did
+// not pass the check), else {why} (null: there were none)
+async function findWords(rec, auto, stale){
+  const duration=trackDuration();
+  if(auto && duration && !state.audioFile) return {why:WHY.error};
+  const seen=new Map();
+  let why=null;
+  if(rec.hasWordSync){
+    const own=await judgeRecord(rec,duration,seen);
+    if(own.lines) return {lines:own.lines, unverified:own.verdict==='unverified'};
+    why=WHY[own.verdict];
+    if(!auto && own.unchecked) return {lines:own.unchecked, why};
+  }
+  if(!auto || !duration || stale()) return {why};
+
+  // Other records of the same song may have been timed to this very audio.
+  const artist=state.artist && state.artist!=='Unknown artist' ? state.artist : rec.artistName||'';
+  const title=rec.trackName||state.title;
+  let others=[];
+  try{
+    const u=new URL('https://lrclib.net/api/search');
+    u.searchParams.set('track_name',tidy(title));
+    if(artist) u.searchParams.set('artist_name',artist);
+    const r=await fetch(u);
+    const arr=r.ok?await r.json():[];
+    if(Array.isArray(arr)) others=arr.slice(0,20);
+  }catch(_){/* the lines we have still stand */}
+
+  let best=null;
+  for(const other of others){
+    if(stale()) return {why};
+    if(!other?.hasWordSync || !sameSong(other,title,artist,duration)) continue;
+    const res=await judgeRecord(other,duration,seen);
+    if(res.lines && (!best || res.z>best.z)) best=res;
+    else if(!res.lines) why=why||WHY[res.verdict];
+    await breathe();
+  }
+  return best ? {lines:best.lines} : {why};
 }
 
 /* ---------------- LRCLIB search modal ---------------- */
 // A LRCLIB-style search popup: free-text query box + a picker list
-// (title, duration, Synced/Plain tag) so a wrong or missing auto-match
-// can always be corrected by hand, not just on first fetch.
+// (title, duration, Word sync/Synced/Plain tag) so a wrong or missing
+// auto-match can always be corrected by hand, not just on first fetch.
+
+// Bumped by a new list, a new search and closing: stops the background check.
+let listRun=0;
 
 export function openLyricsModal(query){
   $('lyrModal').hidden=false;
@@ -836,6 +986,7 @@ export function openLyricsModal(query){
 }
 
 export function closeLyricsModal(){
+  listRun++;
   $('lyrModal').hidden=true;
 }
 
@@ -858,17 +1009,74 @@ function subtitleFor(rec){
   return escapeHtml(artist)+(dupe?'':' · '+escapeHtml(album));
 }
 
-function renderModalResults(arr){
+const lengthFits=(rec,duration)=>Math.abs(rec.duration-duration)<=DURATION_TOLERANCE;
+
+// Matching length first, then word sync, synced, plain; ties keep LRCLIB's order.
+export function rankResults(arr, duration=0){
+  const rank=r=>(duration && lengthFits(r,duration)?10:0)+(r.hasWordSync?2:r.syncedLyrics?1:0);
+  return arr.slice().sort((a,b)=>rank(b)-rank(a));
+}
+
+const srOnly=text=>`<span class="sr-only"> ${escapeHtml(text)}</span>`;
+
+function durationTag(rec, duration){
+  const off=duration && rec.duration>0 && !lengthFits(rec,duration);
+  if(!off) return `<span class="mr-dur">${fmtTime(rec.duration)}</span>`;
+  const note=`Your track is ${fmtTime(duration)}`;
+  return `<span class="mr-dur off" title="${note}"><span aria-hidden="true">≠ </span>${fmtTime(rec.duration)}${srOnly('('+note+')')}</span>`;
+}
+
+function badgeTag(rec){
+  if(rec.hasWordSync) return '<span class="mr-badge word">Word sync</span>';
+  return rec.syncedLyrics ? '<span class="mr-badge synced">Synced</span>'
+                          : '<span class="mr-badge plain">Plain</span>';
+}
+
+function paintVerdict(badge, verdict){
+  if(verdict==='fit'){
+    badge.title='Checked: the word timings line up with your track';
+    badge.innerHTML='Word sync <span aria-hidden="true">✓</span>'+srOnly('(fits your track)');
+  }else if(verdict==='off' || verdict==='broken'){
+    badge.classList.add('off');
+    badge.title=verdict==='off'
+      ? 'The word timings don\'t line up with your track. Picking this loads them anyway.'
+      : 'The word timings can\'t be read. Picking this uses its line times.';
+    badge.innerHTML='Word sync · off'+srOnly('('+badge.title+')');
+  }else if(verdict==='few'){
+    badge.title='Too few words to check against your track';
+  }
+}
+
+// Marks which listed word timings fit the track, one record at a time and in
+// place: rows never move under the pointer.
+async function checkListed(rows, run){
+  const duration=trackDuration();
+  if(!duration || !state.audioFile) return;
+  const seen=new Map();
+  for(const {rec,el} of rows){
+    if(!rec.hasWordSync || !lengthFits(rec,duration)) continue;
+    await breathe();
+    if(run!==listRun) return;
+    const {verdict}=await judgeRecord(rec,duration,seen);
+    if(run!==listRun) return;
+    paintVerdict(el.querySelector('.mr-badge'),verdict);
+  }
+}
+
+export function renderModalResults(arr){
+  const run=++listRun;
   const box=$('lyrModalResults');
   box.innerHTML='';
-  for(const rec of arr){
+  const duration=trackDuration();
+  const rows=[];
+  for(const rec of rankResults(arr,duration).slice(0,20)){
     const b=document.createElement('button');
     b.className='modal-result';
     b.innerHTML=`
       <div class="mr-title">${escapeHtml(rec.trackName||'Untitled')}</div>
       <div class="mr-tags">
-        <span class="mr-dur">${fmtTime(rec.duration)}</span>
-        <span class="mr-badge ${rec.syncedLyrics?'synced':'plain'}">${rec.syncedLyrics?'Synced':'Plain'}</span>
+        ${durationTag(rec,duration)}
+        ${badgeTag(rec)}
       </div>
       <div class="mr-sub">${subtitleFor(rec)}</div>
     `;
@@ -877,7 +1085,9 @@ function renderModalResults(arr){
       applyRecord(rec);
     });
     box.appendChild(b);
+    rows.push({rec,el:b});
   }
+  return checkListed(rows,run);
 }
 
 // Free-text keyword search — same /api/search?q= endpoint LRCLIB's own
@@ -885,6 +1095,7 @@ function renderModalResults(arr){
 export async function runModalSearch(query){
   query=(query||'').trim();
   renderModalResults([]);
+  const run=listRun;
   if(!query){ modalStatus('Type something to search',true); return; }
   modalStatus('Searching…');
   try{
@@ -892,11 +1103,12 @@ export async function runModalSearch(query){
     u.searchParams.set('q',query);
     const r=await fetch(u);
     const arr=r.ok?await r.json():[];
+    if(run!==listRun) return;        // closed, or a newer search
     if(!arr.length){ modalStatus('No matches — try different words',true); return; }
     modalStatus(`${arr.length} result${arr.length===1?'':'s'} — pick one:`);
-    renderModalResults(arr.slice(0,20));
+    renderModalResults(arr);
   }catch(_){
-    modalStatus('Search failed — offline?',true);
+    if(run===listRun) modalStatus('Search failed — offline?',true);
   }
 }
 
@@ -918,7 +1130,7 @@ export function ingestLyricsText(text, source){
 export function ingestLrcFile(file){
   if(!file) return;
   const reader=new FileReader();
-  reader.onload=()=>ingestLyricsText(String(reader.result),'.lrc file');
+  reader.onload=()=>userEdit('Load lyrics',()=>ingestLyricsText(String(reader.result),'.lrc file'));
   reader.onerror=()=>lyrStatus('Could not read file',true);
   reader.readAsText(file);
 }

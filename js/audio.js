@@ -99,6 +99,10 @@ export function loadFile(file, opts){
   const parts = base.split(' - ');
   state.title  = parts.length>1 ? parts.slice(1).join(' - ') : base;
   state.artist = parts.length>1 ? parts[0] : 'Unknown artist';
+  if(opts?.metadata){
+    state.title=opts.metadata.title;
+    state.artist=opts.metadata.artist;
+  }
   syncMetaInputs();
 
   $('filename').style.display='block';
@@ -120,8 +124,8 @@ export function loadFile(file, opts){
       onSuccess(tag){
         if(token!==loadToken) return;   // a newer track already took over
         const t=tag.tags;
-        if(t.title)  state.title  = t.title;
-        if(t.artist) state.artist = t.artist;
+        if(!opts?.metadata && t.title) state.title=t.title;
+        if(!opts?.metadata && t.artist) state.artist=t.artist;
         syncMetaInputs();
         tagsDone(!!t.picture);           // art decodes separately; automation can await vb:artdone
         if(t.picture){

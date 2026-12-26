@@ -36,6 +36,21 @@ STYLES = {
         mode='wave', theme='neon', lyrFont='anton', lyrAnim='pop', lyrCaps=True, flash=True,
         shake=True, shakeIntensity=30, fxGlitch=80, fxTrails=20, fxGrain=35, fxVignette=40,
         lyrSize=114, lyrPos=35)),
+    'blackhole': ('lensed ember disk with poster lyrics', (0.45, 0.8), dict(
+        mode='eclipse', theme='ember', lyrFont='anton', lyrAnim='poster', lyrCaps=True,
+        lyrThemeColor=True, lyrOutline=32, flash=True, fxVignette=30)),
+    'crystal': ('faceted crystal with layered serif lyrics', (0.2, 0.6), dict(
+        mode='crystal', theme='soda', lyrFont='serif', lyrAnim='editorial', lyrSize=106,
+        lyrThemeColor=True, lyrOutline=32, flash=True, fxVignette=30)),
+    'galaxy': ('spiral star field and serif phrases', (0.18, 0.52), dict(
+        mode='galaxy', theme='soda', lyrFont='serif', lyrAnim='phrase', lyrSize=118,
+        lyrThemeColor=True, lyrOutline=32, flash=True, fxVignette=30)),
+    'tunnel': ('neon fly-through and rolling words', (0.53, 0.8), dict(
+        mode='tunnel', theme='neon', lyrFont='bebas', lyrAnim='roll', lyrSize=114,
+        lyrCaps=True, lyrThemeColor=True, lyrOutline=32, flash=True, fxVignette=30)),
+    'shatter': ('exploding triangular shell and poster lyrics', (0.6, 0.85), dict(
+        mode='shatter', theme='ember', lyrFont='anton', lyrAnim='poster',
+        lyrCaps=True, lyrThemeColor=True, lyrOutline=32, flash=True, fxVignette=30)),
 }
 
 COVER_PALETTE = ('vinyl', 'minimal', 'wave')   # take theme 'auto' when there is cover art
@@ -44,7 +59,8 @@ COVER_PALETTE = ('vinyl', 'minimal', 'wave')   # take theme 'auto' when there is
 COVER_BACKDROP = {'kinetic': 60}
 NEEDS_COVER = ('minimal',)
 NEEDS_WORDS = ('kinetic', 'minimal')           # without a visualiser there is nothing else to see
-WORD_ANIMATED = ('kinetic', 'impact', 'neon', 'poster', 'wave', 'minimal', 'glitch')
+WORD_ANIMATED = ('kinetic', 'impact', 'neon', 'poster', 'wave', 'minimal', 'glitch',
+                 'blackhole', 'crystal', 'galaxy', 'tunnel', 'shatter')
 MAX_TITLE = 12                                 # poster spells the title in huge letters
 
 MOTION = ('fxGlitch', 'fxZoom', 'shakeIntensity', 'fxTrails')

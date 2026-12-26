@@ -95,19 +95,44 @@ def analyse(path, audio=None):
 
 def moments(analysis, lyric_lines=(), count=8, start=0, end=None):
     end = end if end is not None else analysis['duration']
+    if count < 1 or end <= start:
+        raise ValueError('Need a positive frame count and render range')
     margin = min(0.15, (end-start)/4)
     low, high = start + margin, end - margin
-    candidates = [p['time'] for p in analysis['candidate_drops']]
-    # Include the longest lyric line, where layout is most likely to fail.
-    if lyric_lines:
-        candidates.insert(0, max(lyric_lines, key=lambda p: len(p['text']))['time'] + 0.4)
-    candidates += list(np.linspace(low, high, count))
+    # Look only at lyrics visible in the selected range. A long line elsewhere
+    # in the song must not displace the longest line actually being exported.
+    candidates = []
+    visible = []
+    ordered = sorted(lyric_lines, key=lambda line: line['time'])
+    for i, line in enumerate(ordered):
+        line_end = ordered[i+1]['time'] if i+1 < len(ordered) else end
+        at = max(low, line['time'])
+        until = min(high, line_end)
+        if line['text'].strip() and at < until:
+            visible.append((len(line['text']), min(at+0.4, (at+until)/2)))
+    if visible:
+        candidates.append(max(visible, key=lambda p: p[0])[1])
+    energy = [p for p in analysis.get('energy_curve', ()) if low <= p['time'] <= high]
+    if energy:
+        candidates += [min(energy, key=lambda p: p['energy'])['time'],
+                       max(energy, key=lambda p: p['energy'])['time']]
+    # Reserve room for distributed frames; a cluster of drops is not an overview.
+    drops = [p for p in analysis['candidate_drops'] if low <= p['time'] <= high]
+    candidates += [p['time'] for p in sorted(drops, key=lambda p: p.get('strength', 0), reverse=True)[:2]]
     selected = []
     for time in candidates:
         if low <= time <= high and all(abs(time-other) > min(0.4, (end-start)/(count*2)) for other in selected):
             selected.append(round(float(time), 3))
         if len(selected) == count:
             break
+    pool = list(np.linspace(low, high, max(count*4, 2)))
+    while len(selected) < count and pool:
+        time = max(pool, key=lambda t: min((abs(t-s) for s in selected), default=0))
+        pool.remove(time)
+        rounded = round(float(time), 3)
+        if low <= rounded <= high and rounded not in selected and all(
+                abs(rounded-s) > min(0.4, (end-start)/(count*2)) for s in selected):
+            selected.append(rounded)
     return sorted(selected)
 
 

@@ -1,4 +1,4 @@
-import { W, H } from './config.js';
+import { W, H, OW as BW, OH as BH, OVERSCAN } from './format.js';
 import { state } from './state.js';
 import { drawImageFramed } from './utils.js';
 import { applyAutoPalette } from './palette.js';
@@ -32,9 +32,23 @@ export function reframeBackgrounds(){
    shake can never expose an edge. Building them at exactly W x H therefore
    meant they were drawn 15% wider and 8% taller than they were made — a real,
    if subtle, stretch on every custom and album-art background. They're built
-   at the overscan size instead, so the blit is 1:1. */
-export const OVERSCAN = 80;
-const BW = W + OVERSCAN*2, BH = H + OVERSCAN*2;
+   at the overscan size instead, so the blit is 1:1.
+
+   That size is the format's. Each is built for the frame of the moment, and a
+   frame in the other format gets a copy of its own from the same source and
+   framing, made when first drawn and kept as long as the original: switching
+   back and forth costs nothing, and neither format shows the other's crop. */
+const remake = new WeakMap(), copies = new WeakMap();
+function prerender(draw){
+  const bg = draw();
+  remake.set(bg,draw);
+  return bg;
+}
+export function fitted(bg){
+  if(bg.width===BW && bg.height===BH) return bg;
+  if(!copies.has(bg)) copies.set(bg,remake.get(bg)());
+  return copies.get(bg);
+}
 
 // Fades the lower part of a prerendered background so the song card has
 // something to sit on. Positioned against the visible frame, not the overscan.
@@ -51,17 +65,21 @@ function footerFade(b, alpha){
 // Dimming is NOT baked in — it's applied live in the render loop so the
 // "Background darkness" slider and beat-flash brightening work in real time.
 export function buildArtBg(img){
+  const frame = coverFrame();
+  state.artBgCanvas = prerender(()=>artBackground(img,frame));
+}
+function artBackground(img, frame){
   const bg = document.createElement('canvas');
   bg.width = BW; bg.height = BH;
   const b = bg.getContext('2d');
 
   // Downscale-upscale for a cheap universal blur
   const tiny = document.createElement('canvas');
-  tiny.width = 27; tiny.height = 48;
+  [tiny.width,tiny.height] = W<H ? [27,48] : [48,27];
   const t = tiny.getContext('2d');
   // Same framing as the cover itself, so reframing the art doesn't leave the
   // blurred backdrop showing a part of the picture you cropped away.
-  drawImageFramed(t,img,0,0,tiny.width,tiny.height,coverFrame());
+  drawImageFramed(t,img,0,0,tiny.width,tiny.height,frame);
 
   b.imageSmoothingEnabled = true;
   b.imageSmoothingQuality = 'high';
@@ -70,7 +88,7 @@ export function buildArtBg(img){
   b.filter = 'none';
   footerFade(b,0.55);
 
-  state.artBgCanvas = bg;
+  return bg;
 }
 
 /* A blurred copy of the picture across the whole canvas, drawn before the
@@ -125,14 +143,17 @@ function blurredUnderlay(b, img, frame){
 // card. Same live-dimming rule as buildArtBg.
 export function buildCustomBg(img){
   state.customBgImage = img;      // kept so the framing sliders can re-render
+  const frame = bgFrame();
+  state.customBgCanvas = prerender(()=>customBackground(img,frame));
+}
+function customBackground(img, frame){
   const c = document.createElement('canvas');
   c.width = BW; c.height = BH;
   const b = c.getContext('2d');
-  const frame = bgFrame();
   // Fills the overscan margin, and — since 'contain' deliberately doesn't fill
   // the frame either — the letterbox bars, which used to show the theme colour.
   blurredUnderlay(b, img, frame);
   drawImageFramed(b,img,OVERSCAN,OVERSCAN,W,H,frame);
   footerFade(b,0.5);
-  state.customBgCanvas = c;
+  return c;
 }

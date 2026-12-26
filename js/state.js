@@ -2,7 +2,9 @@ import { reduceMotion } from './config.js';
 
 // Single shared app state, mutated by UI bindings and audio/asset loaders.
 export const state = {
+  format:'vertical',   // key into FORMATS: vertical 9:16 | wide 16:9
   mode:'bars', theme:'studio',
+  director:false,
   visualiser:true,     // false = no spectrum at all, just background + lyrics + overlays
   // Post effects, 0–100, all off by default. Trails and glitch are the two
   // that need a frame buffer; the rest are single draws.
@@ -32,12 +34,16 @@ export const state = {
   fileName:'',         // audio file name — keys the hand-sync autosave
   audioFile:null,      // the File itself, for offline onset analysis
   panelW:300,          // console width in px (240–640), dragged by the handle
+  studio:false,
   // Which console sections are expanded. Track/Playback/Lyrics are the ones
   // you touch every session; the rest stay folded until wanted.
   openSections:['sec-track','sec-playback','sec-lyrics'],
   recFps:30,           // 30 | 60, capture rate for the video export
+  multiExport:false,   // one click makes an MP4 per format, each over its own stretch
+  exportVertical:'range', exportWide:'full',   // range | full | skip
   recRange:false,      // true = export only recFrom..recTo instead of the whole track
   recFrom:0, recTo:0,  // seconds
+  safeZone:'off',      // off | tiktok | reels | shorts, an overlay on the preview only, 9:16
   sensV:60,            // 0–100, higher = more beats
   bgDarkness:50,       // 0–120, how much the bg image is dimmed (beat flash brightens it)
   shakeIntensity:50,   // 0–100, scales screen-shake displacement (50 = original baseline)

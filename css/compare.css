@@ -1,0 +1,39 @@
+/* A/B compare */
+#compareDialog{
+  width:min(720px,96vw);max-height:96dvh;margin:auto;padding:18px;background:var(--panel);color:var(--text);
+  border:1px solid var(--line);border-radius:18px;box-shadow:0 28px 90px #0009;overscroll-behavior:contain
+}
+#compareDialog::backdrop{background:#05070ae0}
+.compareTop{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.compareTop h2{font-size:20px}
+#compareDialog #closeCompare{font-size:20px;line-height:1}
+#compareDialog .hint{margin:4px 0 12px}
+.compareGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.compareGrid section{display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0}
+.compareGrid label,.compareGrid canvas,.compareGrid section>button{width:min(100%,calc((96dvh - 250px)*9/16))}
+.compareGrid label{display:flex;align-items:center;gap:8px}
+.compareGrid b{
+  flex:none;width:24px;height:24px;border-radius:7px;background:var(--accent);color:var(--accent-ink);
+  font:800 12px/24px system-ui;text-align:center
+}
+.compareGrid select{
+  flex:1;min-width:0;height:32px;background:var(--panel-2);color:var(--text);
+  border:1px solid var(--line);border-radius:8px;font:600 12px system-ui;padding:0 6px
+}
+.compareGrid canvas{height:auto;aspect-ratio:9/16;background:#000;border-radius:10px;border:1px solid var(--line)}
+.compareBar{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:12px}
+#compareTransport{display:flex;flex:1;align-items:center;gap:10px;min-width:0}
+#compareTransport[hidden]{display:none}
+#compareSeek{flex:1;min-width:0}
+#compareTime{font:500 11px ui-monospace,monospace;color:var(--dim);white-space:nowrap}
+#compareDialog #comparePlay{min-width:62px}
+#compareDialog :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:520px){
+  #compareDialog{padding:12px;width:96vw;max-width:96vw}
+  .compareGrid{gap:8px}
+  .compareGrid label{gap:4px}
+  .compareGrid b{width:18px;height:18px;font:800 10px/18px system-ui}
+  .compareGrid select{padding:0 2px;font-size:11px}
+  .compareBar{flex-wrap:wrap}
+  #compareTransport{flex:1 1 100%;gap:6px}
+}

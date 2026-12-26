@@ -1,0 +1,240 @@
+/* ---------- Lyrics search modal ---------- */
+.modal-overlay{
+  position:fixed;inset:0;
+  background:rgba(0,0,0,.6);
+  display:flex;align-items:center;justify-content:center;
+  padding:24px;
+  z-index:50;
+}
+.modal-overlay[hidden]{display:none}
+.modal-panel{
+  width:100%;max-width:440px;max-height:min(600px,80vh);
+  background:var(--panel);
+  border:1px solid var(--line);
+  border-radius:16px;
+  padding:20px;
+  display:flex;flex-direction:column;gap:14px;
+  box-shadow:0 20px 60px rgba(0,0,0,.5);
+}
+.modal-head{display:flex;align-items:center;justify-content:space-between}
+.modal-title{font-size:15px;font-weight:700}
+.modal-close{
+  background:transparent;border:none;color:var(--dim);
+  font-size:22px;line-height:1;cursor:pointer;padding:2px 8px;border-radius:6px;
+}
+.modal-close:hover{color:var(--text);background:rgba(255,255,255,.08)}
+.modal-close:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.modal-search{display:flex;gap:8px}
+.modal-search input{
+  flex:1;min-width:0;
+  background:var(--panel-2);
+  border:1px solid var(--line);
+  border-radius:10px;
+  color:var(--text);
+  font:inherit;font-size:13px;
+  padding:10px 12px;
+}
+.modal-search input:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-color:transparent}
+.modal-search button{
+  width:42px;flex-shrink:0;
+  background:var(--accent);
+  border:none;border-radius:10px;
+  color:var(--accent-ink);
+  cursor:pointer;
+  display:flex;align-items:center;justify-content:center;
+  transition:filter .15s;
+}
+.modal-search button:hover{filter:brightness(1.08)}
+.modal-search button:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+.modal-status{font-size:12px;color:var(--dim);min-height:14px}
+.modal-status.warn{color:var(--accent)}
+.modal-results{
+  display:flex;flex-direction:column;gap:8px;
+  overflow-y:auto;
+  min-height:0;
+}
+.modal-result{
+  position:relative;
+  width:100%;text-align:left;
+  background:var(--panel-2);
+  border:1px solid var(--line);
+  border-radius:10px;
+  color:var(--text);
+  font:inherit;
+  padding:11px 12px;
+  cursor:pointer;
+  display:flex;flex-direction:column;gap:5px;
+  transition:background .15s,border-color .15s;
+}
+.modal-result:hover{background:#262932;border-color:var(--accent)}
+.modal-result:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.modal-result .mr-title{font-size:13.5px;font-weight:700;overflow-wrap:anywhere}
+.modal-result .mr-tags{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.modal-result .mr-dur{
+  font-size:11px;color:var(--dim);
+  background:rgba(255,255,255,.06);
+  border-radius:5px;padding:2px 6px;
+}
+.modal-result .mr-dur.off{background:transparent;border:1px dashed var(--accent);color:#E3C690;padding:1px 5px}
+.modal-result .mr-badge{font-size:11px;font-weight:700;border-radius:5px;padding:2px 6px}
+.modal-result .mr-badge.word{background:var(--accent);color:var(--accent-ink)}
+.modal-result .mr-badge.word.off{background:transparent;border:1px dashed var(--dim);color:var(--dim);padding:1px 5px;font-weight:400}
+.modal-result .mr-badge.synced{background:rgba(143,181,174,.18);color:var(--soft)}
+.modal-result .mr-badge.plain{background:rgba(255,255,255,.08);color:var(--dim)}
+.modal-result .mr-sub{font-size:12px;color:var(--dim);overflow-wrap:anywhere}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* ---------- Lyrics editor ---------- */
+.led-panel{max-width:620px;max-height:min(760px,88vh)}
+.led-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.led-bar .mini-btn{width:auto;flex:1;padding:0 12px}
+.led-clock{
+  font-size:13px;color:var(--dim);
+  font-variant-numeric:tabular-nums;
+  min-width:46px;text-align:center;
+}
+#lyrEdSyncBtn.on{background:var(--accent);color:var(--accent-ink);border-color:transparent;font-weight:700}
+
+/* The tap target. Deliberately oversized — it gets hit once per line, in
+   time with the music, often on a laptop trackpad. */
+.led-stamp{
+  width:100%;
+  background:var(--panel-2);
+  border:1px solid var(--line);
+  border-radius:12px;
+  color:var(--text);
+  font:inherit;font-size:14px;font-weight:700;
+  min-height:56px;
+  cursor:pointer;
+  display:flex;align-items:center;justify-content:center;gap:10px;
+  transition:background .12s,transform .06s,border-color .12s;
+}
+.led-stamp .led-key{
+  font-size:11px;font-weight:500;color:var(--dim);
+  border:1px solid var(--line);border-radius:5px;padding:2px 6px;
+  flex-shrink:0;
+}
+#lyrEdStampLabel{
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;   /* long words must not stretch the button */
+}
+.led-stamp:hover{background:#262932}
+.led-stamp:active{transform:scale(.99)}
+.led-stamp:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#lyrEditor.syncing .led-stamp{
+  background:var(--accent);color:var(--accent-ink);border-color:transparent;
+}
+#lyrEditor.syncing .led-stamp .led-key{color:var(--accent-ink);border-color:rgba(0,0,0,.25)}
+
+/* Grain switch sits inline in the toolbar, so it shrinks to its content */
+#lyrEdGrain{flex-shrink:0;padding:2px;gap:2px}
+#lyrEdGrain button{min-height:30px;padding:0 10px;font-size:12px;flex:0 0 auto}
+
+/* Editor transport: scrub to the part you're fixing, slow it down to tap it */
+.led-transport{gap:10px}
+#lyrEdSeek{flex:1;min-width:120px}
+#lyrEdSpeed{flex-shrink:0;padding:2px;gap:2px}
+#lyrEdSpeed button{min-height:28px;padding:0 9px;font-size:11.5px;flex:0 0 auto}
+
+.led-list{
+  display:flex;flex-direction:column;gap:4px;
+  overflow-y:auto;min-height:0;flex:1;
+  padding-right:4px;
+}
+.led-empty{font-size:12.5px;color:var(--dim);line-height:1.5;padding:18px 4px}
+
+.led-row{
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+  padding:3px 6px;border-radius:8px;
+  border:1px solid transparent;
+}
+/* Quiet markers on the timestamp: teal = real word timings, amber = estimated
+   and worth checking. Tapping any word in the line clears the amber. */
+.led-row.word-timed .led-time{box-shadow:inset 2px 0 0 var(--soft)}
+.led-row.word-est .led-time{box-shadow:inset 2px 0 0 var(--accent)}
+.led-row.playing{background:rgba(255,255,255,.05)}
+.led-row.cursor{border-color:var(--accent);background:rgba(217,164,74,.10)}
+.led-row.bad .led-time{color:#FF8A6A}
+
+.led-time{
+  flex-shrink:0;width:74px;
+  background:var(--panel-2);border:1px solid var(--line);border-radius:6px;
+  color:var(--text);font:inherit;font-size:11.5px;
+  font-variant-numeric:tabular-nums;
+  min-height:30px;cursor:pointer;
+  transition:background .12s,color .12s;
+}
+.led-time:hover{background:var(--accent);color:var(--accent-ink)}
+.led-time:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+.led-nudge{display:flex;flex-direction:column;gap:1px;flex-shrink:0}
+.led-nudge button{
+  width:20px;height:14px;
+  background:var(--panel-2);border:1px solid var(--line);border-radius:4px;
+  color:var(--dim);font:inherit;font-size:10px;line-height:1;
+  cursor:pointer;padding:0;
+  display:flex;align-items:center;justify-content:center;
+}
+.led-nudge button:hover{background:#262932;color:var(--text)}
+.led-nudge button:focus-visible{outline:1px solid var(--accent)}
+
+.led-text{
+  flex:1;min-width:0;
+  background:transparent;border:1px solid transparent;border-radius:6px;
+  color:var(--text);font:inherit;font-size:13px;
+  padding:6px 8px;
+}
+.led-text:hover{border-color:var(--line)}
+.led-text:focus-visible{outline:none;border-color:var(--accent);background:var(--panel-2)}
+.led-text::placeholder{color:var(--dim);font-style:italic}
+
+.led-del{
+  flex-shrink:0;width:24px;height:24px;
+  background:transparent;border:none;border-radius:5px;
+  color:var(--dim);font-size:16px;line-height:1;cursor:pointer;
+}
+.led-del:hover{background:rgba(255,255,255,.08);color:#FF8A6A}
+.led-del:focus-visible{outline:1px solid var(--accent)}
+
+/* Word chips — only the cursor row shows them */
+.led-words{
+  flex-basis:100%;
+  display:flex;flex-wrap:wrap;align-items:center;gap:4px;
+  padding:7px 2px 3px 80px;
+}
+.led-words-empty{font-size:11.5px;color:var(--dim);font-style:italic}
+.led-word{
+  display:flex;flex-direction:column;align-items:center;gap:1px;
+  background:var(--panel-2);
+  border:1px solid var(--line);border-radius:6px;
+  color:var(--dim);font:inherit;
+  padding:3px 7px;cursor:pointer;
+  transition:background .12s,border-color .12s,color .12s;
+}
+.led-word .lw-text{font-size:12.5px;line-height:1.15}
+.led-word .lw-time{
+  font-size:9.5px;font-variant-numeric:tabular-nums;
+  color:var(--dim);opacity:.75;
+}
+.led-word.timed{color:var(--text);border-color:rgba(143,181,174,.45)}
+.led-word.timed .lw-time{color:var(--soft);opacity:1}
+.led-word:hover{background:#262932;color:var(--text)}
+.led-word.cursor{
+  border-color:var(--accent);background:rgba(217,164,74,.16);color:var(--text);
+}
+.led-word:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.led-word-clear{
+  background:transparent;border:none;
+  color:var(--dim);font:inherit;font-size:11px;
+  text-decoration:underline;cursor:pointer;padding:2px 4px;margin-left:2px;
+}
+.led-word-clear:hover{color:var(--text)}
+.led-word-clear:focus-visible{outline:1px solid var(--accent)}
+
+@media (max-width:880px){
+  .led-nudge{display:none}      /* nudging is a desktop-precision affordance */
+  .led-time{width:66px}
+  .led-words{padding-left:0}
+  /* Four controls don't fit one narrow row — give the grain switch its own */
+  #lyrEdGrain{flex:1 1 100%}
+  #lyrEdGrain button{flex:1 1 0}
+}

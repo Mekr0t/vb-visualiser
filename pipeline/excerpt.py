@@ -29,7 +29,7 @@ MIN_LAG_BINS = 16    # a passage may only match one at least 8 s away
 
 
 def parse_lrc(text):
-    """Timed lines like parseLRC in js/lyrics.js; blank lines mark where singing stops."""
+    """Timed lines like parseLRC in js/lyrics/lyrics.js; blank lines mark where singing stops."""
     offset = OFFSET_TAG.search(text)
     offset = int(offset[1]) / 1000 if offset else 0
     lines = []

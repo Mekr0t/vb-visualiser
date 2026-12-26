@@ -1,0 +1,54 @@
+/* ---------- Stage ---------- */
+#stage{
+  display:flex;align-items:center;justify-content:center;
+  padding:24px;
+  min-width:0;
+  height:100vh;
+  height:100dvh;
+  overflow:hidden;
+}
+#phone{
+  /* the 48px is #stage's padding; the rest of the width is whatever the
+     panel isn't using, so this has to track --panel-w rather than hardcode it */
+  height:min(100vh - 48px, calc((100vw - var(--panel-w) - 48px) * 16 / 9));
+  height:min(100dvh - 48px, calc((100vw - var(--panel-w) - 48px) * 16 / 9));
+  aspect-ratio:9/16;
+  border-radius:26px;
+  border:1px solid var(--line);
+  overflow:hidden;
+  box-shadow:0 0 110px var(--glow);
+  transition:box-shadow .2s;
+  position:relative;
+}
+#cv{width:100%;height:100%;display:block}
+
+/* Platform safe zones: above the picture, never part of it. The tint shows on
+   dark pictures and the dimming on bright ones. */
+#safeZone,#safeName{position:absolute;pointer-events:none}
+#safeZone{inset:0;width:100%;height:100%}
+#safeZone[hidden],#safeName[hidden]{display:none}
+#safeShade{fill:rgba(150,20,80,.3)}
+#safeZone .safeLine{fill:none;stroke:#fff;stroke-width:1.5;stroke-dasharray:6 4;vector-effect:non-scaling-stroke}
+#safeZone .safeLine.under{stroke:#000a;stroke-width:3.5;stroke-dasharray:none}
+#safeName{
+  transform:translateY(calc(-100% - 4px));padding:1px 6px;border-radius:5px;
+  background:#000a;color:#fff;font:600 10px system-ui;white-space:nowrap
+}
+body.clean :is(#safeZone,#safeName),body.watch :is(#safeZone,#safeName),
+body.starting :is(#safeZone,#safeName){display:none}
+
+/* ---------- Clean mode (for screen recording) ---------- */
+body.clean #console{display:none}
+body.clean #app{grid-template-columns:1fr}
+body.clean #stage{padding:0}
+body.clean #phone{
+  height:100vh;height:100dvh;border-radius:0;border:none;box-shadow:none;
+}
+#cleanHint{
+  position:fixed;top:18px;left:50%;transform:translateX(-50%);
+  background:rgba(0,0,0,.6);color:#fff;
+  font-size:13px;padding:8px 16px;border-radius:20px;
+  opacity:0;pointer-events:none;transition:opacity .4s;
+  z-index:10;
+}
+#cleanHint.show{opacity:1}

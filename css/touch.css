@@ -1,0 +1,61 @@
+/* A phone on its side, and hit areas for a finger. */
+/* A phone on its side. One column leaves the panel nothing but its heading, so
+   the picture goes beside it. Desktop windows of any height don't count. */
+@media(orientation:landscape) and (max-height:500px) and (pointer:coarse){
+  :root{--bar:48px}
+  html body:not(.clean) #app#app#app{
+    grid-template-areas:"head head" "preview rail" "preview panel" "player player";
+    grid-template-columns:minmax(0,2fr) minmax(0,3fr);
+    grid-template-rows:var(--bar) 44px minmax(180px,1fr) auto;
+    height:100dvh;min-height:0;overflow-y:auto
+  }
+  html[data-frame=wide] body:not(.clean) #app#app#app{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  html body.starting:not(.clean) #app#app#app{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
+  body:not(.clean) #studioBar{position:fixed;inset:0 0 auto;height:var(--bar);z-index:6}
+  body:not(.clean) #panelResize{display:none}
+  body:not(.clean) #app #tools{
+    flex-direction:row;gap:4px;padding:4px 8px;position:static;
+    border:0;border-left:1px solid var(--line);min-width:0
+  }
+  body:not(.clean) #app #tools button:not([hidden]){flex:1;flex-direction:row;height:36px;min-height:36px}
+  body.quick #app #tools button[data-tool=edit]{display:none}
+  body:not(.clean) #app #tools svg{width:16px;height:16px}
+  body:not(.clean) #app #console{
+    order:0;overflow-y:auto;min-height:0;padding:0 12px 12px;border-left:1px solid var(--line);
+    scroll-padding-top:42px
+  }
+  body:not(.clean) #app #console #panelHeading{height:40px}
+  body:not(.clean):not(.watch):not(.starting) #app #stage{padding:0}
+  html body:not(.clean):not(.watch):not(.starting) #app #stage #phone#phone{
+    height:min(100cqh - 12px,(100cqw - 12px)*16/9);border-radius:9px
+  }
+  html[data-frame=wide] body:not(.clean):not(.watch):not(.starting) #app #stage #phone#phone{
+    height:min(100cqh - 12px,(100cqw - 12px)*9/16)
+  }
+  /* Time, buttons and the next step share a line. */
+  body:not(.clean) #app #player.loaded{display:flex;flex-wrap:wrap;align-items:center;column-gap:14px;padding:4px 12px}
+  body:not(.clean) #app #player.loaded .transport{flex:1 1 240px;min-width:0;position:relative;display:block}
+  body:not(.clean) #app #player.loaded.expanded .transport{flex-basis:100%}
+  body:not(.clean) #app #player.loaded #playBtn{position:absolute;top:0;left:0;width:36px;height:36px}
+  body:not(.clean) #app #player.loaded #timeLabel{margin-left:44px;line-height:36px;font-size:11px}
+  body:not(.clean) #app #player.loaded #transportBody{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px}
+  body:not(.clean) #app #player.loaded #viewTools{order:0;margin-left:auto}
+  body:not(.clean) #app #player.loaded #nextSteps:not([hidden]){order:1;margin-left:auto;gap:8px;min-width:0}
+  body:not(.clean) #app #player.loaded #timelineBody{order:2;flex:1 1 100%;min-width:0}
+  body:not(.clean) #app #player.loaded :is(#editHint,#status){order:3;flex:1 1 100%}
+  body:not(.clean) #app #player.loaded #editHint,
+  body:not(.clean) #app #player.loaded #status:not(.warn){display:none}
+}
+
+/* A finger needs more than the eye does. */
+@media(pointer:coarse),(max-width:880px){
+  #workspace button{min-height:36px}
+  #projectsBtn,#openExport{min-height:36px}
+  #saveState{min-width:36px;min-height:36px}
+  #app #backToStyle{width:36px;height:36px;flex:none}
+  /* The track keeps its 4px: the rest of the height only takes the touch. */
+  input[type=range]:not(#seek){height:36px;padding:16px 0;background-clip:content-box;background-origin:content-box}
+  #watchTrack{height:36px}
+  #timeline{height:36px}
+  #energy:not([hidden])+#seek,#seek{height:36px}
+}

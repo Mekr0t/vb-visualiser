@@ -102,7 +102,7 @@ checks, otherwise `needs-a-look` (exit 2). It is never `approved`.
 ## Fonts
 
 The pipeline serves Anton, Bebas Neue, Playfair Display and Space Grotesk
-(latin and latin-ext) from `pipeline/fonts/`, so renders do not depend on
+(latin and latin-ext) from `assets/fonts/`, so renders do not depend on
 Google Fonts. All four are under the SIL Open Font License 1.1; the licence
 texts are next to the files. If the lyric font or Space Grotesk (song card,
 watermark) still fails to load, the report and console name it (`render.font`). The website itself still loads Google
@@ -341,14 +341,14 @@ attention (also the command-line errors).
 ## Tests
 
 ```powershell
-node pipeline/test_settings.mjs
-.venv/Scripts/python -m unittest pipeline.test_pipeline
-.venv/Scripts/python -m unittest pipeline.test_review
-.venv/Scripts/python -m unittest pipeline.test_review_browser
-.venv/Scripts/python -m unittest pipeline.test_browser
+node tests/test_settings.mjs
+.venv/Scripts/python -m unittest tests.test_pipeline
+.venv/Scripts/python -m unittest tests.test_review
+.venv/Scripts/python -m unittest tests.test_review_browser
+.venv/Scripts/python -m unittest tests.test_browser
 ```
 
-The existing `test.html` suite remains the regression check for browser code.
+The existing `tests/test.html` suite remains the regression check for browser code.
 `test_browser` runs it and also renders the demo track offline several times to
 check that the frame hashes repeat, that warm-up and earlier variants do not
 change a take, and that the bundled fonts load. Without Playwright's Chromium, set

@@ -24,9 +24,9 @@ WEIGHTS = {'test_existing_suite': 4}
 
 
 def discover():
-    """Every test under pipeline/, as (fast, browser) lists."""
+    """Every test under tests/, as (fast, browser) lists."""
     loader = unittest.TestLoader()
-    found = loader.discover(str(ROOT / 'pipeline'), top_level_dir=str(ROOT))
+    found = loader.discover(str(ROOT / 'tests'), top_level_dir=str(ROOT))
     if loader.errors:
         sys.exit('Test discovery failed:\n' + '\n'.join(loader.errors))
 
@@ -110,7 +110,7 @@ PROBE = """async()=>{
     report.renderer=gl.getParameter(info?info.UNMASKED_RENDERER_WEBGL:gl.RENDERER);
   });
   await attempt('MediaRecorder',async()=>{
-    const {isSupported,bestMime}=await import('./js/recorder.js');
+    const {isSupported,bestMime}=await import('./js/export/recorder.js');
     if(!isSupported()) throw Error('unsupported');
     report.recording=bestMime();
   });

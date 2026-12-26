@@ -10,18 +10,23 @@
 {
   const key='vb.refetched';
   let failed=false;
-  const heal=async()=>{
+  const heal=async event=>{
+    // A file that fails to load tells only its own element, hence the capture phase.
+    // Only the app's own scripts and styles count: it starts without a picture or a font.
+    const el=event.target;
+    if(el!==window && !((el.tagName==='SCRIPT'||el.tagName==='LINK'&&el.rel==='stylesheet')
+      && /^(js|css)\//.test(el.getAttribute('src')||el.getAttribute('href')))) return;
     failed=true;
-    removeEventListener('error',heal);
+    removeEventListener('error',heal,true);
     try{ if(sessionStorage.getItem(key)) return; sessionStorage.setItem(key,'1'); }catch{ return; }
     await new Promise(done=>document.readyState==='complete'?done():addEventListener('load',done,{once:true}));
     const own=performance.getEntriesByType('resource').map(e=>e.name).filter(url=>/^\/.*\.(js|css)$/.test(url.replace(location.origin,'')));
     await Promise.allSettled(own.map(url=>fetch(url,{cache:'reload'})));
     location.reload();
   };
-  addEventListener('error',heal);
+  addEventListener('error',heal,true);
   addEventListener('load',()=>{
-    removeEventListener('error',heal);
+    removeEventListener('error',heal,true);
     if(!failed) try{ sessionStorage.removeItem(key); }catch{}     // ready for the next update
   },{once:true});
 }
@@ -29,14 +34,14 @@
 
 <!-- Link preview. og:image has to be an ABSOLUTE url — most scrapers won't
      resolve a relative one — so it names the deployed origin. Change both it
-     and og:url if the site moves. Regenerate the image with: python make_og.py -->
+     and og:url if the site moves. Regenerate the image with: python tools/make_og.py -->
 <meta name="description" content="Browser-first music visualizer in 9:16 for TikTok, Reels and Shorts and 16:9 for YouTube. Drop a track for beat-reactive visuals, word-level synced lyrics and MP4 export. No backend, no build step.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VB Visualizer">
 <meta property="og:url" content="https://mekr0t.github.io/vb-visualiser/">
 <meta property="og:title" content="VB Visualizer — 9:16 and 16:9 music visuals with synced lyrics">
 <meta property="og:description" content="Drop a track: beat-reactive visuals, word-level karaoke and MP4 export, entirely in the browser.">
-<meta property="og:image" content="https://mekr0t.github.io/vb-visualiser/og.png">
+<meta property="og:image" content="https://mekr0t.github.io/vb-visualiser/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="VB Visualizer: a vertical phone frame showing a neon spectrum, a synced lyric line and a song card.">
@@ -66,9 +71,8 @@
      Requires a local server (ES modules don't run from file://):
        python -m http.server 8000   ->  http://localhost:8000
      ============================================================ -->
-<link rel="stylesheet" href="pipeline/fonts/fonts.css">
-<link rel="stylesheet" href="css/style.css">
-<link rel="stylesheet" href="css/studio.css">
+<link rel="stylesheet" href="assets/fonts/fonts.css">
+<link rel="stylesheet" href="css/global.css">
 </head>
 <body>
 <div id="app">

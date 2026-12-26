@@ -1,0 +1,42 @@
+/* How controls answer: slider fill, disabled buttons and small movements. */
+/* Sliders: filled up to the thumb (js/ui/sliders.js sets the ends). */
+input[type=range]{
+  --from:0%;--to:0%;
+  background:linear-gradient(90deg,#ffffff24 var(--from),var(--accent) var(--from),var(--accent) var(--to),#ffffff24 var(--to))
+}
+input[type=range]::-webkit-slider-thumb{width:16px;height:16px;transition:box-shadow .12s}
+input[type=range]:enabled:hover::-webkit-slider-thumb{box-shadow:0 0 0 5px #9eead433}
+input[type=range]:enabled:active::-webkit-slider-thumb{box-shadow:0 0 0 7px #9eead44d}
+input[type=range]:enabled:hover::-moz-range-thumb{box-shadow:0 0 0 5px #9eead433}
+input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:5px}
+input[type=range]:disabled{opacity:.4;cursor:default}
+.slider-row .lbl span[title]{user-select:none;cursor:default;font-variant-numeric:tabular-nums}
+
+.mini-btn:disabled,.mini-btn:disabled:hover{
+  opacity:.44;cursor:default;background:var(--panel-2);border-color:var(--line)
+}
+
+/* Small movements: opacity and transforms only, so nothing waits or shifts. */
+@keyframes fadeIn{from{opacity:0}}
+@keyframes popIn{from{opacity:0;transform:translateY(8px) scale(.985)}}
+@keyframes dropIn{from{opacity:0;translate:0 -4px}}
+@keyframes blockIn{from{opacity:0;transform:scaleY(.4)}}
+dialog[open]{animation:popIn .16s ease-out}
+dialog[open]::backdrop{animation:fadeIn .16s ease-out}
+.modal-overlay:not([hidden]){animation:fadeIn .14s ease-out}
+.modal-overlay:not([hidden])>.modal-panel{animation:popIn .16s ease-out}
+#lookMenu:not([hidden]),.projectMenu:not([hidden]),.projectConfirm,#saveForm:not([hidden]),#styleNotice:not([hidden]){
+  animation:fadeIn .12s ease-out
+}
+#console>:is(details.sec,#looks):not(.inactive):not([hidden]){animation:fadeIn .18s ease-out}
+details[open]>:not(summary){animation:dropIn .15s ease-out}
+.lane button.added{animation:blockIn .18s ease-out}
+#undoNotice{translate:0 -4px;transition:opacity .16s,translate .16s}
+#undoNotice.show{translate:0 0}
+button:enabled:active:not(.lane button,#panelResize,#playBtn,.led-stamp),#resumeProject:active{scale:.97}
+.lookPick:enabled:active,.tile:enabled:active,#projectsDialog .projectOpen:enabled:active{scale:1;opacity:.82}
+.toggle .sw2{transition:background .15s,scale .12s}
+.toggle:active .sw2{scale:.93}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after,::backdrop{animation:none !important;transition:none !important}
+}

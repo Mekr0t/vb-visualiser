@@ -1,0 +1,20 @@
+/* The whole stylesheet, in parts. Their order matters: later rules override
+   earlier ones for the same parts of the page. Keep it. */
+@import "base.css";
+@import "panel.css";
+@import "controls.css";
+@import "export.css";
+@import "stage.css";
+@import "lyrics-dialogs.css";
+@import "transport.css";
+@import "workspace.css";
+@import "start.css";
+@import "shell.css";
+@import "projects.css";
+@import "gallery.css";
+@import "compare.css";
+@import "smart-create.css";
+@import "watch.css";
+@import "feedback.css";
+@import "formats.css";
+@import "touch.css";

@@ -1,0 +1,34 @@
+/* Format. render.js puts data-frame on the page with the size of the stage.
+   Only the wide one needs rules, the layouts above are for the vertical. */
+#formatSeg button{display:grid;align-content:center;padding:5px 3px;line-height:1.25}
+#formatSeg span{font-size:10.5px;font-weight:500}
+[data-frame=wide] :is(#phone,#settingPreview canvas,.compareGrid canvas,.idea canvas){aspect-ratio:16/9}
+[data-frame=wide] :is(#safeZone,#safeName){display:none}
+/* As large as the pane allows, whatever the player or the panel leave of it. */
+[data-frame=wide] body:not(.clean):not(.watch) #app #stage #phone#phone{
+  height:min(100cqh - 32px,(100cqw - 32px)*9/16)
+}
+[data-frame=wide] body.starting:not(.clean):not(.watch) #app #stage #phone#phone{
+  height:min(78cqh,(100cqw - min(42cqw,330px) - 5cqw - 48px)*9/16)
+}
+[data-frame=wide] body.clean #app #stage #phone{height:min(100dvh,56.25vw)}
+[data-frame=wide] body.watch.watch #app #stage #phone{height:min(100%,56.25vw)}
+[data-frame=wide] #settingPreview{width:250px}
+[data-frame=wide] #compareDialog{width:min(1180px,96vw)}
+[data-frame=wide] .compareGrid :is(label,canvas,section>button){width:min(100%,calc((96dvh - 250px)*16/9))}
+[data-frame=wide] .idea>:is(canvas,.ideaStrip,button){width:min(100%,max(228px,calc((96dvh - var(--over))*16/9)))}
+.thumb.wide img{object-fit:contain}
+#resumeProject img.wide{width:64px;height:36px}
+@media(max-width:880px){
+  [data-frame=wide] body:not(.clean):not(.watch) #app #stage #phone#phone{
+    height:min(100cqh - 12px,(100cqw - 12px)*9/16)
+  }
+  [data-frame=wide] body.starting:not(.clean):not(.watch) #app #stage #phone#phone{
+    height:min(84cqh,(45cqw - 20px)*9/16)
+  }
+}
+@media(max-width:620px){
+  [data-frame=wide] #compareDialog .compareGrid{grid-template-columns:minmax(0,1fr)}
+  [data-frame=wide] .idea{flex-basis:min(86%,max(228px,calc((96dvh - var(--over))*16/9)))}
+  [data-frame=wide] .idea>:is(canvas,.ideaStrip,button){width:100%}
+}

@@ -1,17 +1,17 @@
 // Loaded only by the loopback pipeline server, in place of main.js.
-import {planarFrame} from './video-frame.js';
-import { state } from './state.js';
-import { THEMES, DEPTH_MODES } from './config.js';
-import {prepareDirector} from './director.js';
-import { audio, loadFile } from './audio.js';
-import { applySettings, validateSettings, currentPrefs, directorSchema } from './prefs.js';
-import { refreshArt } from './assets.js';
-import { buildSpokeColors, startRenderLoop, resetRenderState } from './render.js';
+import {planarFrame} from './export/video-frame.js';
+import { state } from './core/state.js';
+import { THEMES, DEPTH_MODES } from './core/config.js';
+import {prepareDirector} from './audio/director.js';
+import { audio, loadFile } from './audio/audio.js';
+import { applySettings, validateSettings, currentPrefs, directorSchema } from './core/prefs.js';
+import { refreshArt } from './render/assets.js';
+import { buildSpokeColors, startRenderLoop, resetRenderState } from './render/render.js';
 import { ingestLyricsText, lyr, estimateWordTimes, snapWordsToOnsets,
-  wordsFullyTimed, outOfOrderRows } from './lyrics.js';
-import { getOnsets } from './onsets.js';
-import { initRecorder, startRecording } from './recorder.js';
-import { beginOffline } from './offline.js';
+  wordsFullyTimed, outOfOrderRows } from './lyrics/lyrics.js';
+import { getOnsets } from './audio/onsets.js';
+import { initRecorder, startRecording } from './export/recorder.js';
+import { beginOffline } from './export/offline.js';
 
 const defaultPrefs=structuredClone(currentPrefs());
 function settings(patch,{replace=false}={}){

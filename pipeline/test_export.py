@@ -39,6 +39,33 @@ PLAY = """async()=>{
   return result;
 }"""
 
+# An AudioEncoder that describes its sound as Safari 26 does: the two bytes a file
+# needs are there, wrapped in a whole ES descriptor (WebKit bug 302253).
+SAFARI = """()=>{
+  const Native=AudioEncoder;
+  window.AudioEncoder=class extends Native{
+    constructor({output,error}){
+      super({error,output:(chunk,meta)=>{
+        const config=meta?.decoderConfig;
+        if(!config) return output(chunk,meta);
+        const plain=[...new Uint8Array(config.description)];
+        window.described=[...(window.described??[]),plain];
+        output(chunk,{...meta,decoderConfig:{...config,description:new Uint8Array([
+          3,128,128,128,32+plain.length,0,0,0, 4,128,128,128,18+plain.length,64,20,0,24,0,0,0,0,0,0,0,0,0,
+          5,128,128,128,plain.length,...plain, 6,128,128,128,1,2]).buffer}});
+      }});
+    }
+  };
+}"""
+
+# How loud the finished file is, decoded by the browser. Zero is silence.
+LOUDNESS = """async()=>{
+  const context=new OfflineAudioContext(2,48000,48000);
+  const sound=await context.decodeAudioData(await window.exported.arrayBuffer());
+  const data=sound.getChannelData(0);
+  return {channels:sound.numberOfChannels, seconds:sound.duration, peak:data.reduce((m,v)=>Math.max(m,Math.abs(v)),0)};
+}"""
+
 # planarFrame() and the worker against the plain conversion, on noise.
 PLANES = """async()=>{
   const {planarFrame,planarWorker,i420Frame}=await import('./js/video-frame.js');
@@ -136,6 +163,24 @@ class ExportTests(unittest.TestCase):
             for format, width, height in (('vertical', 1080, 1920), ('wide', 1920, 1080)):
                 with self.subTest(format):
                     self.check_file(page, format, width, height, 2)
+
+    def test_sound_from_safari(self):
+        with studio() as page:
+            load_sample(page, 2)
+
+            def sound():
+                result = page.evaluate(EXPORT, ['vertical', 1, False])
+                self.assertNotIn('error', result)
+                return page.evaluate(LOUDNESS), base64.b64decode(result['data'])
+
+            usual, _ = sound()
+            self.assertGreater(usual['peak'], .05)
+            page.evaluate(SAFARI)
+            heard, data = sound()
+            self.assertTrue(page.evaluate('window.described.length'), 'the encoder was the altered one')
+            self.assertEqual(heard['channels'], usual['channels'])
+            self.assertAlmostEqual(heard['peak'], usual['peak'], delta=.02)
+            self.assertEqual(data.count(bytes([3, 128, 128, 128])), 1, 'one descriptor, not one in another')
 
     def test_cancel(self):
         with studio() as page:

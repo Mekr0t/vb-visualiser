@@ -429,7 +429,8 @@ the value the app starts with. That is one undo step.
 |---|---|---|---|
 | Edge, Chrome (desktop) | yes | yes | MP4 or WebM |
 | Firefox | yes | no, it can't encode AAC | WebM |
-| Safari 26, iPhone, Android | not tested on real devices | needs WebCodecs with AAC | depends on the browser |
+| Safari on iPhone | yes | yes, its faulty sound description is repaired | not tested |
+| Safari on Mac, Android | not tested on real devices | needs WebCodecs with AAC | depends on the browser |
 
 Tested with Edge 159, Chromium 149 and Firefox 157 on Windows. Phone layouts
 are checked by emulation only. Held sideways, a phone shows the picture and the

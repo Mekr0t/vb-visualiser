@@ -5,6 +5,26 @@ import {planarWorker,i420Frame} from './video-frame.js';
 import {prepareDirector} from './director.js';
 import {W,H} from './format.js';
 
+// What the file has to say about its sound: a few bytes, AudioSpecificConfig. Safari
+// up to 27 hands them over wrapped in descriptors (WebKit bug 302253), and a file
+// with those in it plays without sound. Each is a tag, a length in groups of seven
+// bits, some fields, and then the next one.
+function soundConfig(description){
+  const bytes=ArrayBuffer.isView(description)
+    ? new Uint8Array(description.buffer,description.byteOffset,description.byteLength) : new Uint8Array(description);
+  const fields={3:3,4:13};
+  let at=0;
+  while(bytes[0]===3 && at<bytes.length){
+    const tag=bytes[at++];
+    let length=0, part;
+    do{ part=bytes[at++]; length=length<<7 | part&127; }while(part&128);
+    if(tag===5) return bytes.slice(at,at+length);
+    if(!(tag in fields)) break;
+    at+=fields[tag];
+  }
+  return bytes;
+}
+
 // The file as Blob parts, which a browser can keep outside the JS heap. The
 // muxer writes mostly in order, then fills in the index it left room for at the
 // front: a later write wins, and what was never written is zeros.
@@ -86,7 +106,11 @@ export async function makeMP4({from,to},fps,signal,progress){
       video:{codec:'avc',width,height},
       audio:{codec:'aac',sampleRate:rate,numberOfChannels:channels}});
     ve=new VideoEncoder({error,output:output(mux.addVideoChunk.bind(mux))});
-    ae=new AudioEncoder({error,output:output(mux.addAudioChunk.bind(mux))});
+    ae=new AudioEncoder({error,output:output((chunk,meta)=>{
+      const config=meta?.decoderConfig;
+      mux.addAudioChunk(chunk,config?.description
+        ? {...meta,decoderConfig:{...config,description:soundConfig(config.description)}} : meta);
+    })});
     ve.configure(video);
     ae.configure(audio);
     const stamp=i=>Math.round(i*1e6/fps);

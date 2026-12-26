@@ -993,6 +993,37 @@ class BrowserTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_recovers_from_an_old_module(self):
+        """A module left over from before an update stops the app: it fetches new ones, once."""
+        for broken, loads in ((1, 2), (99, 2)):
+            with self.subTest(broken=broken), server({'/': ROOT / 'index.html'}) as origin, sync_playwright() as pw:
+                browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
+                                             executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+                try:
+                    page = browser.new_page()
+                    page.route('https://**/*', lambda route: route.abort())
+                    asked, opened = [], []
+                    page.on('load', lambda: opened.append(1))
+
+                    def old(route):
+                        asked.append(1)
+                        if len(asked) <= broken:
+                            route.fulfill(content_type='text/javascript', body='export const gone=1;')
+                        else:
+                            route.continue_()
+                    page.route('**/js/utils.js', old)
+                    page.goto(origin + '/?demo=0')
+                    if broken == 1:
+                        page.wait_for_selector('#startPanel', timeout=15000)
+                        page.set_input_files('#fileInput', ROOT / 'demo/track.wav')
+                        page.wait_for_selector('#player.loaded')
+                    page.wait_for_timeout(2500)
+                    self.assertEqual(len(opened), loads, 'opened again once and no more')
+                    self.assertEqual(page.evaluate("sessionStorage.getItem('vb.refetched')"),
+                                     None if broken == 1 else '1')
+                finally:
+                    browser.close()
+
     def test_workspace_controls(self):
         with server({'/': ROOT / 'index.html'}) as origin, sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),

@@ -4,6 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VB Studio · Music video editor</title>
+<script>
+/* After an update the browser may still hold some files from before it, and then
+   the app doesn't start. Fetch them all anew and try again, once. */
+{
+  const key='vb.refetched';
+  let failed=false;
+  const heal=async()=>{
+    failed=true;
+    removeEventListener('error',heal);
+    try{ if(sessionStorage.getItem(key)) return; sessionStorage.setItem(key,'1'); }catch{ return; }
+    await new Promise(done=>document.readyState==='complete'?done():addEventListener('load',done,{once:true}));
+    const own=performance.getEntriesByType('resource').map(e=>e.name).filter(url=>/^\/.*\.(js|css)$/.test(url.replace(location.origin,'')));
+    await Promise.allSettled(own.map(url=>fetch(url,{cache:'reload'})));
+    location.reload();
+  };
+  addEventListener('error',heal);
+  addEventListener('load',()=>{
+    removeEventListener('error',heal);
+    if(!failed) try{ sessionStorage.removeItem(key); }catch{}     // ready for the next update
+  },{once:true});
+}
+</script>
 
 <!-- Link preview. og:image has to be an ABSOLUTE url — most scrapers won't
      resolve a relative one — so it names the deployed origin. Change both it

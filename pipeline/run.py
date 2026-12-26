@@ -20,7 +20,7 @@ from .excerpt import find_excerpts, parse_lrc
 from .media import decode, analyse, moments, encode, mux_offline, check_video, extract_frames
 
 ROOT = Path(__file__).resolve().parents[1]
-FONTS = Path(__file__).resolve().parent / 'fonts'
+FONTS = ROOT / 'assets' / 'fonts'
 
 
 def write_json(path, value):
@@ -38,7 +38,7 @@ def automation_page():
     """Use automation.js and the local server's dedicated font route."""
     page = (ROOT / 'index.html').read_text(encoding='utf-8').replace(
         'src="js/main.js"', 'src="js/automation.js"')
-    return page.replace('href="pipeline/fonts/fonts.css"', 'href="fonts/fonts.css"')
+    return page.replace('href="assets/fonts/fonts.css"', 'href="fonts/fonts.css"')
 
 
 @contextmanager

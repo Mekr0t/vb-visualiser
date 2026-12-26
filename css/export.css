@@ -1,0 +1,101 @@
+/* Also the lyric extras that share this part of the panel. */
+/* Lyrics extras */
+#lyrStatus{min-height:14px}
+#lyrStatus.warn{color:var(--accent)}
+#lrcPasteArea{
+  width:100%;
+  min-height:110px;
+  resize:vertical;
+  background:var(--panel-2);
+  border:1px solid var(--line);
+  border-radius:8px;
+  color:var(--text);
+  font-family:ui-monospace,Consolas,monospace;
+  font-size:12px;
+  padding:9px 10px;
+}
+#lrcPasteArea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+#exportDialog{margin:auto;padding:24px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--text)}
+#exportDialog::backdrop{background:#0009}
+#exportDialog progress{display:block;width:min(280px,70vw);margin:18px 0 8px;accent-color:var(--accent)}
+#exportTime{min-height:1.45em;margin-bottom:14px;font-variant-numeric:tabular-nums}
+#mp4Btn,#recBtn{
+  width:100%;
+  background:var(--accent);
+  border:none;border-radius:10px;
+  color:var(--accent-ink);font:inherit;font-size:14px;font-weight:700;
+  min-height:46px;
+  padding:0;cursor:pointer;
+  transition:filter .15s,transform .1s,background .15s;
+}
+#recBtn{background:var(--panel-2);color:var(--text)}
+#mp4Btn:hover,#recBtn:hover{filter:brightness(1.08)}
+#recBtn:active{transform:scale(.98)}
+#recBtn:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+#recBtn:disabled{background:var(--panel-2);color:var(--dim);cursor:not-allowed;filter:none}
+#recBtn.recording{
+  background:#E5484D;color:#fff;
+  animation:recPulse 1.6s ease-in-out infinite;
+}
+@keyframes recPulse{
+  0%,100%{box-shadow:0 0 0 0 rgba(229,72,77,.45)}
+  50%    {box-shadow:0 0 0 7px rgba(229,72,77,0)}
+}
+@media (prefers-reduced-motion:reduce){
+  #recBtn.recording{animation:none}
+}
+#recStatus{min-height:14px}
+#recStatus.warn{color:var(--accent)}
+.pickRow{display:flex;flex-direction:column;gap:5px}
+.pickRow>span{font-size:11px;color:var(--dim)}
+.pickRow .seg button{min-width:0;min-height:34px;font-size:12px}
+.seg button:disabled{opacity:.44;cursor:default}
+.seg button:disabled:hover{color:var(--dim)}
+#bestSeg button.busy{animation:finding .9s ease-in-out infinite alternate;background:#ffffff1f;color:var(--text)}
+@keyframes finding{to{opacity:.4}}
+
+/* In / out points */
+/* Several files at once */
+#multiRows[hidden],#exportFiles[hidden]{display:none}
+#multiRows{display:flex;flex-direction:column;gap:9px}
+.mx-row{display:flex;flex-direction:column;gap:4px}
+.mx-row label{font-size:11px;color:var(--dim)}
+.mx-row label b{color:var(--text);margin-right:3px}
+.mx-row select{
+  width:100%;min-width:0;
+  background:var(--panel-2);
+  border:1px solid var(--line);
+  border-radius:8px;
+  color:var(--text);
+  font:inherit;font-size:13px;
+  padding:7px 8px;cursor:pointer;
+}
+.mx-row select:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-color:transparent}
+.mx-row .hint{font-variant-numeric:tabular-nums}
+#exportFiles{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:12px}
+#exportFiles li{display:flex;align-items:baseline;gap:8px}
+#exportFiles a{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--accent)}
+#exportFiles a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#exportFiles span{color:var(--dim);white-space:nowrap}
+
+#recRangeRow[hidden]{display:none}
+#recRangeRow{display:flex;flex-direction:column;gap:6px}
+.rr-row{display:flex;align-items:center;gap:6px}
+.rr-row label{font-size:11px;color:var(--dim);width:34px;flex-shrink:0}
+.rr-row input[type=text]{
+  flex:1;min-width:0;
+  background:var(--panel-2);
+  border:1px solid var(--line);
+  border-radius:8px;
+  color:var(--text);
+  font:inherit;font-size:13px;
+  font-variant-numeric:tabular-nums;
+  padding:7px 9px;
+}
+.rr-row input[type=text]:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-color:transparent}
+.rr-row .rr-set{width:auto;flex-shrink:0;padding:0 10px;min-height:32px;font-size:11.5px}
+.hint{font-size:11.5px;color:var(--dim);line-height:1.45}
+
+footer{margin-top:auto;font-size:11px;color:var(--dim);line-height:1.6;padding-top:6px;border-top:1px solid var(--line)}
+footer b{color:var(--text);font-weight:500}

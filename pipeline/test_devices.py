@@ -2,7 +2,7 @@
 import unittest
 from contextlib import contextmanager
 
-from .test_browser import load_sample, studio
+from .test_browser import ROOT, load_sample, studio
 
 NO_AAC = 'AudioEncoder.isConfigSupported=async config=>({supported:false,config})'
 BROKEN_AAC = "AudioEncoder.isConfigSupported=()=>Promise.reject(new TypeError('no'))"
@@ -52,6 +52,27 @@ def touch(page, width, height):
 class DeviceTests(unittest.TestCase):
     def opened(self, page):
         return page.evaluate("document.querySelector('#otherWays').open")
+
+    def test_iphone_can_pick_every_file(self):
+        """Its Safari greys out songs when asked for audio, so it isn't asked."""
+        agents = {'iPhone': ('Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1', 5, None),
+                  'iPad': ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15', 5, None),
+                  'Mac': ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15', 0, 'audio/*')}
+        with studio() as page:
+            for name, (agent, touch, accept) in agents.items():
+                with self.subTest(name):
+                    page.add_init_script(f"""Object.defineProperty(navigator,'userAgent',{{configurable:true,get:()=>{agent!r}}});
+                        Object.defineProperty(navigator,'maxTouchPoints',{{configurable:true,get:()=>{touch}}});""")
+                    page.reload()
+                    page.wait_for_selector('#startPanel')
+                    got = page.evaluate("['fileInput','lrcInput','projectFile'].map(id=>document.getElementById(id).getAttribute('accept'))")
+                    self.assertEqual(got, [None] * 3 if accept is None else ['audio/*', '.lrc,.txt,text/plain', '.vbproject'])
+                    self.assertEqual(page.get_attribute('#bgInput', 'accept'), 'image/*')
+                    # Anything can be picked now: the wrong thing is named, a song loads.
+                    page.set_input_files('#fileInput', files=[{'name': 'notes.pdf', 'mimeType': 'application/pdf', 'buffer': b'%PDF'}])
+                    self.assertIn("isn't an audio file", page.text_content('#status'))
+                    page.set_input_files('#fileInput', ROOT / 'demo/track.wav')
+                    page.wait_for_selector('#player.loaded')
 
     def test_no_aac(self):
         for script in (NO_AAC, BROKEN_AAC):

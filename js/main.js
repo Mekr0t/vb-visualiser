@@ -49,6 +49,12 @@ let timeline, gallery, tiles, activeTool='style', estimating=false;
 
 /* ---------------- file picking ---------------- */
 const dz=$('dropzone'), fi=$('fileInput');
+/* Safari on iPhone and iPad reads audio/* as video/* (WebKit bug 242110) and
+   greys out types it doesn't know, .lrc and .vbproject among them. There every
+   file can be picked, and whoever takes it says what is wrong with it. An iPad
+   passes for a Mac, but no Mac has a touch screen. */
+if(/iP(hone|ad|od)/.test(navigator.userAgent) || /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints>1)
+  for(const id of ['fileInput','lrcInput','projectFile']) $(id).removeAttribute('accept');
 
 // The LRCLIB lookup needs the duration *and* the final title/artist, which
 // arrive from two independent async sources. Waiting on both beats guessing a

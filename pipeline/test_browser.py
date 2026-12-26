@@ -1717,6 +1717,7 @@ class BrowserTests(unittest.TestCase):
                 page.click('#recBtn')
                 page.wait_for_selector('#recBtn.recording')
                 yield
+                page.wait_for_timeout(1000)     # a take stopped before its first frame saves nothing
                 with page.expect_download():
                     page.click('#recBtn')
                 page.wait_for_function("document.querySelector('#recStatus').textContent.startsWith('Saved')")
@@ -2424,6 +2425,7 @@ class BrowserTests(unittest.TestCase):
             page.evaluate("async()=>(await import('./js/recorder.js')).startRecording(30)")
             page.wait_for_selector('#recBtn.recording')
             self.assertTrue(page.is_visible('#recBtn'))
+            page.wait_for_timeout(1000)
             with page.expect_download():
                 page.click('#recBtn')
 

@@ -19,7 +19,7 @@ import {propose} from '../edit/arrange.js';
 import {songLines} from './sections.js';
 import {photoBrief} from './focus.js';
 import {photoDirected} from '../render/photo-cuts.js';
-import {prepareRoute} from '../edit/route.js';
+import {prepareTake} from '../edit/prepare.js';
 import {fitCanvas} from '../core/format.js';
 
 // How often a look repeats shows in the scene strip.
@@ -65,8 +65,8 @@ export function initIdeas({ready,apply}){
   async function build(file){
     const plan=await prepareDirector(file);
     await prepareStructure(file);
-    // The camera's path, or the pictures would stand still at first.
-    if(photoDirected() && !state.photoPath) await prepareRoute(file);
+    // The camera's path as well, or the pictures would stand still at first.
+    await prepareTake();
     for(;;){
       const seen=version, lines=songLines();
       const structure=await prepareStructure(file,lines);

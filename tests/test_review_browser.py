@@ -40,6 +40,13 @@ class PreviewBrowserTests(unittest.TestCase):
                     actual = page.evaluate('t => pipeline.preview(t,0.2)', target)
                     self.assertLess(abs(actual-target), 0.2)
                     self.assertTrue(page.evaluate("async()=> (await import('./js/audio/audio.js')).audio.paused"))
+                # Nothing but the preview itself has the song analysed here.
+                planned = "async()=>{const {planFor}=await import('./js/audio/director.js'); " \
+                    "return !!planFor((await import('./js/core/state.js')).state.audioFile)}"
+                self.assertFalse(page.evaluate(planned))
+                page.evaluate("pipeline.settings({director:true},{replace:true})")
+                page.evaluate('pipeline.preview(.4,.2)')
+                self.assertTrue(page.evaluate(planned), 'the camera of the Director is in the picture')
                 self.assertTrue(page.evaluate('''async () => {
                     try{ await pipeline.preview(Infinity); return false; }catch(_){ return true; }
                 }'''))

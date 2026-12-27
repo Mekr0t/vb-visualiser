@@ -10,6 +10,7 @@ import {LYRIC_FONTS,reduceMotion} from '../core/config.js';
 import {clock} from '../core/clock.js';
 import {isExporting} from '../export/recorder.js';
 import {sampleDisplay} from '../render/preview.js';
+import {idle} from '../core/utils.js';
 
 const INTENT=80, FRAME=1000/30, FONT_WAIT=1500;
 
@@ -95,7 +96,6 @@ export function fontsFor(style){
 
 const stills=new Map(), queue=new Set();
 let pumping=false;
-const idle=fn=>window.requestIdleCallback ? requestIdleCallback(fn,{timeout:120}) : setTimeout(fn,30);
 function enqueue(canvas){
   queue.add(canvas);
   if(pumping) return;

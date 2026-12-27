@@ -7,6 +7,7 @@
 */
 import {state} from '../core/state.js';
 import {clock} from '../core/clock.js';
+import {holding} from '../core/take.js';
 import {audio} from '../audio/audio.js';
 import {prepareStructure} from '../audio/structure.js';
 import {prepareDirector} from '../audio/director.js';
@@ -20,9 +21,9 @@ let poor=null;                  // the path to make again: once there are lyrics
 // While there is a proper path, another one is made without a word.
 export const analysing=()=>!!pending && pending.file===state.audioFile &&
   (!state.photoPath || !!state.photoPath.even);
-// Whether anything drawn goes by the path. Exports and recordings wait for it then.
+// Whether the project should have a path. When one is drawn by, see needs() in prepare.js.
 export const wantsRoute=()=>state.photoMove || state.photoMode!=='off';
-const rendering=()=>isExporting() || clock.offline;
+const rendering=()=>isExporting() || clock.offline || holding();
 
 // Resolves once state.photoPath has been dealt with. `vb:route` tells of both ends.
 export function prepareRoute(file){

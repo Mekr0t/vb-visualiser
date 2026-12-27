@@ -1,3 +1,5 @@
+import {whenFree} from '../core/take.js';
+
 // Analyse the whole track once, then evaluate the camera by media time.
 // Seeking and rendering a section don't need to replay earlier camera moves.
 const hz=8;
@@ -111,6 +113,7 @@ export function releaseTrack(file){
   if(decoded.file===file) decoded={};
 }
 
+// A take goes on with the plan it began with, or with none: a new one waits.
 let source, pending, plan;
 export function nearestHit(file,time,min,max){
   if(!plan || file!==source) return null;
@@ -127,7 +130,7 @@ export function prepareDirector(file){
   plan=null;
   pending=(async()=>{
     const result=analyse(await decodeTrack(file));
-    if(file===source) plan=result;
+    whenFree(()=>{ if(file===source) plan=result; });
     return result;
   })();
   // A failure must not be remembered: the next call tries again.

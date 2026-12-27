@@ -5,7 +5,8 @@ import {planarFrame} from './video-frame.js';
 import {prepareStructure} from '../audio/structure.js';
 import {prepareDirector} from '../audio/director.js';
 import {songLines} from '../ui/sections.js';
-import {prepareRoute,wantsRoute} from '../edit/route.js';
+import {prepareTake,shortfall} from '../edit/prepare.js';
+import {hold} from '../core/take.js';
 import {pickHighlight} from '../audio/highlight.js';
 import {FORMATS} from '../core/format.js';
 import {OUTPUTS,planBatch,runBatch,exportTime} from './batch.js';
@@ -54,6 +55,7 @@ let capture=null;
 let forget=()=>{};     // drops a Best part still being looked for; see initRecorder
 let release=()=>{};    // lets go of the files of the last export of several
 let unroll=null;       // calls off a take that has not begun to roll, saying why
+let letGo=()=>{};      // ends the hold on what the take is made of, see core/take.js
 
 function liveVideo(canvas,fps){
   if(!globalThis.MediaStreamTrackGenerator || !globalThis.VideoFrame){
@@ -132,6 +134,8 @@ function extFor(mime){ return mime.includes('mp4')?'mp4':'webm'; }
 
 const fileBase=()=>($('projectName').value.trim() || `${(state.artist&&state.artist!=='Unknown artist')?state.artist+' - ':''}${state.title||'visualizer'}`)
   .replace(/[\\/:*?"<>|]/g,'_');
+// To go after what was saved.
+const noted=()=>{ const text=shortfall(); return text && '. '+text; };
 const megabytes=blob=>`${(blob.size/1048576).toFixed(1)} MB`;
 
 function save(blob,mime,name=`${fileBase()}.${extFor(mime)}`){
@@ -156,6 +160,7 @@ function tick(){
 // The take is over before anyone is told, so undo and the format come back.
 function cleanup(){
   rec=null; unroll=null;
+  letGo();
   capture?.stop(); capture=null;
   clearInterval(ticker); ticker=null;
   $('recBtn').classList.remove('recording');
@@ -199,11 +204,17 @@ export function startRecording(fps){
 
   forget();
   release();
+  const file=state.audioFile, was=audio.currentTime;
+  // A take that came to nothing leaves the song where it was.
+  const back=()=>{ if(file===state.audioFile && audio.currentTime!==was) audio.currentTime=was; };
+  let lacking='';
   chunks=[]; warned=false;
   rec.ondataavailable=e=>{ if(e.data && e.data.size) chunks.push(e.data); };
   rec.onerror=e=>{
     recStatus('Recording failed — '+((e.error&&e.error.name)||'unknown error'),true);
     cleanup();
+    audio.pause();
+    back();
   };
   rec.onstop=()=>{
     cleanup();
@@ -211,7 +222,7 @@ export function startRecording(fps){
     chunks=[];
     if(!blob.size){ recStatus('Nothing was captured',true); return; }
     save(blob,mime);
-    recStatus(`Saved ${extFor(mime).toUpperCase()} · ${(blob.size/1048576).toFixed(1)} MB`);
+    recStatus(`Saved ${extFor(mime).toUpperCase()} · ${megabytes(blob)}`+lacking,!!lacking);
   };
 
   // Roll from the in point (the top of the track unless a range is set) —
@@ -223,8 +234,10 @@ export function startRecording(fps){
     unroll=null;                       // rolling: from here a stop saves
     // The editor's slow-motion aid must never leak into an export.
     audio.playbackRate=1;
+    letGo=hold('recording');
+    lacking=noted();
     try{rec.start(1000);}
-    catch(error){cleanup();recStatus(error.message,true);return;}
+    catch(error){cleanup();back();recStatus(error.message,true);return;}
     startedAt=performance.now();
     audio.play().catch(()=>{if(isRecording()) stopRecording();});
     $('recBtn').classList.add('recording');
@@ -234,10 +247,13 @@ export function startRecording(fps){
     tick();
   };
   audio.pause();
+  const waiting=new AbortController();
   unroll=why=>{
+    waiting.abort();
     audio.removeEventListener('seeked',begin);
     document.removeEventListener('visibilitychange',roll);
     cleanup();
+    back();
     recStatus(why,true);
   };
   $('otherWays').open=true;            // the way to stop it stays in sight
@@ -250,11 +266,10 @@ export function startRecording(fps){
     audio.addEventListener('seeked',begin,{once:true});
     audio.currentTime=win.from;
   };
-  // Not before the camera has its path, or the video would start standing still.
-  if(!wantsRoute() || state.photoPath) return roll();
-  const take=rec;
-  recStatus('Analysing the song…');
-  prepareRoute(state.audioFile).then(()=>{ if(rec===take) roll(); });
+  // Not before everything it goes by is there, or the video would start standing still.
+  const take=rec, ready=prepareTake({signal:waiting.signal,say:recStatus});
+  if(!ready) return roll();
+  ready.then(()=>{ if(rec===take) roll(); },error=>{ if(rec===take) unroll?.(error.message); });
 }
 
 // `changed` saves a range that was set without an event of its own.
@@ -382,13 +397,19 @@ export function initRecorder({changed=()=>{}}={}){
       time.textContent=exportTime(v,first?(now-first.at)/1000:0,first?.v);
     };
     dialog.showModal();
+    let letGo=()=>{};
     try{
+      // Once for all the files, which are then made of the same.
+      await prepareTake({signal,say:text=>{ heading.textContent=text; }});
+      letGo=hold('export');
+      const lacking=noted();
+      if(heading.textContent!=='Rendering MP4') heading.textContent='Rendering MP4';
       const {makeMP4}=await import('./mp4.js');
       const render=(span,progress)=>makeMP4(span,fps,signal,progress);
       if(!multi){
         const blob=await render(range,progress);
         save(blob,'video/mp4');
-        recStatus(`Saved MP4 · ${megabytes(blob)}`);
+        recStatus(`Saved MP4 · ${megabytes(blob)}`+lacking,!!lacking);
       }else{
         // Not imported above: render.js imports this module.
         const {withFormat}=await import('../render/render.js');
@@ -405,10 +426,10 @@ export function initRecorder({changed=()=>{}}={}){
           }});
         const report=[
           cancelled && 'Export cancelled.',
-          saved.length && `Saved ${saved.map(j=>j.label).join(' and ')}.`,
+          saved.length && `Saved ${saved.map(j=>j.label).join(' and ')}${lacking||'.'}`,
           ...failed.map(({job,error})=>`${job.label} failed: ${error.message}`)
         ].filter(Boolean).join(' ');
-        recStatus(report||'Export cancelled',cancelled||failed.length>0);
+        recStatus(report||'Export cancelled',cancelled||failed.length>0||!!lacking);
       }
     }catch(error){
       if(!signal.aborted) $('otherWays').open=true;     // where that recording is
@@ -416,6 +437,7 @@ export function initRecorder({changed=()=>{}}={}){
     }finally{
       audio.removeEventListener('emptied',stop);
       dialog.close();
+      letGo();
     }
   });
 

@@ -1,5 +1,6 @@
 import { state } from '../core/state.js';
 import { audio } from '../audio/audio.js';
+import { whenFree } from '../core/take.js';
 
 /*
   Video background.
@@ -30,7 +31,23 @@ export function onVideoStatus(fn){ statusFn = fn; }
 // True once there's a decoded frame to draw. Anything earlier would paint a
 // blank rectangle over whatever background was already working.
 export function videoReady(){
-  return !!(state.videoBg && video.readyState >= 2 && video.videoWidth > 0);
+  return !!(state.videoBg && state.videoShown && video.readyState >= 2 && video.videoWidth > 0);
+}
+
+// Tells whoever goes by state.videoShown, see photoShown() in photo-cuts.js.
+function shows(on){
+  state.videoShown = on;
+  document.dispatchEvent(new Event('vb:video'));
+}
+
+/* For an export or a recording about to begin: null, or a promise of the clip
+   that is on its way being there or not coming. A phone may load none until it is
+   played, so the wait has an end. */
+let arriving = null, arrived = () => {};
+export const videoLoading = ()=>loading && (state.videoBg || arriving.asked) ? arriving.done : null;
+function expect(asked){
+  arrived();
+  arriving = {asked, done:new Promise(resolve=>{ arrived=resolve; setTimeout(resolve,8000); })};
 }
 
 // `take` runs once there is a frame to show; `quiet` leaves the status alone.
@@ -38,12 +55,20 @@ export function loadVideo(file, take, quiet){
   if(!file) return;
   if(loading) URL.revokeObjectURL(loading);      // superseded before it loaded
   const next = loading = URL.createObjectURL(file);
+  expect(!!take);
+  shows(false);
 
   video.onloadeddata = () => {
     if(url) URL.revokeObjectURL(url);
     url = next;
     loading = null;
-    if(take) take();
+    // Too late for a take that didn't wait any longer: it goes on without.
+    whenFree(()=>{
+      if(url!==next || loading) return;
+      shows(true);
+      take?.();
+    },{asked:!!take});
+    arrived();
     video.playbackRate = state.vidRate;
     syncToAudio();
     if(!quiet) statusFn(`${video.videoWidth}×${video.videoHeight} · ${fmt(video.duration)}`);
@@ -51,6 +76,7 @@ export function loadVideo(file, take, quiet){
   video.onerror = () => {
     URL.revokeObjectURL(next);
     if(loading === next) loading = null;
+    arrived();
     statusFn(`Couldn't decode "${file.name}" — try MP4 (H.264) or WebM`, true);
     // The element has lost the video it showed before.
     if(video.sourceFile && video.sourceFile !== file) loadVideo(video.sourceFile, null, true);
@@ -77,6 +103,8 @@ function clearVideo(){
   video.sourceFile=null;
   video.onloadeddata = video.onerror = null;
   if(loading){ URL.revokeObjectURL(loading); loading = null; }
+  arrived();
+  shows(false);
   video.pause();
   video.removeAttribute('src');
   video.load();

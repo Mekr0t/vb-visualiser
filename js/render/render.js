@@ -1,6 +1,6 @@
-import {transitionAt,composite,smooth} from './transitions.js';
+import {transitionAt,composite,smooth,lendBuffer} from './transitions.js';
 import {poseAt,cameraRoom,cameraRect,pulseAt,pulseRect,STILL} from './camera.js';
-import {photoDirected,photoOnly,photoCut,photoCueAt,resolvePhoto,drawSweep,defocus} from './photo-cuts.js';
+import {photoShown,photoDirected,photoOnly,photoCut,photoCueAt,resolvePhoto,drawSweep,defocus} from './photo-cuts.js';
 import {depthCue,depthPass} from './depth-type.js';
 import {ART_MODES} from '../core/config.js';
 import {W,H,G,OW,OH,OVERSCAN,FORMATS,setFrame,inFrame,placeKey,shadeKey} from '../core/format.js';
@@ -13,7 +13,7 @@ import { optics } from './optics.js';
 import {depthScene} from './depth.js';
 import { currentShot, depthMotion } from '../audio/director.js';
 import { $, hexToRgb, mixHex, withAlpha, rr, ellip, wrapFit, wrapReadable, inkReach, squeeze, fmtTime, easeOut, clamp, drawImageFramed } from '../core/utils.js';
-import { coverFrame, vidFrame, fitted, cameraLayers } from './assets.js';
+import { coverFrame, vidFrame, fitted, cameraLayers, lendLayers } from './assets.js';
 import { video, videoReady } from './videobg.js';
 import { audio, graph } from '../audio/audio.js';
 import { isRecording, isExporting } from '../export/recorder.js';
@@ -66,17 +66,22 @@ export function applyFormat(){
 }
 /* Runs the async `work` (makeMP4, say) with the stage in another format, and
    puts it back however that ends. state.format is left alone, so neither undo
-   nor the autosave nor the previews see any of it. */
+   nor the autosave nor the previews see any of it. Canvases made for a format
+   that isn't the project's go when it does. */
 export async function withFormat(name,work){
   if(!Object.hasOwn(FORMATS,name)) throw Error('Unknown format: '+name);
   if(borrowed || clock.offline || isRecording()) throw Error('The renderer is busy');
   borrowed=name;
+  const own=name===state.format, letGo=own ? [] : [lendLayers(name),lendBuffer(name)];
+  const had=own || typeLayers[name];
   try{
     fitStage();
     return await work();
   }finally{
     borrowed=null;
     fitStage();
+    letGo.forEach(run=>run());
+    if(!had) delete typeLayers[name];
   }
 }
 
@@ -1418,27 +1423,34 @@ export function photoNow(cuts,time,base=state){
   return photoCueAt(cuts,time,base,{mode:state.photoMode,path:state.photoPath});
 }
 const travelling=()=>state.photoMove && state.photoPath && state.photoAmount>0;
+// How far the camera moves. A still has no moment of the song to stand at, unless
+// it is of a certain cut.
+const movement=cue=>travelling() && (!view?.still || cue?.time!==undefined) ? state.photoAmount : 0;
 // Everything it comes to: {kind,out} from what the cut asks for and the photo allows.
-function photoKind(cue,frame,still){
-  const amount=travelling() && !still?state.photoAmount:0;
+function photoKind(cue,frame){
+  const amount=movement(cue);
   const {size,out}=pulseAt(frame,amount,amount?poseAt(state.photoPath,cue.time):STILL);
   return {kind:resolvePhoto(cue,size),out,size};
 }
-/* What the photo does at cut `i`, for the panel: {kind,size,strong}. Null while
-   no photo is animated. */
+/* What the photo does at cut `i`, for the panel and its pictures: {kind,out,size,
+   strong} and `force` 0..1, less in a short window. With `time` and `share` a still
+   shows it from where the camera is then. Null while no photo is animated. */
 export function photoChoice(cuts,i,kind=cuts[i].photo){
   if(!photoDirected()) return null;
   return inFrame(state.format,()=>{
     const cue=photoCut(cuts,i,state,{mode:state.photoMode,path:state.photoPath});
-    return {...photoKind({...cue,kind},cameraLayers(state.customBgCanvas).room),strong:cue.strong};
+    return {...photoKind({...cue,kind},cameraLayers(state.customBgCanvas).room),strong:cue.strong,
+      time:cue.time,share:beatShare(cuts,state.fxZoom,cue.time),
+      force:photoCueAt(cuts,cue.time,state,{mode:state.photoMode,path:state.photoPath})?.k??0};
   });
 }
 // The photo between the still fill and the still fade: the camera's, a transition's or both.
 function drawPhoto(cue,share=0){
-  const {fill,copy,soft,part,room}=cameraLayers(state.customBgCanvas), still=!!view?.still;
-  const amount=travelling() && !still?state.photoAmount:0;
-  const pose=amount?poseAt(state.photoPath,mediaTime()):STILL;
-  const {kind,out}=cue?photoKind(cue,room,still):{};
+  const {fill,copy,soft,warm,part,room}=cameraLayers(state.customBgCanvas), amount=movement(cue);
+  const pose=amount?poseAt(state.photoPath,view?.still?cue.time:mediaTime()):STILL;
+  const {kind,out}=cue?photoKind(cue,room):{};
+  // The first focus pull would hold up its own first frame.
+  if(!clock.offline && photoDirected()) warm();
   ctx.drawImage(fill,OX,OY,OW,OH);
   const at=kind==='pulse' ? pulseRect(part,room,amount,pose,share,cue.k,out)
     : cameraRect(part,cameraRoom(room,amount),pose,share);
@@ -1570,6 +1582,14 @@ function advance(now){
            : lastFrame ? clamp((now-lastFrame)/(1000/60), 0, 4) : 1;
   lastFrame = now;
 }
+/* Where a shake has the picture, -1..1 each way. Over an animated photo it goes by
+   the track time, so that every way of drawing a moment puts the photo in the same
+   place, however many frames came before. */
+function jolt(steady){
+  if(!steady) return [rand()*2-1,rand()*2-1];
+  const i=Math.floor(mediaTime()*60+1e-6);
+  return [i*78.233,i*37.719+5.1].map(x=>Math.abs(Math.sin(x)*43758.5453)%1*2-1);
+}
 function spin(){
   if(!mediaPaused() || !state.hasTrack)
     dyn.rotA += (reduceMotion?0.0006:(0.0018+dyn.pulse*0.012))*dyn.step;
@@ -1607,12 +1627,14 @@ function drawFrame(now,move){
     if(state.particles && fx) stepParticles(); else clearParticles();
   }
 
+  // The photo has a camera or transitions of its own, which is how it is drawn then.
+  const alive=photoShown() && fx && !reduceMotion && (travelling() || photoDirected());
+
   // screen shake offset (drawn area is expanded so edges never show)
   let dx=0, dy=0;
   if(dyn.shakeAmp>0.01){
     const shakePx=32*(state.shakeIntensity/50)*G.shake; // 50% slider = 2x original baseline
-    dx=(rand()*2-1)*dyn.shakeAmp*shakePx;
-    dy=(rand()*2-1)*dyn.shakeAmp*shakePx;
+    [dx,dy]=jolt(alive && !view?.still).map(v=>v*dyn.shakeAmp*shakePx);
     dyn.shakeAmp*=Math.pow(0.86,dyn.step);
   }else{
     dyn.shakeAmp=0;
@@ -1650,10 +1672,10 @@ function drawFrame(now,move){
     drawImageFramed(ctx,video,OX,OY,OW,OH,vidFrame());
     ctx.fillStyle=footerFade();
     ctx.fillRect(OX,H*0.6,OW,H*0.4+OVERSCAN);
-  }else if(photo && fx && !reduceMotion && (view?.still ? view.photo : travelling() || photoDirected())){
+  }else if(photo && (view?.still ? view.photo && fx && !reduceMotion : alive)){
     // An animated photo that stands still is drawn this way as well, or it would
     // change a little wherever a transition starts.
-    drawPhoto(view ? view.photo : stagePhoto, view ? view.share : stageShare);
+    drawPhoto(view ? view.photo : stagePhoto, view ? view.share??view.photo?.share : stageShare);
   }else if(photo){
     ctx.drawImage(fitted(state.customBgCanvas),OX,OY,OW,OH);
   }else if(state.artBg && state.artBgCanvas){

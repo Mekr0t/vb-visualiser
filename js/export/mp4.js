@@ -1,8 +1,7 @@
 import {Muxer,StreamTarget} from '../vendor/mp4-muxer.js';
 import {beginOffline} from './offline.js';
-import {state} from '../core/state.js';
 import {planarWorker,i420Frame} from './video-frame.js';
-import {prepareDirector} from '../audio/director.js';
+import {leadIn} from '../edit/prepare.js';
 import {W,H} from '../core/format.js';
 
 // What the file has to say about its sound: a few bytes, AudioSpecificConfig. Safari
@@ -81,9 +80,8 @@ export async function makeMP4({from,to},fps,signal,progress){
   const video=videoConfig(fps,width,height);
   if(!(await VideoEncoder.isConfigSupported(video)).supported)
     throw Error('H.264 unavailable at this frame rate.');
-  if(state.director) await prepareDirector(state.audioFile);
   signal.throwIfAborted();
-  const take=await beginOffline({from,fps,warmup:state.mode==='wave'?9:1,signal});
+  const take=await beginOffline({from,fps,warmup:leadIn(),signal});
   let ve,ae,worker,failure,wake;
   try{
     const source=take.audioBuffer;

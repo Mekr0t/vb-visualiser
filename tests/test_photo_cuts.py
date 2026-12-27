@@ -211,7 +211,7 @@ class PhotoCutTests(unittest.TestCase):
               return !!state.photoPath?.parts;
             }"""))
 
-            # A video covers the photo, as ever.
+            # A video covers the photo, and with it the visualiser is back.
             clip = bytes(page.evaluate(CLIP, '#205030'))
             page.set_input_files('#vidInput', {'name': 'clip.mp4', 'mimeType': 'video/mp4', 'buffer': clip})
             page.wait_for_selector('#showPhoto')
@@ -226,6 +226,7 @@ class PhotoCutTests(unittest.TestCase):
               return [T.differs('none','sweep'),T.differs('none','pulse')];
             }""")
             self.assertLess(max(covered), .1)
+            self.assertIn('video background is on top', page.inner_text('#photoModeHint'))
 
     def test_tiles(self):
         with scene('image') as page:

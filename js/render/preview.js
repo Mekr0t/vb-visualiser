@@ -113,7 +113,7 @@ function drawStill(canvas,style,time,format,crop,disp,move,song={at:42+time,leng
     random:mulberry32(Math.round(time*1000)+1)});
   // Trails are the only thing here with a past. Give them a short one.
   const poses=[7,6,5,4,3,2,1,0].map(i=>()=>pose(t-i/24));
-  renderView(canvas,style,{still:true,format:crop?'vertical':format,crop,disp,move,photo,poses,
+  renderView(canvas,style,{still:true,format:format??(crop?'vertical':undefined),crop,disp,move,photo,poses,
     spectrum:n=>spectrum(clock.media,n), wave:n=>wave(clock.media,n),
     history:waveHistory(t), song});
 }
@@ -128,8 +128,8 @@ function still(...args){
 
 // One frame of `style`, a patch of state keys, at loop time `time` in seconds.
 // `crop` is {x,y,w,h} in the coordinates of the vertical frame, and shows that
-// one whatever the project's format: a small picture of a style or a setting is
-// about its look. Without it the whole frame is drawn, in the project's `format`. `disp` null leaves the lyrics out.
+// one unless a `format` is given: a small picture of a style or a setting is
+// about its look, whatever the project's format. Without it the whole frame is drawn, in the project's `format`. `disp` null leaves the lyrics out.
 // `song` is what the song card shows, {at,length} in seconds.
 export function renderScene(canvas,style,{time=0,format,crop,disp=sampleDisplay(time),song}={}){
   if(clock.offline) return false;
@@ -148,11 +148,12 @@ export function renderTransition(canvas,kind,from,to,p,{time=0,format,crop,disp=
     resolved==='cut' ? null : {from,to,kind:resolved,p:eased,sign:1});
 }
 
-/* One frame of a transition of the background photo, `p` as above. `kind` is what
-   it comes to there: 'auto' is for photoChoice() to answer. */
-export function renderPhotoCut(canvas,kind,style,p,{time=0,format,crop,disp=null}={}){
+/* One frame of a transition of the background photo, `p` as above. `choice` is
+   what it comes to at a cut, from photoChoice(): the same way and as far as there. */
+export function renderPhotoCut(canvas,choice,style,p,{time=0,format,crop,disp=null}={}){
   if(clock.offline) return false;
-  const cue=!state.safe && !reduceMotion ? {kind,u:p,k:swell(p)} : null;
+  const {kind,force=1,time:at,share}=choice;
+  const cue=!state.safe && !reduceMotion ? {kind,time:at,share,u:p,k:force*swell(p)} : null;
   return still(canvas,style,time,format,crop,disp,null,undefined,cue);
 }
 
@@ -164,10 +165,11 @@ export function renderLive(canvas,style){
   if(clock.offline) return false;
   const cuts=trackCuts(state.audioFile), time=mediaTime(), scene=activeCut(cuts,time);
   const zoom=style.fxZoom??state.fxZoom;
-  const share=scene
-    ? beatShare(cuts.map(cut=>cut===scene?{...cut,style:{fxZoom:zoom}}:cut),state.fxZoom,time)
-    : beatShare(cuts,zoom,time);
-  renderView(canvas,style,{share,photo:photoNow(cuts,time)});
+  // As if the style were in its place already: its visualiser counts for what the
+  // photo may do at a cut.
+  const edited=cuts.map(cut=>cut===scene?{...cut,style:{...cutStyle(cut),...style,fxZoom:zoom}}:cut);
+  renderView(canvas,style,{share:beatShare(edited,scene?state.fxZoom:zoom,time),
+    photo:photoNow(edited,time,scene?state:{...state,...style})});
   return true;
 }
 

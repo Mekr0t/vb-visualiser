@@ -32,6 +32,8 @@ function cropFor(anim,style){
   return crop??{...BAND,y:BAND.y+(style.lyrPos-50)*7};
 }
 const FULL={x:0,y:330,w:1080,h:1200};
+// The photo's crop and the camera's room are the format's, so its tiles show that one.
+const PHOTO={vertical:FULL,wide:{x:474,y:0,w:972,h:1080}};
 const LOOP=1.8, HOLD=.35, MOVE=1.05;
 
 function element(tag,props={},...children){
@@ -131,8 +133,8 @@ export function initTiles({current,cut}){
   const bare={visualiser:false,particles:false,flash:false,shake:false,card:false,wm:false,bgDarkness:0,
     fxTrails:0,fxZoom:0,fxGlitch:0,fxVignette:0,fxGrain:0};
   const photos=tileGroup($('photoTransition'),'Photo transition',[180,200],(canvas,kind,time)=>
-    renderPhotoCut(canvas,choice(kind)?.kind??'none',{...pair()[1],...bare},
-      time===null?.5:clamp((time%LOOP-HOLD)/MOVE,0,1),{time:time??0,crop:FULL}),()=>pair()[1]);
+    renderPhotoCut(canvas,choice(kind)??{kind:'none'},{...pair()[1],...bare},
+      time===null?.5:clamp((time%LOOP-HOLD)/MOVE,0,1),{time:time??0,format:state.format,crop:PHOTO[state.format]}),()=>pair()[1]);
   $('cutSettings').append(photos.box);
   const note=element('p',{className:'hint',id:'transitionNote'});
   $('cutSettings').append(note);
@@ -167,7 +169,7 @@ export function initTiles({current,cut}){
   let animSeen='', moveSeen='', photoSeen='', photo=null, timer=0;
   function update(){
     const {prev,active,next}=sampleDisplay();
-    const world=JSON.stringify([prev,active,next,state.wm,state.artBg,state.customBg,state.safe,
+    const world=JSON.stringify([prev,active,next,state.wm,state.artBg,state.customBg,state.safe,photoOnly(),
       THEMES.auto.accents,THEMES.image.accents,
       state.focus,state.focusSize,state.textVertical,state.textWide,state.shadeVertical,state.shadeWide]);
     const style={...current(),lyrAnim:''};
@@ -177,7 +179,7 @@ export function initTiles({current,cut}){
       const moveNow=world+JSON.stringify(pair());
       if(moveNow!==moveSeen){ moveSeen=moveNow; moves.refresh(); }
       if(photoDirected()){
-        const photoNow=moveNow+state.format+photos.tiles.map(t=>choice(t.key).kind);
+        const photoNow=moveNow+state.format+JSON.stringify(photos.tiles.map(t=>choice(t.key)));
         // Any change of the photo or its crop makes a new background.
         if(photoNow!==photoSeen || photo!==state.customBgCanvas) photos.refresh();
         photoSeen=photoNow; photo=state.customBgCanvas;

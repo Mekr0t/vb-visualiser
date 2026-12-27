@@ -8,6 +8,7 @@ import {initCompare} from './ui/compare.js';
 import {initTimeline} from './ui/timeline.js';
 import { THEMES, MODES, LYRIC_FONTS, LYRIC_ANIMS, reduceMotion } from './core/config.js';
 import { state } from './core/state.js';
+import {free,whenFree} from './core/take.js';
 import { $, loadImageFile, fmtTime, isAudioFile, isVideoFile, appleTouch } from './core/utils.js';
 import { video, videoReady, loadVideo, restoreVideo, setVideoRate, initVideoBg, onVideoStatus } from './render/videobg.js';
 import { audio, graph, ensureAudioGraph, loadFile, setStatus, syncMetaInputs } from './audio/audio.js';
@@ -22,8 +23,9 @@ import { initEditor, openEditor, closeEditor, isEditorOpen, stampCursor, paintPl
 import { initRecorder, isExporting, stopRecording } from './export/recorder.js';
 import { buildSpokeColors, startRenderLoop, setIntroStyle, applyFormat } from './render/render.js';
 import {FORMATS} from './core/format.js';
-import {prepareDirector,currentShot} from './audio/director.js';
+import {prepareDirector,planFor,currentShot} from './audio/director.js';
 import {initHistory,edit,amendLyrics} from './edit/history.js';
+import {needs,shortfall} from './edit/prepare.js';
 import { loadPrefs, savePrefs, queueSavePrefs, clearPrefs } from './core/prefs.js';
 import { DEMO, demoBlocks, demoRefuse, initDemo, sampleTrack } from './ui/demo.js';
 import {readProject,initProjects,startProject,leaveProject,queueProject} from './projects/projects.js';
@@ -239,7 +241,18 @@ audio.addEventListener('ended',()=>setPlayIcon(false));
 
 const seek=$('seek'); let seeking=false;
 const energy=$('energy'), direction=$('direction');
+let unread=null;             // the song whose analysis failed
 function paintDirection(){
+  // An export or a recording tried again, and it worked.
+  if(unread && planFor(unread)) return void updateDirector();
+  const failed=unread && unread===state.audioFile;
+  direction.hidden=!state.director && !(failed && needs().plan);
+  if(failed){
+    // Safe mode and the like: nothing would have moved anyway.
+    const told=shortfall() || 'The song couldn’t be analysed.';
+    if(direction.textContent!==told) direction.textContent=told;
+    return;
+  }
   const scene=state.director && currentShot(state.audioFile,audio.currentTime);
   if(scene && !energy.hidden)
     direction.textContent=state.safe||reduceMotion?'Camera paused for reduced motion':scene.label+' · Markers show energy jumps';
@@ -247,6 +260,7 @@ function paintDirection(){
 async function updateDirector(){
   const file=state.audioFile;
   energy.hidden=true;
+  unread=null;
   direction.hidden=!state.director;
   direction.textContent=file?'Analysing track…':'Load a track for automatic camera moves';
   if(!file) return;
@@ -270,13 +284,16 @@ async function updateDirector(){
     energy.hidden=false;
     paintDirection();
   }catch{
-    if(file===state.audioFile) direction.textContent='Audio analysis failed. Turn off Director to export.';
+    if(file!==state.audioFile) return;
+    unread=file;
+    paintDirection();
   }
 }
 control(()=>{ $('director').checked=state.director; });
 $('director').addEventListener('change',e=>{state.director=e.target.checked;updateDirector();});
 audio.addEventListener('loadedmetadata',updateDirector);
 $('tSafe').addEventListener('change',()=>queueMicrotask(paintDirection));
+$('exportDialog').addEventListener('close',paintDirection);
 updateDirector();
 seek.addEventListener('input',()=>{
   seeking=true;
@@ -292,7 +309,9 @@ audio.addEventListener('timeupdate',()=>{
   paintDirection();
   paintPlayhead();
 });
-function tryAutoFetchLyrics(){
+// The tags may take seconds to read, and an export may have begun by then.
+const tryAutoFetchLyrics=()=>whenFree(autoFetchLyrics);
+function autoFetchLyrics(){
   // The demo ships its own lyrics. Relying on `lyr.loaded` alone would be a race
   // against the tag read, so it's stated outright.
   if(DEMO.enabled || fromLibrary || state.audioFile===sampleFile) return;
@@ -606,6 +625,7 @@ $('lyrEstimateBtn').addEventListener('click',async()=>{
   lyrStatus(`Estimated ${n} line${n===1?'':'s'} — analysing the vocal for onsets…`);
   try{
     const onsets=await getOnsets(state.audioFile);
+    await free({asked:true});
     // Undone, replaced or retimed meanwhile: these aren't the lines it was for.
     if(revision!==lyricsRevision()) return;
     let refined=0;
@@ -1194,6 +1214,7 @@ function paintLook(event){
   $('styleHelp').textContent=cut?'Choosing a style replaces this scene.':'';
   paintLettering(false,event?.type==='click' && event.target);
   photo?.hint();
+  paintDirection();      // a scene with depth may have come or gone
   tiles?.refresh();
 }
 // What the viewer sees: the base style, with the active scene's over it.

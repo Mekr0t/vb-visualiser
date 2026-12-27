@@ -34,6 +34,11 @@ export function transitionAt(cuts,t,base){
 }
 
 const buffers={};
+// The same as lendLayers() in assets.js.
+export function lendBuffer(name){
+  const had=buffers[name];
+  return ()=>{ if(!had) delete buffers[name]; };
+}
 function texture(draw,style,travel){
   let buffer=buffers[G.name];
   if(!buffer){

@@ -58,15 +58,20 @@ focus point stays in view, and where there isn't room it simply moves less; with
 Safe mode and while your system asks for reduced motion. A video background
 covers the photo; **Show the photo instead** switches the video off. A song that
 can't be analysed gets even movement, and the panel says so; switching movement
-off and on tries again. An export or a recording waits for the analysis, and can
-be cancelled meanwhile.
+off and on tries again. An export or a recording waits for whatever analysis its
+picture goes by, the Director's and that of the scenes with depth included, says
+so, and can be cancelled meanwhile. If the song can't be analysed the video is
+made all the same: the photo moves evenly, the Director's camera stands still and
+Particle Galaxy, Infinity Tunnel and Shatter move without their bursts, just as in
+the preview. The message about the saved file mentions it.
 
 **Photo animation** — makes the photo the video. **Animate Image** draws no
 visualiser at all, whatever style or scene is active, and the Visuals section
 says so; **Image + Visualizer** keeps both. Either switches Camera movement on,
 which you can switch off again, and gives the photo transitions of its own, see
 [Timeline](#timeline). It needs the photo to be on: with **Custom background**
-off, the video looks as it does with **Off**, and the panel says it is waiting.
+off or a video background on top, the video looks as it does with **Off**, and
+the panel says what it is waiting for.
 A photo can be composed without a song; movement and cuts follow the music once
 there is one. **Lyrics** is the same switch as Show lyrics, and hiding them keeps
 their timings.
@@ -187,8 +192,9 @@ left corner, and full-width bars, waves and landscapes. Lyrics stay clear of the
 card at every size and height. Uploaded backgrounds are cropped anew for each
 format, so check their framing after switching. A word too wide for the picture
 shrinks to fit, and a very long line takes more rows rather than tiny letters. Style cards and the animation
-and transition tiles always show the vertical picture; Smart Create, Compare,
-hover previews and project pictures show the project's own. The format can't
+and transition tiles always show the vertical picture; the photo's transition
+tiles, Smart Create, Compare, hover previews and project pictures show the
+project's own. The format can't
 change during a recording or an export, and the Python pipeline makes vertical
 video only.
 

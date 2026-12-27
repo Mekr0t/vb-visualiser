@@ -76,6 +76,7 @@ back to another record, races with edits and track changes, and the search list.
 `python -m unittest tests.test_performance` checks when the live app draws
 and when it rests, `tests.test_export` the exported file itself, and
 `tests.test_devices` phone layouts and browsers that can't encode MP4.
+`tests.test_same_picture` compares previews, exports and recordings.
 
 `.venv/Scripts/python -m tests` runs everything, JavaScript tests included, four
 processes at a time (`--jobs N`) at below-normal priority. Words select the tests
@@ -168,6 +169,7 @@ js/                   The app, plain ES modules
     format.js         The two formats: frame size and the layout of each
     clock.js          Time, randomness and analysers the frame loop reads
     pace.js           When a frame loop draws: even frame rate, rest while paused
+    take.js           Keeps late arrivals out of a running export or recording
     utils.js          Canvas + color + misc helpers
   audio/
     audio.js          <audio> element, Web Audio graph, file/tag loading
@@ -203,6 +205,7 @@ js/                   The app, plain ES modules
     arrange.js        Smart Create planner: looks and cuts for the sections
     history.js        Undo and redo for the whole edit
     route.js          Makes the camera's path for the loaded song
+    prepare.js        What has to be analysed before the project can be drawn
   export/
     recorder.js       Canvas + audio capture to MP4/WebM (MediaRecorder)
     mp4.js            MP4 encoding and muxing (WebCodecs)
@@ -266,7 +269,8 @@ too little room, rather than clamping, and keeps some of the room it gains for
 screen shake. Movement off draws the prerendered canvas as before.
 
 `photoMode` (off, image, both) says whether the photo is animated. It counts only
-while a photo is on, `photoDirected()`; `photoOnly()` is Animate Image, which is
+while a photo shows, `photoDirected()`: not without one, and not under a video that has
+a frame, `state.videoShown`; `photoOnly()` is Animate Image, which is
 enforced where frames are drawn, so styles and scenes keep their own `visualiser`.
 A cut's `photo` is its photo transition, Auto if absent. `photoNow()` in
 `render.js` gives what is under way at a moment, for the stage and every live view
@@ -280,6 +284,22 @@ speed there. The pulse borrows from the room at the full amount, see `pulseRoom(
 made again: one of this session made before the song had lyrics, when they
 arrive, and an even one (`even:true`, the song couldn't be analysed), when
 movement is switched on by hand. Neither happens during a recording or an export.
+
+`prepare.js` alone decides what a picture goes by. `needs()` counts only what is
+drawn, and `prepareTake()` waits for it before the first frame of an MP4, each of
+several files, a recording and the pipeline's previews. A new effect that reads an
+analysis belongs in `needs()`. When the song can't be analysed the wait ends all
+the same: the photo has the even path, stored, and without a plan
+`currentShot()` and `depthMotion()` give nothing, in previews and exports alike.
+`shortfall()` says so to the user. From the first frame on `hold()` in `take.js`
+keeps the inputs as they are. Code that changes the project after an `await` goes
+through `whenFree()` or `free()`.
+
+Random elements that move the photo, screen shake that is, go by the track time
+(`jolt()`). How strong a shake, Beat zoom or a flash is still comes from the beat
+detector, frame by frame; an excerpt draws a second before its start for that.
+The blurred copies for a focus pull are made in idle slices once an animated photo
+is drawn. `withFormat()` lets go of what was made for the lent format alone.
 
 Two arrays, deliberately: `lyr.lines` is authoring order (what you read,
 possibly with untimed rows mid-sync) and `lyr.timed` is the sorted, timed-only

@@ -113,6 +113,9 @@ SUNG = """[00:03.00]Morning rolls along the empty road
 [00:25.00]Carry me over the mountain and home
 [00:29.00]"""
 
+# A busy encoder may need a moment for its first frame, and a take without any saves no file.
+ROLLED = "document.querySelector('#recStatus').textContent.match(/Recording 0:0[1-9]/)"
+
 PATH = "async()=>(await import('./js/core/state.js')).state.photoPath"
 HAS_PATH = "async()=>!!(await import('./js/core/state.js')).state.photoPath"
 
@@ -394,15 +397,20 @@ class CameraTests(unittest.TestCase):
             page.set_input_files('#fileInput', song(20))
             page.wait_for_function(
                 "document.querySelector('#recStatus').textContent==='Recording cancelled: the song changed'")
-            page.wait_for_function("async()=>(await import('./js/audio/audio.js')).audio.duration===20")
+            # Its duration is known a moment before the song counts as another edit,
+            # which forgets every step made until then.
+            page.wait_for_function("document.querySelector('#trackName').textContent==='another.wav'")
             page.locator('label:has(#tShake)').evaluate('label=>label.click()')     # something to undo
             self.assertEqual(locked(), free)
 
-            # An export ends with the analysis: nothing is decoded for it, or drawn.
+            # An export ends at once, whatever the analysis does: nothing is decoded for it, or drawn.
             page.wait_for_function("!document.querySelector('#mp4Btn').disabled")
             page.click('#mp4Btn')
             page.wait_for_selector('#exportDialog[open]')
+            self.assertEqual(page.inner_text('#exportDialog strong'), 'Analysing the song…')
             page.click('#exportDialog button')
+            page.wait_for_selector('#exportDialog', state='hidden')
+            self.assertEqual(status(), 'Export cancelled')
             page.evaluate("""async()=>{
               const {clock}=await import('./js/core/clock.js');
               let offline=clock.offline;
@@ -411,9 +419,7 @@ class CameraTests(unittest.TestCase):
                 if(v && Error().stack.includes('offline.js')) window.__drew=true; }});
               window.__open();
             }""")
-            page.wait_for_selector('#exportDialog', state='hidden')
-            self.assertEqual(status(), 'Export cancelled')
-            self.assertTrue(page.evaluate(HAS_PATH))
+            page.wait_for_function(HAS_PATH)
             page.wait_for_timeout(500)
             # The sample and the song, once each.
             self.assertEqual(page.evaluate('[window.__decodes,!!window.__drew]'), [2, False])
@@ -440,7 +446,7 @@ class CameraTests(unittest.TestCase):
                     self.assertEqual(locked(), free)
             page.wait_for_selector('#recBtn.recording')
             self.assertEqual(locked(), [True] * 4)
-            page.wait_for_timeout(600)
+            page.wait_for_function(ROLLED)
             with page.expect_download():
                 page.click('#recBtn')
             page.wait_for_function("document.querySelector('#recStatus').textContent.startsWith('Saved')")
@@ -501,7 +507,7 @@ class CameraTests(unittest.TestCase):
             page.evaluate("async()=>(await import('./js/export/recorder.js')).startRecording(30)")
             page.wait_for_selector('#recBtn.recording', state='attached')
             arrive()
-            page.wait_for_timeout(500)
+            page.wait_for_function(ROLLED)
             self.assertFalse(page.evaluate(another))
             with page.expect_download():
                 page.evaluate("async()=>(await import('./js/export/recorder.js')).stopRecording()")

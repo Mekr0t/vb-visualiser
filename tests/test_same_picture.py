@@ -1,0 +1,450 @@
+"""Previews, exports and recordings made of the same: python -m unittest tests.test_same_picture."""
+import unittest
+
+from tests.test_browser import CLIP, load_sample, names, other_ways, studio
+from tests.test_camera import HAS_PATH, HELD, PATH, QUIET, ROLLED, SETUP, SUNG, detail, reopen
+from tests.test_photo import get, panel, switch_format, upload
+from tests.test_photo_cuts import animate, scene
+
+KINDS = ('sweep', 'focus', 'pulse')
+STATUS = "document.querySelector('#recStatus').textContent"
+
+# Analyses fail from here on. Exports decode the song in a context of their own.
+BROKEN = "()=>{ OfflineAudioContext.prototype.decodeAudioData=()=>Promise.reject(Error('no decoding')); }"
+
+# The camera as close as it gets for the whole song, so that a pulse has to pull back.
+CLOSE = """()=>{
+  const {duration}=T.audio, at=t=>({t,x:0,y:0,z:.9});
+  Object.assign(T.state,{photoAmount:100,photoPath:{version:1,duration,points:[at(0),at(duration)],hits:[],
+    parts:[{t:0,level:.5}]}});
+}"""
+
+
+def add_video(page):
+    clip = bytes(page.evaluate(CLIP, '#205030'))
+    page.set_input_files('#vidInput', {'name': 'clip.mp4', 'mimeType': 'video/mp4', 'buffer': clip})
+    page.wait_for_selector('#showPhoto')
+    page.wait_for_function("async()=>(await import('./js/render/videobg.js')).videoReady()")
+
+
+class SamePictureTests(unittest.TestCase):
+    def test_a_project_just_opened(self):
+        """Director off, Bars, visualiser off, never played, and its path still to be made."""
+        with scene('image') as page:
+            page.evaluate("""async()=>{
+              Object.assign(T.state,{mode:'bars',director:false,photoAmount:100,photoPath:null});
+              (await import('./js/projects/projects.js')).queueProject();
+            }""")
+            page.wait_for_timeout(600)
+            page.wait_for_selector('#saveState:has-text("Saved locally")', state='attached')
+            page.add_init_script(f'({HELD})()')
+            reopen(page)
+            page.evaluate(SETUP)
+            self.assertEqual(get(page, 'director', 'visualiser', 'mode', 'photoPath'), [False, False, 'bars', None])
+            found = page.evaluate("""async()=>{
+              const {beginOffline}=await import('./js/export/offline.js'), D=T.audio.duration;
+              let begun=false;
+              const first=beginOffline({from:0,fps:30}).then(take=>{ begun=true; return take; });
+              await T.wait(300);
+              const early=begun;
+              __open();
+              const take=await first, path=T.state.photoPath, hits=path.hits.filter(t=>t>3 && t<D-3);
+              // The height of an accent, on a frame of both rates.
+              const t=Math.ceil((hits[0]+.12)*30)/30;
+              try{ await take.frame(Math.round(t*30)); T.keep('direct'); }finally{ take.end(); }
+              const out={early,heard:T.audio.played.length,hits:hits.length,same:[]};
+              for(const fps of [30,60]){
+                await T.offline('full'+fps,0,fps,Math.round(t*fps));
+                await T.offline('part'+fps,t-2,fps,2*fps);
+              }
+              await T.seek(t); T.keep('stage'); T.view('live',T.live);
+              for(const k of ['direct','full30','full60','part30','part60','live']) out.same.push(T.differs('stage',k));
+              T.state.photoPath={...path,hits:[]};
+              await T.wait(200); T.keep('flat'); out.accent=T.differs('stage','flat');
+              return out;
+            }""")
+            self.assertEqual((found['early'], found['heard']), (False, 0), 'no frame before the analysis')
+            self.assertGreater(found['hits'], 0)
+            self.assertLess(max(found['same']), .6, found)
+            self.assertGreater(found['accent'], 1.5, found)
+
+    def test_a_recording_waits_for_what_it_shows(self):
+        with studio() as page:
+            page.evaluate(HELD)
+            load_sample(page, 10)
+            page.evaluate(SETUP)
+            page.click('[data-tool=export]')
+            other_ways(page)
+            reasons = {
+                'director': "Object.assign(T.state,{director:true})",
+                'base': "Object.assign(T.state,{director:false,mode:'galaxy'})",
+                'a scene': """Object.assign(T.state,{mode:'bars'}); T.sequence.file=T.state.audioFile;
+                    T.sequence.cuts=[{time:20,name:'Shatter',transition:'cut'}]""",
+            }
+            waits = "async()=>!!(await import('./js/edit/prepare.js')).needs().plan"
+            for name, change in reasons.items():
+                with self.subTest(name):
+                    page.evaluate(f'()=>{{ {change} }}')
+                    self.assertTrue(page.evaluate(waits))
+                    page.click('#recBtn')
+                    page.wait_for_timeout(200)
+                    self.assertEqual((page.evaluate(STATUS), page.inner_text('#recBtn')),
+                                     ('Analysing the song…', 'Cancel recording'))
+                    page.click('#recBtn')
+                    self.assertEqual(page.evaluate(STATUS), 'Recording cancelled')
+                    self.assertEqual(page.evaluate('T.audio.currentTime'), 10)
+                    page.wait_for_selector('#mp4Btn:enabled')
+                    page.click('#mp4Btn')
+                    page.wait_for_function("document.querySelector('#exportDialog strong').textContent==='Analysing the song…'")
+                    page.click('#exportDialog button')
+                    page.wait_for_selector('#exportDialog', state='hidden')
+                    self.assertEqual(page.evaluate(STATUS), 'Export cancelled')
+            # Not for what isn't drawn.
+            for change in ("T.state.safe=true", "T.state.safe=false; T.sequence.cuts=[]",
+                           "Object.assign(T.state,{mode:'galaxy',visualiser:false})"):
+                page.evaluate(f'()=>{{ {change} }}')
+                self.assertFalse(page.evaluate(waits), change)
+
+            # Called off, a wait says nothing more, also if the project comes to need more.
+            page.evaluate("Object.assign(T.state,{visualiser:true})")
+            page.click('#recBtn')
+            page.click('#recBtn')
+            upload(page, detail(page))
+            page.evaluate("Object.assign(T.state,{photoMove:true,photoPath:null})")
+            page.evaluate("async()=>{ __open(); await (await import('./js/audio/director.js')).prepareDirector(T.state.audioFile); }")
+            page.wait_for_timeout(500)
+            self.assertEqual(page.evaluate(STATUS), 'Recording cancelled')
+
+    def test_a_recording_begins_with_what_it_waited_for(self):
+        with studio() as page:
+            page.evaluate(HELD)
+            load_sample(page, 10)
+            page.evaluate(SETUP)
+            page.evaluate("Object.assign(T.state,{mode:'galaxy'})")
+            page.click('[data-tool=export]')
+            other_ways(page)
+            page.click('#recBtn')
+            page.wait_for_timeout(200)
+            self.assertFalse(page.locator('#recBtn.recording').count())
+            page.evaluate("""async()=>{
+              const {planFor}=await import('./js/audio/director.js'), start=MediaRecorder.prototype.start;
+              MediaRecorder.prototype.start=function(...args){ window.__ready=!!planFor(T.state.audioFile); return start.apply(this,args); };
+              __open();
+            }""")
+            page.wait_for_selector('#recBtn.recording')
+            self.assertTrue(page.evaluate('__ready'))
+            page.wait_for_function(ROLLED)
+            with page.expect_download():
+                page.click('#recBtn')
+
+    def test_animate_image_waits_for_no_visualiser(self):
+        with scene('image') as page:
+            found = page.evaluate("""async()=>{
+              const {needs}=await import('./js/edit/prepare.js'), out=[];
+              Object.assign(T.state,{mode:'galaxy',visualiser:true});
+              T.cut('none',{style:{...T.captureCurrentStyle(),mode:'shatter'}});
+              for(const patch of [{photoMode:'image'},{photoMode:'both'},{customBg:false},
+                {customBg:true,photoMode:'off',photoAmount:0,visualiser:false},{photoAmount:50}]){
+                Object.assign(T.state,patch);
+                if(patch.photoAmount===0) T.sequence.cuts=[];
+                out.push(Object.values(needs()));
+              }
+              return out;
+            }""")
+            self.assertEqual(found, [[False, True], [True, True], [True, False], [False, False], [False, True]])
+
+    def test_a_song_that_cannot_be_analysed(self):
+        with studio() as page:
+            page.evaluate(BROKEN)
+            load_sample(page, 10)
+            panel(page)
+            upload(page, detail(page))
+            page.evaluate(QUIET)
+            page.evaluate(SETUP)
+            animate(page, 'both')
+            page.evaluate("""async()=>{ T.state.director=true;
+              T.sequence.file=T.state.audioFile;
+              T.sequence.cuts=[{time:12,name:'Own',transition:'cut',style:T.captureCurrentStyle()}]; }""")
+            found = page.evaluate("""async()=>{
+              const {currentShot,depthMotion}=await import('./js/audio/director.js');
+              const {beginOffline}=await import('./js/export/offline.js'), file=T.state.audioFile;
+              const moves=t=>JSON.stringify([currentShot(file,t),depthMotion(file,t)]);
+              await T.seek(12.1); T.keep('stage'); const stage=moves(12.1), same=[];
+              for(const [name,from,fps] of [['full30',0,30],['full60',0,60],['part30',11,30],['part60',11,60]]){
+                await T.offline(name,from,fps,(12.1-from)*fps); same.push(T.differs('stage',name));
+              }
+              const take=await beginOffline({from:12.1}); await take.frame(0); const inside=moves(12.1); take.end();
+              return {same,stage,inside,even:T.state.photoPath.even};
+            }""")
+            self.assertTrue(found['even'])
+            self.assertLess(max(found['same']), .6, found)
+            self.assertEqual(found['stage'], '[null,{"burst":0,"travel":0}]')
+            self.assertEqual(found['inside'], found['stage'])
+
+            # The file is made all the same, and the user told.
+            page.evaluate("Object.assign(T.state,{recRange:true,recFrom:12,recTo:12.4})")
+            page.evaluate("document.dispatchEvent(new Event('vb:range'))")
+            page.click('[data-tool=export]')
+            with page.expect_download():
+                page.click('#mp4Btn')
+            page.wait_for_function(f"{STATUS}.startsWith('Saved MP4')")
+            for part in ('couldn’t be analysed', 'photo moves evenly', 'Director’s camera stands still'):
+                self.assertIn(part, page.evaluate(STATUS))
+            self.assertIn('Director’s camera stands still', page.evaluate("document.querySelector('#direction').textContent"))
+
+    def test_nothing_changes_during_an_export(self):
+        with studio() as page:
+            page.evaluate(HELD)
+            load_sample(page, 10)
+            panel(page)
+            upload(page, detail(page))
+            page.evaluate(QUIET)
+            page.evaluate(SETUP)
+            found = page.evaluate("""async sung=>{
+              const {fetchFromLRCLIB,lyr,clearLyrics}=await import('./js/lyrics/lyrics.js');
+              const {beginOffline}=await import('./js/export/offline.js');
+              const {planFor}=await import('./js/audio/director.js'), {needRoute}=await import('./js/edit/route.js');
+              const {undo}=await import('./js/edit/history.js'), {evenPath}=await import('./js/render/camera.js');
+              const file=T.state.audioFile, path=T.state.photoPath=evenPath(T.audio.duration);
+              Object.assign(T.state,{lyrics:true,photoMove:true,photoMode:'image'});
+              clearLyrics();
+              document.querySelector('#tShake').click(); T.state.shake=false;      // something to undo
+              let answer;
+              window.fetch=()=>new Promise(r=>{ answer=()=>r(new Response(JSON.stringify({id:1,syncedLyrics:sung}))); });
+              fetchFromLRCLIB();
+              const take=await beginOffline({from:12,fps:30}), out={};
+              const settings=JSON.stringify({...T.state,customBgImage:0});
+              await take.frame(5); T.keep('before');
+              answer(); __open(); needRoute(); undo();
+              await T.wait(2500);
+              out.held=[lyr.lines.length,!!planFor(file),T.state.photoPath===path,settings===JSON.stringify({...T.state,customBgImage:0})];
+              await take.frame(5); T.keep('after');
+              out.differs=T.differs('before','after');
+              take.end();
+              await T.wait(300);
+              out.then=[lyr.lines.length>3,!!planFor(file)];
+              // Blurred copies made ahead of a focus pull, or on its first frame.
+              T.state.lyrics=false; T.cut?.('focus');
+              T.sequence.file=file;
+              T.sequence.cuts=[{time:12,name:'Own',transition:'cut',photo:'focus',style:T.captureCurrentStyle()}];
+              await T.wait(1500); await T.offline('ahead',12,30,0);
+              const {buildCustomBg}=await import('./js/render/assets.js');
+              buildCustomBg(T.state.customBgImage); await T.offline('first',12,30,0);
+              out.layers=T.differs('ahead','first');
+              return out;
+            }""", SUNG)
+            self.assertEqual(found['held'], [0, False, True, True])
+            self.assertLess(found['differs'], .05)
+            self.assertEqual(found['then'], [True, True], 'and it all arrives afterwards')
+            self.assertLess(found['layers'], .05)
+
+    def test_everything_is_back_afterwards(self):
+        with scene('image') as page:
+            page.evaluate("""async()=>{
+              T.cut('focus');
+              Object.assign(T.state,{recRange:true,recFrom:11.8,recTo:12.2,multiExport:true,exportVertical:'range',exportWide:'range'});
+              await T.seek(9);
+              const {cameraLayers}=await import('./js/render/assets.js'), {inFrame}=await import('./js/core/format.js');
+              const create=document.createElement;
+              // Whether the photo's layers for a format are still kept.
+              window.kept=name=>{
+                let made=0;
+                document.createElement=function(...args){ made+=args[0]==='canvas'; return create.apply(this,args); };
+                try{ inFrame(name,()=>cameraLayers(T.state.customBgCanvas)); }finally{ document.createElement=create; }
+                return !made;
+              };
+              window.now=()=>JSON.stringify([{...T.state,customBgImage:0,customBgCanvas:0},T.audio.currentTime,T.audio.paused,
+                T.sequence.cuts,T.cv.width,T.cv.height,document.documentElement.dataset.frame??'vertical']);
+            }""")
+            page.evaluate("document.dispatchEvent(new Event('vb:range'))")
+            page.click('[data-tool=export]')
+            page.wait_for_timeout(300)
+            before = page.evaluate("()=>{ T.keep('before'); return now(); }")
+            same = """async()=>{ await T.wait(300); T.keep('after'); return [now(),T.differs('before','after')<.3]; }"""
+
+            page.wait_for_selector('#mp4Btn:enabled')
+            page.click('#mp4Btn')
+            page.wait_for_function("document.querySelector('#exportDialog strong').textContent.startsWith('Rendering 2 of 2')")
+            page.click('#exportDialog button')
+            page.wait_for_selector('#exportDialog', state='hidden')
+            self.assertEqual(page.evaluate(same), [before, True], 'cancelled')
+
+            page.click('#mp4Btn')
+            page.wait_for_function(f"{STATUS}.startsWith('Saved 9:16 and 16:9')", timeout=60000)
+            self.assertEqual(page.evaluate(same), [before, True], 'finished')
+            self.assertEqual(page.evaluate("[kept('vertical'),kept('wide')]"), [True, False])
+
+            # And a failure. By now the wide layers were there before it, so they stay.
+            page.evaluate("()=>{ VideoEncoder.prototype.encode=()=>{ throw Error('no more'); }; }")
+            page.click('#mp4Btn')
+            page.wait_for_function(f"{STATUS}.includes('16:9 failed: no more')")
+            page.wait_for_selector('#exportDialog', state='hidden')
+            self.assertEqual(page.evaluate(same), [before, True], 'failed')
+            self.assertEqual(page.evaluate("[kept('vertical'),kept('wide')]"), [True, True])
+
+    def test_safe_mode_and_reduced_motion_everywhere(self):
+        surfaces = """async kinds=>{
+          const {renderPhotoCut}=await import('./js/render/preview.js'), {photoChoice}=await import('./js/render/render.js');
+          const draw=async(kind,name)=>{
+            T.cut(kind); await T.seek(5); await T.seek(12.1); T.keep(name+0);
+            T.view(name+1,T.live); T.view(name+2,T.draft); await T.offline(name+3,12.1,30,0); await T.offline(name+4,11,60,66);
+            T.view(name+5,c=>renderPhotoCut(c,photoChoice(T.sequence.cuts,0)??{kind},{...T.captureCurrentStyle()},.6));
+          };
+          await draw('none','plain'); T.prerendered('canvas');
+          const out={};
+          for(const kind of kinds){
+            await draw(kind,'now');
+            out[kind]=[0,1,2,3,4,5].map(i=>Math.max(T.differs('plain'+i,'now'+i),T.differs('canvas','now'+i)));
+          }
+          return out;
+        }"""
+        with scene('image') as page:
+            page.evaluate('()=>{ T.state.photoAmount=100; }')
+            for kind, found in page.evaluate(surfaces, KINDS).items():
+                self.assertGreater(min(found), 1, ('they are there without it', kind, found))
+            page.evaluate('()=>{ T.state.safe=true; }')
+            for kind, found in page.evaluate(surfaces, KINDS).items():
+                self.assertLess(max(found), .3, ('safe', kind, found))
+            page.evaluate("async()=>{ T.state.safe=false; (await import('./js/projects/projects.js')).queueProject(); }")
+            page.emulate_media(reduced_motion='reduce')
+            reopen(page)
+            page.evaluate(SETUP)
+            page.evaluate("""()=>{ T.cut=photo=>{ T.sequence.file=T.state.audioFile;
+              T.sequence.cuts=[{time:12,name:'Own',transition:'cut',photo,style:T.captureCurrentStyle()}]; }; }""")
+            for kind, found in page.evaluate(surfaces, KINDS).items():
+                self.assertLess(max(found), .3, ('reduced', kind, found))
+
+    def test_the_tile_goes_the_way_of_the_cut(self):
+        with scene('image') as page:
+            page.evaluate(CLOSE)
+            for name in ('vertical', 'wide'):
+                switch_format(page, name)
+                found = page.evaluate("""async()=>{
+                  const {renderPhotoCut}=await import('./js/render/preview.js'), {photoChoice}=await import('./js/render/render.js');
+                  T.cut('none'); await T.seek(12); T.keep('without');
+                  T.cut('pulse'); await T.wait(200); T.keep('playback');
+                  const choice=photoChoice(T.sequence.cuts,0);
+                  T.view('tile',c=>renderPhotoCut(c,choice,T.captureCurrentStyle(),.5,{format:T.state.format}));
+                  // A cut right after another one leaves less time, and gets less.
+                  T.sequence.cuts=[{...T.sequence.cuts[0],time:11.76},...T.sequence.cuts];
+                  await T.wait(200); T.keep('short');
+                  T.view('shortTile',c=>renderPhotoCut(c,photoChoice(T.sequence.cuts,1),T.captureCurrentStyle(),.5,{format:T.state.format}));
+                  return {kind:choice.kind,out:choice.out,same:[T.differs('tile','playback'),T.differs('shortTile','short')],
+                    seen:T.differs('playback','without'),less:T.differs('short','playback')};
+                }""")
+                self.assertEqual(found['kind'], 'pulse')
+                if name == 'vertical':
+                    self.assertTrue(found['out'], 'the camera is close already')
+                self.assertLess(max(found['same']), .3, (name, found))
+                self.assertGreater(found['seen'], 1.5, (name, found))
+                self.assertGreater(found['less'], .3, (name, found))
+
+    def test_a_second_try_clears_the_message(self):
+        with studio() as page:
+            page.evaluate("()=>{ window.__real=OfflineAudioContext.prototype.decodeAudioData; }")
+            page.evaluate(BROKEN)
+            load_sample(page, 10)
+            page.evaluate(SETUP)
+            page.evaluate("()=>{ const d=document.querySelector('#director'); d.checked=true; d.dispatchEvent(new Event('change',{bubbles:true})); }")
+            told = "document.querySelector('#direction').textContent"
+            page.wait_for_function(f"{told}.includes('couldn’t be analysed')")
+            page.evaluate("""async()=>{
+              OfflineAudioContext.prototype.decodeAudioData=__real;
+              await (await import('./js/edit/prepare.js')).prepareTake(); await T.seek(12);
+            }""")
+            page.wait_for_function(f"{told}.includes('Markers show')")
+
+    def test_a_video_that_comes_too_late_for_an_export(self):
+        with scene('image') as page:
+            add_video(page)
+            found = page.evaluate("""async()=>{
+              const {restoreVideo,videoReady,video}=await import('./js/render/videobg.js');
+              const {hold}=await import('./js/core/take.js'), file=video.sourceFile, out=[videoReady()];
+              const letGo=hold('export');
+              restoreVideo(file);
+              while(video.readyState<2) await T.wait(20);
+              await T.wait(100); out.push(videoReady(),T.state.videoShown);
+              letGo(); await T.wait(20); out.push(videoReady(),T.state.videoShown);
+              return out;
+            }""")
+            self.assertEqual(found, [True, False, False, True, True])
+
+    def test_a_video_on_top_puts_the_photo_off(self):
+        with scene('image', quiet=False) as page:
+            page.evaluate("()=>{ T.state.visualiser=true; T.state.card=false; }")
+            drawn = """async()=>{
+              const {renderScene}=await import('./js/render/preview.js'), style=T.captureCurrentStyle();
+              const pair=async(name,draw)=>{
+                T.state.visualiser=true; await draw(name+'on',true); T.state.visualiser=false; await draw(name+'off',false);
+                T.state.visualiser=true; return T.differs(name+'on',name+'off');
+              };
+              T.sequence.cuts=[]; await T.seek(12);
+              return [await pair('stage',async name=>{ await T.wait(200); T.keep(name); }),
+                await pair('live',async name=>T.view(name,T.live)),
+                await pair('file',async name=>T.offline(name,12,30,0)),
+                await pair('still',async(name,visualiser)=>T.view(name,c=>renderScene(c,{...style,visualiser})))];
+            }"""
+            self.assertEqual(max(page.evaluate(drawn)[1:]), 0)
+            add_video(page)
+            self.assertGreater(min(page.evaluate(drawn)), .3)
+            self.assertEqual(get(page, 'photoMode'), ['image'], 'the choice is kept')
+            self.assertIn('video background is on top', page.inner_text('#photoModeHint'))
+            self.assertEqual(page.inner_text('#visualHint'), '')
+
+            page.click('[data-tool=style]')
+            page.evaluate('()=>T.seek(12)')
+            page.select_option('#nextLook', label='Crystal')
+            page.click('#addCut')
+            tile = lambda kind, key: page.locator(f'[aria-label="{kind}"] [data-value={key}]')
+            self.assertTrue(tile('Transition', 'roll').is_visible())
+            self.assertFalse(tile('Photo transition', 'sweep').is_visible())
+            moves = page.evaluate("""async()=>{
+              const now=T.sequence.cuts, out=[];
+              for(const transition of ['roll','cut']){
+                T.sequence.cuts=now.map(c=>({...c,transition,photo:'pulse'})); await T.offline(transition,now[0].time+.1,30,0);
+              }
+              T.sequence.cuts=now; return T.differs('roll','cut');
+            }""")
+            self.assertGreater(moves, .5, 'the visualiser’s own transition plays')
+            page.click('#smartCreate')
+            page.wait_for_selector('#ideasDialog[open]')
+            self.assertEqual(page.locator('.idea h3').all_inner_texts()[1], 'Kinetic', 'edits of the visualiser')
+            page.click('#closeIdeas')
+            page.wait_for_selector('#ideasDialog', state='hidden')
+
+            page.click('[data-tool=edit]')
+            page.click('#showPhoto')
+            self.assertEqual(max(page.evaluate(drawn)[1:]), 0)
+            self.assertIn('without the visualiser', page.inner_text('#photoModeHint'))
+            self.assertEqual(names(page)[0], 'Video background')
+            # Opened again the video covers it once it has loaded.
+            page.click('#undoBtn')
+            reopen(page)
+            page.wait_for_function("document.querySelector('#photoModeHint').textContent.includes('is on top')")
+
+    def test_shake_and_the_copies_for_a_focus_pull(self):
+        with scene('image') as page:
+            found = page.evaluate("""async()=>{
+              const {dyn}=await import('./js/audio/beat.js'), {beginOffline}=await import('./js/export/offline.js');
+              T.state.shake=true;
+              const strong=()=>{ dyn.shakeAmp=1; }, rects=async(from,fps,n)=>(await T.rects(from,fps,n,strong)).map(r=>r.drawn);
+              const a=await rects(12,30,4), b=await rects(12,60,7), c=await rects(11.5,30,19);
+              const off=(p,q)=>Math.max(...p.map((v,i)=>Math.abs(v-q[i])));
+              return {same:a.map((r,i)=>Math.max(off(r,b[2*i]),off(r,c[15+i]))),moves:off(a[0],a[1])};
+            }""")
+            self.assertLess(max(found['same']), .01, found)
+            self.assertGreater(found['moves'], 1)
+            reads = page.evaluate("""async()=>{
+              const {buildCustomBg,cameraLayers}=await import('./js/render/assets.js');
+              T.state.shake=false;
+              buildCustomBg(T.state.customBgImage); await T.wait(2500);
+              const real=CanvasRenderingContext2D.prototype.getImageData; let reads=0;
+              CanvasRenderingContext2D.prototype.getImageData=function(...args){ reads++; return real.apply(this,args); };
+              try{ return [cameraLayers(T.state.customBgCanvas).soft().length,reads]; }
+              finally{ CanvasRenderingContext2D.prototype.getImageData=real; }
+            }""")
+            self.assertEqual(reads, [2, 0], 'there before the first cut asks for them')
+
+
+if __name__ == '__main__':
+    unittest.main()

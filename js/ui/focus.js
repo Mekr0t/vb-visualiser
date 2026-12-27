@@ -12,7 +12,6 @@ import {needRoute,retryRoute,analysing,wantsRoute} from '../edit/route.js';
 import {buildCustomBg} from '../render/assets.js';
 import {analyse,photoFrame,visibleArea,subjectIn,suggest,problem} from '../render/photo.js';
 import {photoDirected,photoOnly} from '../render/photo-cuts.js';
-import {video} from '../render/videobg.js';
 import {lyr,onLyricsChange} from '../lyrics/lyrics.js';
 import {sequence,cutStyle} from '../edit/looks.js';
 import {edit} from '../edit/history.js';
@@ -83,6 +82,8 @@ export function initFocus({framing}){
     }
   }
 
+  const covered=()=>state.videoBg && state.videoShown;
+
   // Why the photo stands still, or moves in a way of its own.
   function camera(){
     if(!wantsRoute()) return '';
@@ -90,12 +91,15 @@ export function initFocus({framing}){
     if(state.safe) return what+' off in Safe mode.';
     if(reduceMotion) return what+' off while reduced motion is on.';
     if(analysing()) return 'Analysing the song…';
-    return state.photoMove && state.photoPath?.even?'Even movement, as the song couldn’t be analysed.':'';
+    if(!state.photoPath?.even) return '';
+    return state.photoMove ? 'Even movement, as the song couldn’t be analysed.'
+      : 'Photo transitions don’t follow the music, as the song couldn’t be analysed.';
   }
 
   // What the animation does right now, and what it is waiting for.
   function direction(){
     if(state.photoMode==='off') return '';
+    if(covered()) return 'Waits, as the video background is on top. Until then everything looks as it does with Off.';
     if(!state.customBg) return 'Waits until Custom background is on. Until then the video looks as it does with Off.';
     return (state.photoMode==='image' ? 'The photo moves by itself, without the visualiser.'
       : 'The photo moves behind the visualiser.')+
@@ -120,11 +124,10 @@ export function initFocus({framing}){
     const fixed=[state.lyrAnim,...sequence.cuts.map(cut=>cutStyle(cut).lyrAnim??state.lyrAnim)]
       .find(anim=>!LYRIC_ANIMS[anim]?.block);
     const stuck=place!=='default' && fixed;
-    const covered=!!(state.videoBg && video.sourceFile);
     let text='';
     if(stuck) text=(LYRIC_ANIMS[fixed]?.label??'This animation')+
       ' stays in the middle, so the text position doesn’t move it.';
-    else if(covered)
+    else if(covered())
       text='The video background is on top. The photo layout shows once it’s off.';
     else if(!state.customBg){
       if(place!=='default' || state.focus.length)
@@ -136,7 +139,7 @@ export function initFocus({framing}){
     }
     text=[text,camera()].filter(Boolean).join(' ');
     if($('photoHint').textContent!==text) $('photoHint').textContent=text;
-    $('showPhoto').hidden=!covered;
+    $('showPhoto').hidden=!covered();
     $('usePhrase').hidden=!stuck;
   }
 
@@ -275,7 +278,7 @@ export function initFocus({framing}){
   };
 
   document.addEventListener('vb:format',paint);
-  document.addEventListener('vb:route',hint);
+  for(const event of ['vb:route','vb:video']) document.addEventListener(event,hint);
   audio.addEventListener('loadedmetadata',paint);
   onLyricsChange(()=>{ hint(); needRoute(); });
   $('tLyrics').addEventListener('change',needRoute);

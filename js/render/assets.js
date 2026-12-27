@@ -1,10 +1,10 @@
 import { G, W, H, OW as BW, OH as BH, OVERSCAN, placeKey } from '../core/format.js';
 import { state } from '../core/state.js';
-import { drawImageFramed } from '../core/utils.js';
+import { drawImageFramed, idle } from '../core/utils.js';
 import { applyAutoPalette } from './palette.js';
 import { photoFrame, placed } from './photo.js';
 import { MOST, GUESS } from './camera.js';
-import { blurPixels } from './photo-cuts.js';
+import { blurring } from './photo-cuts.js';
 
 // The cover and the video as the renderer wants them: slider units turned
 // into the -1..1 / multiplier form drawImageFramed takes.
@@ -49,6 +49,18 @@ export function fitted(bg){
   if(bg.width===BW && bg.height===BH) return bg;
   if(!copies.has(bg)) copies.set(bg,remake.get(bg)());
   return copies.get(bg);
+}
+/* For a stage about to show the format `name` for the length of an export: call
+   the result afterwards, and what was made for that format alone is let go of. */
+export function lendLayers(name){
+  const undo = [state.customBgCanvas,state.artBgCanvas].filter(Boolean).map(bg=>{
+    const copy = copies.has(bg), made = movers.get(bg)?.made, had = made && name in made;
+    return ()=>{
+      if(!copy) copies.delete(bg);
+      if(made && !had) delete made[name];
+    };
+  });
+  return ()=>undo.forEach(run=>run());
 }
 
 // Fades the lower part of a prerendered background so the song card has
@@ -172,16 +184,33 @@ function canvas(width, height){
 }
 // Out of focus, in frame px. Small, as there is no detail in them.
 const SOFT = [{sigma:6, short:360}, {sigma:20, short:180}];
-function softCopy(copy, w, h, {sigma, short}){
+// In steps of a few ms each, as together they would hold up a frame or more.
+function* softCopy(copy, w, h, {sigma, short}){
   const k = short/Math.min(W,H);
   const soft = canvas(Math.max(1,Math.round(w*k)), Math.max(1,Math.round(h*k)));
-  const c = soft.getContext('2d', {willReadFrequently:true});
+  const c = soft.getContext('2d');
   c.imageSmoothingQuality = 'high';
   c.drawImage(copy, 0, 0, soft.width, soft.height);
   const pixels = c.getImageData(0, 0, soft.width, soft.height);
-  blurPixels(pixels.data, soft.width, soft.height, sigma*k);
+  yield* blurring(pixels.data, soft.width, soft.height, sigma*k);
   c.putImageData(pixels, 0, 0);
   return soft;
+}
+/* The blurred copies of `copy`. warm() makes them when the page has time to spare,
+   for a focus pull still to come; soft() finishes whatever is left of that. */
+function softCopies(copy, w, h){
+  let soft, warming;
+  const work = (function*(){
+    const all = [];
+    for(const kind of SOFT) all.push(yield* softCopy(copy, w, h, kind));
+    return all;
+  })();
+  const step = ()=>{ const {done,value} = work.next(); if(done) soft = value; };
+  const slice = ()=>{ if(!soft) step(); if(!soft) idle(slice); };
+  return {
+    soft(){ while(!soft) step(); return soft; },
+    warm(){ if(!warming){ warming = true; idle(slice); } }
+  };
 }
 function movingLayers(img, size, frame, {focus, focusSize}, block){
   const fill = canvas(BW, BH);
@@ -203,8 +232,7 @@ function movingLayers(img, size, frame, {focus, focusSize}, block){
   c.drawImage(img, (x-dx)/scale, (y-dy)/scale, w/scale, h/scale, 0, 0, copy.width, copy.height);
 
   const point = focus?.length ? [dx+focus[0]*dw, dy+focus[1]*dh] : null;
-  let soft;
-  return {fill, copy, part:{x,y,w,h}, soft:()=>soft ??= SOFT.map(o=>softCopy(copy,w,h,o)), room:{W, H, rect:{x:dx,y:dy,w:dw,h:dh}, scale, fit:frame.fit,
+  return {fill, copy, part:{x,y,w,h}, ...softCopies(copy,w,h), room:{W, H, rect:{x:dx,y:dy,w:dw,h:dh}, scale, fit:frame.fit,
     focus:point, radius:point ? focusSize/100*Math.min(dw,dh) : GUESS*Math.min(W,H), block}};
 }
 function customBackground(img, frame){

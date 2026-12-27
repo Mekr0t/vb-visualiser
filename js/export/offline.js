@@ -5,10 +5,10 @@
   emulated over those samples, and the caller asks for frame i. See clock.js
   for what the renderer reads while this is active.
 */
-import { LYRIC_FONTS, DEPTH_MODES } from '../core/config.js';
-import {prepareDirector} from '../audio/director.js';
+import { LYRIC_FONTS } from '../core/config.js';
+import {hold} from '../core/take.js';
 import {trackCuts,cutStyle} from '../edit/looks.js';
-import {prepareRoute,wantsRoute} from '../edit/route.js';
+import {prepareTake,orAborted} from '../edit/prepare.js';
 import { state } from '../core/state.js';
 import { audio, graph, ensureAudioGraph } from '../audio/audio.js';
 import { clock, mulberry32 } from '../core/clock.js';
@@ -145,25 +145,23 @@ let busy=false;
    history such as the scrolling waveform and trails is not empty there. The
    caller draws them as frame(-warmFrames) .. frame(-1), in order.
 
-   An aborted `signal` ends the preparations after the step they are at. */
+   An aborted `signal` ends the preparations. What the frames are drawn from is
+   ready by then and stays as it is until end(), see take.js. */
 export async function beginOffline({from=0, fps=30, seed=1, warmup=0, signal}={}){
   if(busy) throw new Error('An offline render is already running');
   if(!state.hasTrack || !state.audioFile) throw new Error('Load a track first');
   if(!(warmup>=0)) throw new Error('warmup must be zero or more seconds');
   const warmFrames=Math.floor(Math.min(warmup,from)*fps+1e-6);
   busy=true;
-  let audioData, font;
+  let audioData, font, release;
   try{
     ensureAudioGraph();
-    if(state.director || DEPTH_MODES.includes(state.mode) ||
-       trackCuts(state.audioFile).some(c=>DEPTH_MODES.includes(cutStyle(c).mode)))
-      await prepareDirector(state.audioFile);
-    if(wantsRoute() && !state.photoPath) await prepareRoute(state.audioFile);
+    await prepareTake({signal});
     signal?.throwIfAborted();
-    audioData=await decodeMono(state.audioFile);
-    signal?.throwIfAborted();
-    font=await loadFonts();
-  }catch(error){ busy=false; throw error; }
+    release=hold('export');
+    audioData=await orAborted(decodeMono(state.audioFile),signal);
+    font=await orAborted(loadFonts(),signal);
+  }catch(error){ busy=false; release?.(); throw error; }
 
   const wasRunning=stopRenderLoop();
   const backgroundTime=videoReady()?video.currentTime:null;
@@ -203,6 +201,7 @@ export async function beginOffline({from=0, fps=30, seed=1, warmup=0, signal}={}
       clock.analyser=clock.beatAnalyser=clock.random=null;
       resetRenderState();      // no virtual timestamps left behind for live
       busy=false;
+      release();
       if(wasRunning) startRenderLoop();
     }
   };

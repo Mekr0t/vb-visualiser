@@ -76,6 +76,7 @@ export const state = {
   // switching between a portrait still and a landscape clip should not carry
   // the crop across. vidRate drives the slow-motion look.
   videoBg:false,
+  videoShown:false,    // the loaded clip has a frame to show; with videoBg it covers the photo
   vidFit:'cover',   vidZoom:100,   vidX:0,   vidY:0,
   vidRate:1
 };

@@ -1,6 +1,7 @@
 import { state } from '../core/state.js';
 import { $, isAudioFile, appleTouch, clamp } from '../core/utils.js';
 import { refreshArt } from '../render/assets.js';
+import { whenFree } from '../core/take.js';
 
 export const audio = new Audio();
 
@@ -157,7 +158,7 @@ export function loadFile(file, opts){
     // A big file (or a wedged read) must not stall the follow-ups forever.
     setTimeout(tagsDone, 2500);
     lib.read(file,{
-      onSuccess(tag){
+      onSuccess:tag=>whenFree(()=>{
         if(token!==loadToken) return;   // a newer track already took over
         const t=tag.tags;
         if(!opts?.metadata && t.title) state.title=t.title;
@@ -169,20 +170,20 @@ export function loadFile(file, opts){
           const blob = new Blob([bytes],{type:t.picture.format});
           const url = URL.createObjectURL(blob);  // local, so a later load can't revoke it
           const img = new Image();
-          img.onload = ()=>{
+          img.onload = ()=>whenFree(()=>{
             URL.revokeObjectURL(url);
             if(token!==loadToken) return;
             state.tagArt = img;
             refreshArt();
             audio.dispatchEvent(new Event('vb:artdone'));
-          };
+          });
           img.onerror = ()=>{
             URL.revokeObjectURL(url);
             if(token===loadToken) audio.dispatchEvent(new Event('vb:artdone'));
           };
           img.src = url;
         }
-      },
+      }),
       onError(){ tagsDone(); }          // keep filename fallback
     });
   });

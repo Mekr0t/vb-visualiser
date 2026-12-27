@@ -13,10 +13,12 @@ import {clamp,withAlpha} from '../core/utils.js';
 import {cutWindow,transitionAt} from './transitions.js';
 import {levelsAt} from './camera.js';
 
-/* The project's photo animation counts only while there is a photo to animate:
-   without one, or with Custom background off, everything is as if it were off,
+// Whether the photo is what is behind everything: a video that has a frame covers it.
+export const photoShown=()=>state.customBg && !!state.customBgCanvas && !(state.videoBg && state.videoShown);
+/* The project's photo animation counts only while the photo shows: without one,
+   with Custom background off or under a video, everything is as if it were off,
    so 'image' can't leave an empty stage. */
-export const photoDirected=()=>state.photoMode!=='off' && state.customBg && !!state.customBgCanvas;
+export const photoDirected=()=>state.photoMode!=='off' && photoShown();
 // Animate Image: whatever a style says, nothing of the visualiser is drawn.
 export const photoOnly=()=>state.photoMode==='image' && photoDirected();
 
@@ -85,25 +87,32 @@ const smooth=x=>x*x*(3-2*x);
 export const defocus=k=>[smooth(clamp(k/.45,0,1)),smooth(clamp((k-.3)/.7,0,1))];
 
 /* Three box blurs in place, close to a Gaussian. Past an edge the edge pixel goes
-   on, so there is no dark or see-through rim. `data` is RGBA, w x h. */
-export function blurPixels(data,w,h,sigma){
+   on, so there is no dark or see-through rim. `data` is RGBA, w x h. The first
+   stops after each pass, to be gone on with when there is time. */
+export function blurPixels(...args){ for(const _ of blurring(...args)); }
+export function* blurring(data,w,h,sigma){
   const r=Math.max(1,Math.round((Math.sqrt(4*sigma*sigma+1)-1)/2)), size=2*r+1;
   let from=Float32Array.from(data), to=new Float32Array(from.length);
   // Colours count by their opacity, or see-through pixels would lend theirs.
   for(let i=0;i<from.length;i+=4) for(let k=0;k<3;k++) from[i+k]*=from[i+3]/255;
   const pass=(length,step,lines,line)=>{
+    const a=from, b=to;
     for(let j=0;j<lines;j++) for(let k=0;k<4;k++){
-      const o=j*line+k, at=i=>from[o+clamp(i,0,length-1)*step];
+      const o=j*line+k, end=o+(length-1)*step;
       let sum=0;
-      for(let i=-r;i<=r;i++) sum+=at(i);
-      for(let i=0;i<length;i++){
-        to[o+i*step]=sum/size;
-        sum+=at(i+r+1)-at(i-r);
+      for(let i=-r;i<=r;i++) sum+=a[clamp(o+i*step,o,end)];
+      for(let p=o, next=o+(r+1)*step, last=o-r*step; p<=end; p+=step, next+=step, last+=step){
+        b[p]=sum/size;
+        sum+=a[next<end?next:end]-a[last>o?last:o];
       }
     }
-    [from,to]=[to,from];
+    [from,to]=[b,a];
   };
-  for(let n=0;n<3;n++){ pass(w,4,h,w*4); pass(h,w*4,w,4); }
+  for(let n=0;n<3;n++){
+    yield; pass(w,4,h,w*4);
+    yield; pass(h,w*4,w,4);
+  }
+  yield;
   for(let i=0;i<data.length;i+=4){
     const a=from[i+3];
     for(let k=0;k<3;k++) data[i+k]=a>0?Math.min(255,from[i+k]*255/a):0;

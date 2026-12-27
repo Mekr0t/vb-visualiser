@@ -92,6 +92,8 @@ export async function storedLook(raw,media){
   // Synchronous from here: the renderer reads these from state and THEMES.
   const {format}=patch;
   return {format,draw(canvas){
+    // The clip of the open project says nothing about this one.
+    const videoShown=!!data.files.video;
     const keys=['art','artBgCanvas','customBgImage','customBgCanvas',...FRAMING];
     const kept=Object.fromEntries(keys.map(k=>[k,state[k]]));
     const auto={...THEMES.auto}, fromPhoto={...THEMES.image};
@@ -103,7 +105,7 @@ export async function storedLook(raw,media){
       if(background) buildCustomBg(background);
       Object.assign(THEMES.auto,(cover && extractPalette(cover)) || THEMES.studio,{label:auto.label});
       Object.assign(THEMES.image,imageTheme(background,data.options.imagePalette));
-      return renderScene(canvas,{...patch,hasTrack:true,art:cover,artBgCanvas:state.artBgCanvas,
+      return renderScene(canvas,{...patch,videoShown,hasTrack:true,art:cover,artBgCanvas:state.artBgCanvas,
         customBgCanvas:state.customBgCanvas},{format,disp,song:{at:data.duration*AT,length:data.duration}});
     }finally{
       Object.assign(state,kept);

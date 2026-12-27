@@ -1,0 +1,1377 @@
+{
+ "id": "2909442515-3879253827-2945443748-339473997",
+ "created": 1798326715964,
+ "rev": 6,
+ "updated": 1798326720679,
+ "current": {
+  "name": "Fixture v1",
+  "prefs": {
+   "format": "vertical",
+   "mode": "bars",
+   "theme": "ember",
+   "visualiser": true,
+   "flash": true,
+   "particles": true,
+   "shake": false,
+   "card": false,
+   "artBg": false,
+   "wm": true,
+   "safe": false,
+   "lyrics": true,
+   "sensV": 60,
+   "bgDarkness": 50,
+   "shakeIntensity": 0,
+   "wmText": "VB",
+   "recFps": 30,
+   "panelW": 300,
+   "safeZone": "off",
+   "multiExport": false,
+   "exportVertical": "range",
+   "exportWide": "full",
+   "fxTrails": 0,
+   "fxZoom": 35,
+   "fxGlitch": 0,
+   "fxVignette": 30,
+   "fxGrain": 0,
+   "typeSource": "title",
+   "lyrFont": "anton",
+   "lyrSize": 117,
+   "lyrPos": 50,
+   "lyrOutline": 32,
+   "lyrColor": "#ffffff",
+   "lyrThemeColor": false,
+   "lyrCaps": true,
+   "lyrAnim": "sweep",
+   "customAccents": [
+    "#7FE3FF",
+    "#FF7AC8",
+    "#FFD166"
+   ],
+   "customBgColor": "#101018",
+   "openSections": [
+    "sec-track",
+    "sec-lyrics",
+    "sec-lyrstyle",
+    "sec-visuals",
+    "sec-beat",
+    "sec-effects",
+    "sec-overlays",
+    "sec-bg",
+    "sec-cover",
+    "sec-export",
+    "sec-app"
+   ],
+   "estimateMode": "audio",
+   "director": true,
+   "studio": true
+  },
+  "options": {
+   "title": "fixture-song",
+   "artist": "Unknown artist",
+   "recRange": false,
+   "recFrom": 0,
+   "recTo": 0,
+   "customBg": true,
+   "useCustomArt": true,
+   "videoBg": false,
+   "vidRate": 1,
+   "bgFit": "cover",
+   "bgZoom": 100,
+   "bgX": 0,
+   "bgY": 0,
+   "coverFit": "cover",
+   "coverZoom": 100,
+   "coverX": 0,
+   "coverY": 0,
+   "vidFit": "cover",
+   "vidZoom": 100,
+   "vidX": 0,
+   "vidY": 0
+  },
+  "lyrics": {
+   "lines": [
+    {
+     "time": 3.1,
+     "text": "Paper boats along the river",
+     "words": [
+      {
+       "time": 3.1,
+       "text": "Paper "
+      },
+      {
+       "time": 4.1,
+       "text": "boats "
+      },
+      {
+       "time": 4.6,
+       "text": "along "
+      },
+      {
+       "time": 5.6,
+       "text": "the "
+      },
+      {
+       "time": 6.1,
+       "text": "river"
+      }
+     ],
+     "wordsEst": true
+    },
+    {
+     "time": 8,
+     "text": "Carry every word we said",
+     "words": [
+      {
+       "time": 8,
+       "text": "Carry "
+      },
+      {
+       "time": 9,
+       "text": "every "
+      },
+      {
+       "time": 10.5,
+       "text": "word "
+      },
+      {
+       "time": 11,
+       "text": "we "
+      },
+      {
+       "time": 11.5,
+       "text": "said"
+      }
+     ],
+     "wordsEst": true
+    },
+    {
+     "time": 13.1,
+     "text": "Light it up and let it burn",
+     "words": [
+      {
+       "time": 13.1,
+       "text": "Light "
+      },
+      {
+       "time": 13.6,
+       "text": "it "
+      },
+      {
+       "time": 14.1,
+       "text": "up "
+      },
+      {
+       "time": 14.6,
+       "text": "and "
+      },
+      {
+       "time": 15.1,
+       "text": "let "
+      },
+      {
+       "time": 15.6,
+       "text": "it "
+      },
+      {
+       "time": 16.1,
+       "text": "burn"
+      }
+     ],
+     "wordsEst": true
+    },
+    {
+     "time": 18,
+     "text": "We were louder than the city",
+     "words": [
+      {
+       "time": 18,
+       "text": "We "
+      },
+      {
+       "time": 18.5,
+       "text": "were "
+      },
+      {
+       "time": 19,
+       "text": "louder "
+      },
+      {
+       "time": 20,
+       "text": "than "
+      },
+      {
+       "time": 20.5,
+       "text": "the "
+      },
+      {
+       "time": 21,
+       "text": "city"
+      }
+     ],
+     "wordsEst": true
+    },
+    {
+     "time": 25,
+     "text": "Quiet now the water settles",
+     "words": [
+      {
+       "time": 25,
+       "text": "Quiet "
+      },
+      {
+       "time": 25.5,
+       "text": "now "
+      },
+      {
+       "time": 26,
+       "text": "the "
+      },
+      {
+       "time": 26.5,
+       "text": "water "
+      },
+      {
+       "time": 27.5,
+       "text": "settles"
+      }
+     ],
+     "wordsEst": true
+    },
+    {
+     "time": 31,
+     "text": "Hold the morning in your hand",
+     "words": [
+      {
+       "time": 31,
+       "text": "Hold "
+      },
+      {
+       "time": 31.5,
+       "text": "the "
+      },
+      {
+       "time": 32,
+       "text": "morning "
+      },
+      {
+       "time": 33,
+       "text": "in "
+      },
+      {
+       "time": 33.5,
+       "text": "your "
+      },
+      {
+       "time": 34,
+       "text": "hand"
+      }
+     ],
+     "wordsEst": true
+    },
+    {
+     "time": 36,
+     "text": "Light it up and let it burn",
+     "words": [
+      {
+       "time": 36,
+       "text": "Light "
+      },
+      {
+       "time": 36.5,
+       "text": "it "
+      },
+      {
+       "time": 37,
+       "text": "up "
+      },
+      {
+       "time": 37.5,
+       "text": "and "
+      },
+      {
+       "time": 38,
+       "text": "let "
+      },
+      {
+       "time": 38.5,
+       "text": "it "
+      },
+      {
+       "time": 39,
+       "text": "burn"
+      }
+     ],
+     "wordsEst": true
+    },
+    {
+     "time": 40,
+     "text": "We were louder than the city",
+     "words": [
+      {
+       "time": 40,
+       "text": "We "
+      },
+      {
+       "time": 40.375,
+       "text": "were "
+      },
+      {
+       "time": 40.75,
+       "text": "louder "
+      },
+      {
+       "time": 41.5,
+       "text": "than "
+      },
+      {
+       "time": 41.875,
+       "text": "the "
+      },
+      {
+       "time": 42.25,
+       "text": "city"
+      }
+     ],
+     "wordsEst": true
+    },
+    {
+     "time": 43,
+     "text": "",
+     "words": null
+    }
+   ],
+   "plain": false,
+   "offsetMs": 0,
+   "edited": true,
+   "source": "hand-synced"
+  },
+  "cuts": [
+   {
+    "time": 13,
+    "name": "Pulse",
+    "transition": "split",
+    "lyr": {
+     "lyrSize": 117
+    }
+   },
+   {
+    "time": 24,
+    "name": "Silk",
+    "transition": "auto"
+   },
+   {
+    "time": 36,
+    "name": "Black Hole",
+    "transition": "dive",
+    "style": {
+     "mode": "eclipse",
+     "theme": "studio",
+     "visualiser": true,
+     "flash": true,
+     "particles": false,
+     "shake": false,
+     "card": false,
+     "lyrCaps": false,
+     "lyrThemeColor": true,
+     "lyrColor": "#ffffff",
+     "lyrAnim": "editorial",
+     "lyrFont": "serif",
+     "lyrSize": 117,
+     "lyrPos": 50,
+     "lyrOutline": 32,
+     "fxTrails": 20,
+     "fxZoom": 16,
+     "fxGlitch": 0,
+     "fxVignette": 52,
+     "fxGrain": 24,
+     "typeSource": "title",
+     "shakeIntensity": 0,
+     "customAccents": [
+      "#7FE3FF",
+      "#FF7AC8",
+      "#FFD166"
+     ],
+     "customBgColor": "#101018"
+    }
+   },
+   {
+    "time": 40,
+    "name": "My glass",
+    "transition": "cut",
+    "style": {
+     "mode": "crystal",
+     "theme": "soda",
+     "visualiser": true,
+     "flash": true,
+     "particles": false,
+     "shake": false,
+     "card": false,
+     "lyrCaps": false,
+     "lyrThemeColor": true,
+     "lyrColor": "#ffffff",
+     "lyrAnim": "editorial",
+     "lyrFont": "serif",
+     "lyrSize": 117,
+     "lyrPos": 50,
+     "lyrOutline": 32,
+     "fxTrails": 0,
+     "fxZoom": 0,
+     "fxGlitch": 0,
+     "fxVignette": 30,
+     "fxGrain": 0,
+     "typeSource": "title",
+     "shakeIntensity": 0,
+     "customAccents": [
+      "#7FE3FF",
+      "#FF7AC8",
+      "#FFD166"
+     ],
+     "customBgColor": "#101018"
+    }
+   }
+  ],
+  "files": {
+   "audio": "1694806563-2240135935-3899810-656311370",
+   "cover": "2983876174-1983839330-3433974335-3716983413",
+   "background": "4244921797-1723379591-478875896-505332291"
+  },
+  "duration": 44,
+  "position": 12.5
+ },
+ "history": [
+  {
+   "name": "Fixture v1",
+   "prefs": {
+    "format": "vertical",
+    "mode": "bars",
+    "theme": "ember",
+    "visualiser": true,
+    "flash": true,
+    "particles": true,
+    "shake": false,
+    "card": false,
+    "artBg": false,
+    "wm": true,
+    "safe": false,
+    "lyrics": true,
+    "sensV": 60,
+    "bgDarkness": 50,
+    "shakeIntensity": 0,
+    "wmText": "VB",
+    "recFps": 30,
+    "panelW": 300,
+    "safeZone": "off",
+    "multiExport": false,
+    "exportVertical": "range",
+    "exportWide": "full",
+    "fxTrails": 0,
+    "fxZoom": 35,
+    "fxGlitch": 0,
+    "fxVignette": 30,
+    "fxGrain": 0,
+    "typeSource": "title",
+    "lyrFont": "anton",
+    "lyrSize": 117,
+    "lyrPos": 50,
+    "lyrOutline": 32,
+    "lyrColor": "#ffffff",
+    "lyrThemeColor": false,
+    "lyrCaps": true,
+    "lyrAnim": "sweep",
+    "customAccents": [
+     "#7FE3FF",
+     "#FF7AC8",
+     "#FFD166"
+    ],
+    "customBgColor": "#101018",
+    "openSections": [
+     "sec-track",
+     "sec-lyrics",
+     "sec-lyrstyle",
+     "sec-visuals",
+     "sec-beat",
+     "sec-effects",
+     "sec-overlays",
+     "sec-bg",
+     "sec-cover",
+     "sec-export",
+     "sec-app"
+    ],
+    "estimateMode": "audio",
+    "director": true,
+    "studio": true
+   },
+   "options": {
+    "title": "fixture-song",
+    "artist": "Unknown artist",
+    "recRange": false,
+    "recFrom": 0,
+    "recTo": 0,
+    "customBg": true,
+    "useCustomArt": true,
+    "videoBg": false,
+    "vidRate": 1,
+    "bgFit": "cover",
+    "bgZoom": 100,
+    "bgX": 0,
+    "bgY": 0,
+    "coverFit": "cover",
+    "coverZoom": 100,
+    "coverX": 0,
+    "coverY": 0,
+    "vidFit": "cover",
+    "vidZoom": 100,
+    "vidX": 0,
+    "vidY": 0
+   },
+   "lyrics": {
+    "lines": [
+     {
+      "time": 3.1,
+      "text": "Paper boats along the river",
+      "words": [
+       {
+        "time": 3.1,
+        "text": "Paper "
+       },
+       {
+        "time": 4.1,
+        "text": "boats "
+       },
+       {
+        "time": 4.6,
+        "text": "along "
+       },
+       {
+        "time": 5.6,
+        "text": "the "
+       },
+       {
+        "time": 6.1,
+        "text": "river"
+       }
+      ],
+      "wordsEst": true
+     },
+     {
+      "time": 8,
+      "text": "Carry every word we said",
+      "words": [
+       {
+        "time": 8,
+        "text": "Carry "
+       },
+       {
+        "time": 9,
+        "text": "every "
+       },
+       {
+        "time": 10.5,
+        "text": "word "
+       },
+       {
+        "time": 11,
+        "text": "we "
+       },
+       {
+        "time": 11.5,
+        "text": "said"
+       }
+      ],
+      "wordsEst": true
+     },
+     {
+      "time": 13.1,
+      "text": "Light it up and let it burn",
+      "words": [
+       {
+        "time": 13.1,
+        "text": "Light "
+       },
+       {
+        "time": 13.6,
+        "text": "it "
+       },
+       {
+        "time": 14.1,
+        "text": "up "
+       },
+       {
+        "time": 14.6,
+        "text": "and "
+       },
+       {
+        "time": 15.1,
+        "text": "let "
+       },
+       {
+        "time": 15.6,
+        "text": "it "
+       },
+       {
+        "time": 16.1,
+        "text": "burn"
+       }
+      ],
+      "wordsEst": true
+     },
+     {
+      "time": 18,
+      "text": "We were louder than the city",
+      "words": [
+       {
+        "time": 18,
+        "text": "We "
+       },
+       {
+        "time": 18.5,
+        "text": "were "
+       },
+       {
+        "time": 19,
+        "text": "louder "
+       },
+       {
+        "time": 20,
+        "text": "than "
+       },
+       {
+        "time": 20.5,
+        "text": "the "
+       },
+       {
+        "time": 21,
+        "text": "city"
+       }
+      ],
+      "wordsEst": true
+     },
+     {
+      "time": 25,
+      "text": "Quiet now the water settles",
+      "words": [
+       {
+        "time": 25,
+        "text": "Quiet "
+       },
+       {
+        "time": 25.5,
+        "text": "now "
+       },
+       {
+        "time": 26,
+        "text": "the "
+       },
+       {
+        "time": 26.5,
+        "text": "water "
+       },
+       {
+        "time": 27.5,
+        "text": "settles"
+       }
+      ],
+      "wordsEst": true
+     },
+     {
+      "time": 31,
+      "text": "Hold the morning in your hand",
+      "words": [
+       {
+        "time": 31,
+        "text": "Hold "
+       },
+       {
+        "time": 31.5,
+        "text": "the "
+       },
+       {
+        "time": 32,
+        "text": "morning "
+       },
+       {
+        "time": 33,
+        "text": "in "
+       },
+       {
+        "time": 33.5,
+        "text": "your "
+       },
+       {
+        "time": 34,
+        "text": "hand"
+       }
+      ],
+      "wordsEst": true
+     },
+     {
+      "time": 36,
+      "text": "Light it up and let it burn",
+      "words": [
+       {
+        "time": 36,
+        "text": "Light "
+       },
+       {
+        "time": 36.5,
+        "text": "it "
+       },
+       {
+        "time": 37,
+        "text": "up "
+       },
+       {
+        "time": 37.5,
+        "text": "and "
+       },
+       {
+        "time": 38,
+        "text": "let "
+       },
+       {
+        "time": 38.5,
+        "text": "it "
+       },
+       {
+        "time": 39,
+        "text": "burn"
+       }
+      ],
+      "wordsEst": true
+     },
+     {
+      "time": 40,
+      "text": "We were louder than the city",
+      "words": [
+       {
+        "time": 40,
+        "text": "We "
+       },
+       {
+        "time": 40.375,
+        "text": "were "
+       },
+       {
+        "time": 40.75,
+        "text": "louder "
+       },
+       {
+        "time": 41.5,
+        "text": "than "
+       },
+       {
+        "time": 41.875,
+        "text": "the "
+       },
+       {
+        "time": 42.25,
+        "text": "city"
+       }
+      ],
+      "wordsEst": true
+     },
+     {
+      "time": 43,
+      "text": "",
+      "words": null
+     }
+    ],
+    "plain": false,
+    "offsetMs": 0,
+    "edited": true,
+    "source": "hand-synced"
+   },
+   "cuts": [
+    {
+     "time": 13,
+     "name": "Pulse",
+     "transition": "split",
+     "lyr": {
+      "lyrSize": 117
+     }
+    },
+    {
+     "time": 24,
+     "name": "Afterglow",
+     "transition": "auto",
+     "style": {
+      "mode": "horizon",
+      "theme": "studio",
+      "visualiser": true,
+      "flash": false,
+      "particles": false,
+      "shake": false,
+      "card": false,
+      "lyrCaps": false,
+      "lyrThemeColor": true,
+      "lyrColor": "#ffffff",
+      "lyrAnim": "stills",
+      "lyrFont": "serif",
+      "lyrSize": 117,
+      "lyrPos": 50,
+      "lyrOutline": 32,
+      "fxTrails": 1,
+      "fxZoom": 1,
+      "fxGlitch": 0,
+      "fxVignette": 37,
+      "fxGrain": 10,
+      "typeSource": "title",
+      "shakeIntensity": 0,
+      "customAccents": [
+       "#7FE3FF",
+       "#FF7AC8",
+       "#FFD166"
+      ],
+      "customBgColor": "#101018"
+     }
+    },
+    {
+     "time": 36,
+     "name": "Black Hole",
+     "transition": "dive",
+     "style": {
+      "mode": "eclipse",
+      "theme": "studio",
+      "visualiser": true,
+      "flash": true,
+      "particles": false,
+      "shake": false,
+      "card": false,
+      "lyrCaps": false,
+      "lyrThemeColor": true,
+      "lyrColor": "#ffffff",
+      "lyrAnim": "editorial",
+      "lyrFont": "serif",
+      "lyrSize": 117,
+      "lyrPos": 50,
+      "lyrOutline": 32,
+      "fxTrails": 20,
+      "fxZoom": 16,
+      "fxGlitch": 0,
+      "fxVignette": 52,
+      "fxGrain": 24,
+      "typeSource": "title",
+      "shakeIntensity": 0,
+      "customAccents": [
+       "#7FE3FF",
+       "#FF7AC8",
+       "#FFD166"
+      ],
+      "customBgColor": "#101018"
+     }
+    },
+    {
+     "time": 40,
+     "name": "My glass",
+     "transition": "cut",
+     "style": {
+      "mode": "crystal",
+      "theme": "soda",
+      "visualiser": true,
+      "flash": true,
+      "particles": false,
+      "shake": false,
+      "card": false,
+      "lyrCaps": false,
+      "lyrThemeColor": true,
+      "lyrColor": "#ffffff",
+      "lyrAnim": "editorial",
+      "lyrFont": "serif",
+      "lyrSize": 117,
+      "lyrPos": 50,
+      "lyrOutline": 32,
+      "fxTrails": 0,
+      "fxZoom": 0,
+      "fxGlitch": 0,
+      "fxVignette": 30,
+      "fxGrain": 0,
+      "typeSource": "title",
+      "shakeIntensity": 0,
+      "customAccents": [
+       "#7FE3FF",
+       "#FF7AC8",
+       "#FFD166"
+      ],
+      "customBgColor": "#101018"
+     }
+    }
+   ],
+   "files": {
+    "audio": "1694806563-2240135935-3899810-656311370",
+    "cover": "2983876174-1983839330-3433974335-3716983413",
+    "background": "4244921797-1723379591-478875896-505332291"
+   },
+   "duration": 44,
+   "position": 13.1,
+   "savedAt": 1798326720090,
+   "manual": true
+  },
+  {
+   "name": "Fixture v1",
+   "prefs": {
+    "format": "vertical",
+    "mode": "bars",
+    "theme": "ember",
+    "visualiser": true,
+    "flash": true,
+    "particles": true,
+    "shake": false,
+    "card": false,
+    "artBg": false,
+    "wm": true,
+    "safe": false,
+    "lyrics": true,
+    "sensV": 60,
+    "bgDarkness": 50,
+    "shakeIntensity": 0,
+    "wmText": "VB",
+    "recFps": 30,
+    "panelW": 300,
+    "safeZone": "off",
+    "multiExport": false,
+    "exportVertical": "range",
+    "exportWide": "full",
+    "fxTrails": 0,
+    "fxZoom": 35,
+    "fxGlitch": 0,
+    "fxVignette": 30,
+    "fxGrain": 0,
+    "typeSource": "title",
+    "lyrFont": "anton",
+    "lyrSize": 117,
+    "lyrPos": 50,
+    "lyrOutline": 32,
+    "lyrColor": "#ffffff",
+    "lyrThemeColor": false,
+    "lyrCaps": true,
+    "lyrAnim": "sweep",
+    "customAccents": [
+     "#7FE3FF",
+     "#FF7AC8",
+     "#FFD166"
+    ],
+    "customBgColor": "#101018",
+    "openSections": [
+     "sec-track",
+     "sec-lyrics",
+     "sec-lyrstyle",
+     "sec-visuals",
+     "sec-beat",
+     "sec-effects",
+     "sec-overlays",
+     "sec-bg",
+     "sec-cover",
+     "sec-export",
+     "sec-app"
+    ],
+    "estimateMode": "audio",
+    "director": true,
+    "studio": true
+   },
+   "options": {
+    "title": "fixture-song",
+    "artist": "Unknown artist",
+    "recRange": false,
+    "recFrom": 0,
+    "recTo": 0,
+    "customBg": true,
+    "useCustomArt": true,
+    "videoBg": false,
+    "vidRate": 1,
+    "bgFit": "cover",
+    "bgZoom": 100,
+    "bgX": 0,
+    "bgY": 0,
+    "coverFit": "cover",
+    "coverZoom": 100,
+    "coverX": 0,
+    "coverY": 0,
+    "vidFit": "cover",
+    "vidZoom": 100,
+    "vidX": 0,
+    "vidY": 0
+   },
+   "lyrics": {
+    "lines": [
+     {
+      "time": 3.1,
+      "text": "Paper boats along the river",
+      "words": [
+       {
+        "time": 3.1,
+        "text": "Paper "
+       },
+       {
+        "time": 4.1,
+        "text": "boats "
+       },
+       {
+        "time": 4.6,
+        "text": "along "
+       },
+       {
+        "time": 5.6,
+        "text": "the "
+       },
+       {
+        "time": 6.1,
+        "text": "river"
+       }
+      ],
+      "wordsEst": true
+     },
+     {
+      "time": 8,
+      "text": "Carry every word we said",
+      "words": [
+       {
+        "time": 8,
+        "text": "Carry "
+       },
+       {
+        "time": 9,
+        "text": "every "
+       },
+       {
+        "time": 10.5,
+        "text": "word "
+       },
+       {
+        "time": 11,
+        "text": "we "
+       },
+       {
+        "time": 11.5,
+        "text": "said"
+       }
+      ],
+      "wordsEst": true
+     },
+     {
+      "time": 13,
+      "text": "Light it up and let it burn",
+      "words": [
+       {
+        "time": 13,
+        "text": "Light "
+       },
+       {
+        "time": 13.5,
+        "text": "it "
+       },
+       {
+        "time": 14,
+        "text": "up "
+       },
+       {
+        "time": 14.5,
+        "text": "and "
+       },
+       {
+        "time": 15,
+        "text": "let "
+       },
+       {
+        "time": 15.5,
+        "text": "it "
+       },
+       {
+        "time": 16,
+        "text": "burn"
+       }
+      ],
+      "wordsEst": true
+     },
+     {
+      "time": 18,
+      "text": "We were louder than the city",
+      "words": [
+       {
+        "time": 18,
+        "text": "We "
+       },
+       {
+        "time": 18.5,
+        "text": "were "
+       },
+       {
+        "time": 19,
+        "text": "louder "
+       },
+       {
+        "time": 20,
+        "text": "than "
+       },
+       {
+        "time": 20.5,
+        "text": "the "
+       },
+       {
+        "time": 21,
+        "text": "city"
+       }
+      ],
+      "wordsEst": true
+     },
+     {
+      "time": 25,
+      "text": "Quiet now the water settles",
+      "words": [
+       {
+        "time": 25,
+        "text": "Quiet "
+       },
+       {
+        "time": 25.5,
+        "text": "now "
+       },
+       {
+        "time": 26,
+        "text": "the "
+       },
+       {
+        "time": 26.5,
+        "text": "water "
+       },
+       {
+        "time": 27.5,
+        "text": "settles"
+       }
+      ],
+      "wordsEst": true
+     },
+     {
+      "time": 31,
+      "text": "Hold the morning in your hand",
+      "words": [
+       {
+        "time": 31,
+        "text": "Hold "
+       },
+       {
+        "time": 31.5,
+        "text": "the "
+       },
+       {
+        "time": 32,
+        "text": "morning "
+       },
+       {
+        "time": 33,
+        "text": "in "
+       },
+       {
+        "time": 33.5,
+        "text": "your "
+       },
+       {
+        "time": 34,
+        "text": "hand"
+       }
+      ],
+      "wordsEst": true
+     },
+     {
+      "time": 36,
+      "text": "Light it up and let it burn",
+      "words": [
+       {
+        "time": 36,
+        "text": "Light "
+       },
+       {
+        "time": 36.5,
+        "text": "it "
+       },
+       {
+        "time": 37,
+        "text": "up "
+       },
+       {
+        "time": 37.5,
+        "text": "and "
+       },
+       {
+        "time": 38,
+        "text": "let "
+       },
+       {
+        "time": 38.5,
+        "text": "it "
+       },
+       {
+        "time": 39,
+        "text": "burn"
+       }
+      ],
+      "wordsEst": true
+     },
+     {
+      "time": 40,
+      "text": "We were louder than the city",
+      "words": [
+       {
+        "time": 40,
+        "text": "We "
+       },
+       {
+        "time": 40.375,
+        "text": "were "
+       },
+       {
+        "time": 40.75,
+        "text": "louder "
+       },
+       {
+        "time": 41.5,
+        "text": "than "
+       },
+       {
+        "time": 41.875,
+        "text": "the "
+       },
+       {
+        "time": 42.25,
+        "text": "city"
+       }
+      ],
+      "wordsEst": true
+     },
+     {
+      "time": 43,
+      "text": "",
+      "words": null
+     }
+    ],
+    "plain": false,
+    "offsetMs": 0,
+    "edited": true,
+    "source": "hand-synced"
+   },
+   "cuts": [
+    {
+     "time": 13,
+     "name": "Pulse",
+     "transition": "split",
+     "lyr": {
+      "lyrSize": 117
+     }
+    },
+    {
+     "time": 24,
+     "name": "Afterglow",
+     "transition": "roll",
+     "style": {
+      "mode": "horizon",
+      "theme": "studio",
+      "visualiser": true,
+      "flash": false,
+      "particles": false,
+      "shake": false,
+      "card": false,
+      "lyrCaps": false,
+      "lyrThemeColor": true,
+      "lyrColor": "#ffffff",
+      "lyrAnim": "stills",
+      "lyrFont": "serif",
+      "lyrSize": 117,
+      "lyrPos": 50,
+      "lyrOutline": 32,
+      "fxTrails": 1,
+      "fxZoom": 1,
+      "fxGlitch": 0,
+      "fxVignette": 37,
+      "fxGrain": 10,
+      "typeSource": "title",
+      "shakeIntensity": 0,
+      "customAccents": [
+       "#7FE3FF",
+       "#FF7AC8",
+       "#FFD166"
+      ],
+      "customBgColor": "#101018"
+     }
+    },
+    {
+     "time": 36,
+     "name": "Black Hole",
+     "transition": "dive",
+     "style": {
+      "mode": "eclipse",
+      "theme": "studio",
+      "visualiser": true,
+      "flash": true,
+      "particles": false,
+      "shake": false,
+      "card": false,
+      "lyrCaps": false,
+      "lyrThemeColor": true,
+      "lyrColor": "#ffffff",
+      "lyrAnim": "editorial",
+      "lyrFont": "serif",
+      "lyrSize": 117,
+      "lyrPos": 50,
+      "lyrOutline": 32,
+      "fxTrails": 20,
+      "fxZoom": 16,
+      "fxGlitch": 0,
+      "fxVignette": 52,
+      "fxGrain": 24,
+      "typeSource": "title",
+      "shakeIntensity": 0,
+      "customAccents": [
+       "#7FE3FF",
+       "#FF7AC8",
+       "#FFD166"
+      ],
+      "customBgColor": "#101018"
+     }
+    },
+    {
+     "time": 40,
+     "name": "My glass",
+     "transition": "cut",
+     "style": {
+      "mode": "crystal",
+      "theme": "soda",
+      "visualiser": true,
+      "flash": true,
+      "particles": false,
+      "shake": false,
+      "card": false,
+      "lyrCaps": false,
+      "lyrThemeColor": true,
+      "lyrColor": "#ffffff",
+      "lyrAnim": "editorial",
+      "lyrFont": "serif",
+      "lyrSize": 117,
+      "lyrPos": 50,
+      "lyrOutline": 32,
+      "fxTrails": 0,
+      "fxZoom": 0,
+      "fxGlitch": 0,
+      "fxVignette": 30,
+      "fxGrain": 0,
+      "typeSource": "title",
+      "shakeIntensity": 0,
+      "customAccents": [
+       "#7FE3FF",
+       "#FF7AC8",
+       "#FFD166"
+      ],
+      "customBgColor": "#101018"
+     }
+    }
+   ],
+   "files": {
+    "audio": "1694806563-2240135935-3899810-656311370",
+    "cover": "2983876174-1983839330-3433974335-3716983413",
+    "background": "4244921797-1723379591-478875896-505332291"
+   },
+   "duration": 44,
+   "position": 3.1,
+   "savedAt": 1798326719452,
+   "manual": true
+  }
+ ]
+}

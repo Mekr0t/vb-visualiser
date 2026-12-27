@@ -22,7 +22,7 @@ function ago(t){
     if(Math.abs(s)>=size) return relative.format(Math.round(s/size),unit);
   return 'just now';
 }
-const scenes=entry=>entry.cuts.length?entry.cuts.length+1+' scenes':'1 scene';
+const scenes=entry=>entry.cuts?.length?entry.cuts.length+1+' scenes':'1 scene';
 const fold=text=>text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
 
 /* `actions`: perform(fn) runs one at a time and reports errors; open, duplicate,
@@ -119,7 +119,7 @@ export function initProjectGallery(actions,draw){
     const open=()=>actions.perform(()=>actions.open(doc));
     const thumb=element('span',{className:'thumb'});
     if(mine) thumb.append(element('span',{className:'badge',textContent:'Current'}));
-    const wide=doc.current.prefs.format==='wide';
+    const wide=doc.current.prefs?.format==='wide';
     if(wide) thumb.classList.add('wide');
     thumb.append(element('span',{className:'cta',textContent:verb}));
     const primary=element('button',{type:'button',className:'projectOpen',onclick:open},thumb);
@@ -173,7 +173,7 @@ export function initProjectGallery(actions,draw){
       return element('li',{},
         element('div',{},
           element('strong',{textContent:(entry.manual?'Saved':'Auto')+' · '+date(entry.savedAt)}),
-          element('span',{textContent:[entry.name,fmtTime(entry.duration),scenes(entry),FORMATS[entry.prefs.format]?.label??'9:16',ago(entry.savedAt)].join(' · ')})),
+          element('span',{textContent:[entry.name,fmtTime(entry.duration),scenes(entry),FORMATS[entry.prefs?.format]?.label??'9:16',ago(entry.savedAt)].join(' · ')})),
         restore);
     });
     const view=element('section',{className:'versions'},back,

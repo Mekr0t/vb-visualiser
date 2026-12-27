@@ -1,4 +1,5 @@
 import {presets,validStyle} from './looks.js';
+import {SCHEMA,versionOf,migrateLibrary} from '../core/schema.js';
 
 /*
   Favourites and the user's own presets, across all projects.
@@ -15,8 +16,11 @@ const BUILTIN='builtin:', USER='user:';
 export const library={
   favorites:[],        // ids, oldest first
   presets:[],          // {id,name,style}
-  persistent:true      // false = storage refused, everything lasts until reload
+  persistent:true,     // false = storage refused, everything lasts until reload
+  notice:''            // why what is stored is left alone, if it is
 };
+// Stored records that can't be shown, written back as they were.
+let unread=[], unreadFavorites=[];
 
 const find=id=>library.presets.find(p=>p.id===id);
 const exists=id=>typeof id==='string' &&
@@ -42,22 +46,44 @@ function uniqueName(name,own){
 
 /* ---------------- storage ---------------- */
 
+// A library this app can't read as a whole is never written over.
+function leave(error){
+  library.notice=error.newer
+    ? 'Your presets and favorites were saved by a newer version of VB Studio. Reload the page.'
+    : 'Your saved presets and favorites can’t be read. Changes here aren’t saved.';
+}
+
+// What is stored, or an error. Only nothing at all is an empty library.
+function parse(raw){
+  if(raw===null) return {};
+  const saved=JSON.parse(raw);
+  if(!saved || typeof saved!=='object' || Array.isArray(saved)) throw Error('Not a library');
+  versionOf(saved);
+  for(const list of [saved.favorites,saved.presets])
+    if(list!==undefined && !Array.isArray(list)) throw Error('Not a list');
+  return saved;
+}
+
 function load(){
   let raw=null;
-  library.favorites=[]; library.presets=[];
+  library.favorites=[]; library.presets=[]; library.notice='';
+  unread=[]; unreadFavorites=[];
   try{ raw=localStorage.getItem(KEY); }
   catch{ library.persistent=false; }
-  let saved=null;
-  try{ saved=JSON.parse(raw); }catch{ /* malformed: start empty */ }
-  for(const entry of Array.isArray(saved?.presets)?saved.presets:[]){
-    if(library.presets.length>=MAX) break;
+  let saved, read;
+  try{ saved=parse(raw); read=migrateLibrary(saved); }
+  catch(error){ leave(error); return; }
+  (saved.presets??[]).forEach((original,i)=>{
+    const entry=read.presets[i];
     const {id,name}=entry??{}, style=validStyle(entry?.style);
-    if(!style || typeof id!=='string' || !id.startsWith(USER) || find(id) ||
-       typeof name!=='string' || !name.trim()) continue;
-    library.presets.push({id,name:uniqueName(name),style});
-  }
-  for(const id of Array.isArray(saved?.favorites)?saved.favorites:[])
-    if(exists(id) && !library.favorites.includes(id)) library.favorites.push(id);
+    if(library.presets.length<MAX && style && typeof id==='string' && id.startsWith(USER) &&
+       !find(id) && typeof name==='string' && name.trim())
+      library.presets.push({id,name:uniqueName(name),style});
+    else unread.push(original);
+  });
+  for(const id of saved.favorites??[])
+    if(exists(id)){ if(!library.favorites.includes(id)) library.favorites.push(id); }
+    else if(unread.some(entry=>entry?.id===id)) unreadFavorites.push(id);
 }
 
 const listeners=new Set();
@@ -68,12 +94,22 @@ export function onLibraryChange(fn){
   listeners.add(fn);
   return ()=>listeners.delete(fn);
 }
+// Another tab may have stored what can't be read here since this one last did.
+function mayWrite(){
+  if(library.notice) return false;
+  let raw=null;
+  try{ raw=localStorage.getItem(KEY); }catch{ /* refused, and so will writing be */ }
+  try{ parse(raw); return true; }
+  catch(error){ leave(error); return false; }
+}
 function changed(){
-  const {favorites,presets:own}=library;
-  try{
-    localStorage.setItem(KEY,JSON.stringify({favorites,presets:own}));
-    library.persistent=true;
-  }catch{ library.persistent=false; }   // private mode or quota
+  if(mayWrite()){
+    const favorites=[...library.favorites,...unreadFavorites], own=[...library.presets,...unread];
+    try{
+      localStorage.setItem(KEY,JSON.stringify({schema:SCHEMA,favorites,presets:own}));
+      library.persistent=true;
+    }catch{ library.persistent=false; }   // private mode or quota
+  }
   notify();
 }
 
@@ -119,7 +155,7 @@ export function addPreset(name,style){
   checkRoom();
   const clean=checked(style);
   let id;
-  do id=USER+Math.random().toString(36).slice(2,12); while(find(id));
+  do id=USER+Math.random().toString(36).slice(2,12); while(find(id) || unread.some(p=>p?.id===id));
   const preset={id,name:uniqueName(name),style:clean};
   library.presets=[...library.presets,preset];
   changed();

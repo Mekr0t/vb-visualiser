@@ -7,8 +7,8 @@ import {state} from '../core/state.js';
 import {audio} from '../audio/audio.js';
 import {THEMES,LYRIC_FONTS} from '../core/config.js';
 import {lyr,splitWords,sweepChars} from '../lyrics/lyrics.js';
-import {activeCut,cutStyle,trackCuts,validCuts} from '../edit/looks.js';
-import {validateSettings} from '../core/prefs.js';
+import {activeCut,cutStyle,trackCuts} from '../edit/looks.js';
+import {readEntry} from './project-file.js';
 import {buildArtBg,buildCustomBg} from '../render/assets.js';
 import {extractPalette} from '../render/palette.js';
 import {renderScene,draftStyle} from '../render/preview.js';
@@ -65,16 +65,16 @@ async function image(blob){
   finally{ URL.revokeObjectURL(url); }
 }
 
-/* A stored project: `data` is its current entry, `media(kind)` gives a file of
-   it. Tag art isn't stored on its own, so only an uploaded cover shows. */
-export async function storedLook(data,media){
-  const patch={format:'vertical'};
-  for(const [key,value] of Object.entries(data.prefs)){
-    try{ validateSettings({[key]:value}); patch[key]=value; }catch{}
-  }
+/* A stored project: `raw` is its current entry, `media(kind)` gives a file of
+   it. Tag art isn't stored on its own, so only an uploaded cover shows. Null if
+   the entry is newer than this app or damaged. */
+export async function storedLook(raw,media){
+  let data;
+  try{ data=readEntry(raw); }catch{ return null; }
+  const patch={...data.prefs};
   for(const [key,value] of Object.entries(data.options))
     if(Object.hasOwn(state,key) && typeof value===typeof state[key]) patch[key]=value;
-  const cut=activeCut(validCuts(data.cuts,data.duration),data.duration*AT);
+  const cut=activeCut(data.cuts,data.duration*AT);
   if(cut) for(const [key,value] of Object.entries(cutStyle(cut)))
     if(patch.lyrAnim!=='depth' || !key.startsWith('lyr')) patch[key]=value;
   const disp=patch.lyrics===false?null:lyricPose(data.lyrics.lines);

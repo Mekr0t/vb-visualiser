@@ -2,11 +2,12 @@ import {$,clamp,fmtTime} from '../core/utils.js';
 import {audio} from '../audio/audio.js';
 import {state} from '../core/state.js';
 import {lyr,onLyricsChange,setLineTime,saveSync,syncKey} from '../lyrics/lyrics.js';
-import {sequence,activeCut,looks,validCuts,transitions,trackCuts,withLettering} from '../edit/looks.js';
+import {sequence,activeCut,looks,readCuts,transitions,trackCuts,withLettering} from '../edit/looks.js';
 import {library,getStyle,onLibraryChange} from '../edit/library.js';
 import {nearestHit} from '../audio/director.js';
 import {edit} from '../edit/history.js';
 import {createPacer} from '../core/pace.js';
+import {versionOf,migrateCuts,packCuts} from '../core/schema.js';
 
 const HELP='Click a block to seek · Drag to retime · Use + to zoom';
 
@@ -19,6 +20,7 @@ export function initTimeline(refreshStyle,showTool){
   const view=$('trackScroll'), track=$('trackContent'), hint=$('editHint');
   const select=$('nextLook');
   let duration=0, zoom=1, key='', last, moving=false;
+  let locked='';     // why this song's stored cuts are left alone
   for(const [name] of looks) select.add(new Option(name,name));
   const own=document.createElement('optgroup');
   own.label='My presets';
@@ -69,10 +71,37 @@ export function initTimeline(refreshStyle,showTool){
   audio.addEventListener('play',()=>requestAnimationFrame(follow));
   for(const event of ['timeupdate','seeked','pause']) audio.addEventListener(event,()=>update());
 
+  const NEWER='These cuts were saved by a newer version of VB Studio. Reload the page.';
+  const UNREADABLE='Some saved cuts can’t be read. Cut changes aren’t saved for this song.';
+  // The stored cuts of this song that can be read.
+  function loadCuts(){
+    let raw=null;
+    locked='';
+    try{ raw=localStorage.getItem(key); }catch{}
+    if(raw===null) return [];
+    try{
+      const {cuts,complete}=readCuts(migrateCuts(JSON.parse(raw)),duration);
+      if(!complete) locked=UNREADABLE;
+      return cuts;
+    }catch(error){
+      locked=error.newer?NEWER:UNREADABLE;
+      return [];
+    }
+  }
   function saveCuts(){
     if(!key) return;
-    try{localStorage.setItem(key,JSON.stringify(sequence.cuts));}
-    catch{tell('Cuts are available only in this tab. Storage is unavailable.');}
+    try{
+      // Another tab may have stored a newer version since.
+      const stored=localStorage.getItem(key);
+      if(!locked && stored!==null){
+        try{ versionOf(JSON.parse(stored)); }
+        catch(error){ if(error.newer) locked=NEWER; }
+      }
+      if(locked) return tell(locked);
+      // A project may hold a scene past the end measured here, see snapshot() in
+      // projects.js. loadCuts() would take it for damage.
+      localStorage.setItem(key,JSON.stringify(packCuts(sequence.cuts.filter(c=>c.time<duration))));
+    }catch{tell('Cuts are available only in this tab. Storage is unavailable.');}
   }
   function editCuts(name,next){
     edit(name,()=>{ sequence.cuts=next; saveCuts(); });
@@ -291,11 +320,10 @@ export function initTimeline(refreshStyle,showTool){
     moving=false;
     sequence.file=state.audioFile;
     key='vb.cuts.1.'+syncKey();
-    try{sequence.cuts=validCuts(JSON.parse(localStorage.getItem(key)),duration);}
-    catch{sequence.cuts=[];}
+    sequence.cuts=loadCuts();
     $('cutTools').hidden=false;
     $('player').classList.add('loaded');
-    tell(HELP);
+    tell(locked||HELP);
     draw();
   });
   new ResizeObserver(()=>{if(!moving && view.clientWidth) draw();}).observe(view);
@@ -303,7 +331,7 @@ export function initTimeline(refreshStyle,showTool){
   function restored(cuts){
     if(!duration) return;
     if(cuts) saveCuts();
-    tell(HELP);
+    tell(locked||HELP);
     draw();
   }
   return {replace,current,applyDraft,letter,restored,busy:()=>moving,

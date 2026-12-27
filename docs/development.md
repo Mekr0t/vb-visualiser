@@ -93,6 +93,13 @@ that is skipped or missing fails the run.
 
 Not covered, deliberately: the real LRCLIB, and the DOM wiring in `main.js`.
 
+[manual-test.md](manual-test.md) is the checklist (in Slovak) a person goes through
+before a release, real phones included. It ends with what was verified automatically.
+
+`tools/measure_export.py` measures an MP4 export with the photo animation and without
+it: time, and the memory of that browser's processes. Windows only. Run it with nothing
+else running, and compare only runs made one after the other.
+
 ## Stored data
 
 Projects and their history (IndexedDB), the preset library and the timeline's
@@ -234,9 +241,9 @@ js/                   The app, plain ES modules
 assets/               Bundled fonts with their licences, and the link preview image
 demo/                 The placeholder track and sample lyrics
 pipeline/             Optional Python pipeline
-tools/                make_og.py, make_track.py and make_fixture.py, run from the repo root
+tools/                make_og.py, make_track.py, make_fixture.py and measure_export.py, run from the repo root
 tests/                Browser suite (test.html), Python and Node tests, stored-data fixtures
-docs/                 The user guide and development notes
+docs/                 The user guide, development notes and the manual test
 ```
 
 Module dependency rule of thumb: everything may import `config`, `state`,
@@ -300,6 +307,12 @@ Random elements that move the photo, screen shake that is, go by the track time
 detector, frame by frame; an excerpt draws a second before its start for that.
 The blurred copies for a focus pull are made in idle slices once an animated photo
 is drawn. `withFormat()` lets go of what was made for the lent format alone.
+
+A take reads every frame of the stage back, so browsers draw it in memory, and there
+a canvas used as a source is copied each time it is drawn. That made exports of an
+animated photo three quarters slower. From the first frame of a take on, the photo's
+layers are therefore bitmaps, see `inMemory()` in `assets.js`, and what the photo hides
+isn't drawn. A new layer drawn in every frame should go the same way.
 
 Two arrays, deliberately: `lyr.lines` is authoring order (what you read,
 possibly with untimed rows mid-sync) and `lyr.timed` is the sorted, timed-only

@@ -230,6 +230,32 @@ class PhotoTests(unittest.TestCase):
             self.assertEqual(get(page, *LAYOUT), fresh)
             self.assertNotEqual(page.evaluate(BACKGROUND), background)
 
+    def test_pictures_that_cannot_be_read_or_come_late(self):
+        with studio() as page:
+            load_sample(page, 10)
+            panel(page)
+            first = picture(page, '#c03020', '#e0a020')
+            upload(page, first, 'first.png')
+            shown = "async()=>(await import('./js/core/state.js')).state.customBgImage.sourceFile.name"
+            for input, type in (('bgInput', 'image/heic'), ('bgInput', ''), ('coverInput', 'image/heic')):
+                page.evaluate("document.querySelector('#status').textContent=''")
+                page.set_input_files('#' + input, {'name': 'IMG_1.HEIC', 'mimeType': type, 'buffer': b'nothing'})
+                page.wait_for_function("document.querySelector('#status').textContent.includes('IMG_1.HEIC')")
+                self.assertTrue(page.is_visible('#status.warn'))
+                self.assertEqual((page.evaluate(shown), names(page)[0]), ('first.png', 'Background image'))
+            # The first of two takes longer to load than the second.
+            page.evaluate("""()=>{
+              const {set,get}=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src'); let n=0;
+              Object.defineProperty(HTMLImageElement.prototype,'src',{configurable:true,get,set(url){
+                n++ ? set.call(this,url) : setTimeout(()=>set.call(this,url),700); }});
+            }""")
+            for name in ('slow.png', 'quick.png'):
+                page.set_input_files('#bgInput', {'name': name, 'mimeType': 'image/png', 'buffer': first})
+            page.wait_for_function("async()=>(await import('./js/core/state.js')).state.customBgImage.sourceFile.name==='quick.png'")
+            page.wait_for_timeout(1200)
+            self.assertEqual(page.evaluate(shown), 'quick.png')
+            self.assertEqual(page.inner_text('#status'), '')
+
     def test_touch(self):
         routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
                   '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}

@@ -80,7 +80,7 @@ SETUP = """async()=>{
     async rects(from,fps,count,before){
       const take=await beginOffline({from,fps}), real=CanvasRenderingContext2D.prototype.drawImage, out=[];
       CanvasRenderingContext2D.prototype.drawImage=function(image,...args){
-        if(this.canvas===cv && image instanceof HTMLCanvasElement && args.length===4 && args[0]!==-OVERSCAN){
+        if(this.canvas===cv && (image instanceof HTMLCanvasElement || image instanceof ImageBitmap) && args.length===4 && args[0]!==-OVERSCAN){
           const m=this.getTransform();
           out.push({at:args,drawn:[m.a*args[0]+m.e,m.d*args[1]+m.f,m.a*args[2],m.d*args[3]]});
         }

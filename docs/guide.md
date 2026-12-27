@@ -8,7 +8,8 @@ How to use the app. See also the [README](../README.md) and the [development not
 anywhere or file picker. ID3 tags fill title, artist and cover art, all
 editable. Dropping routes by what the file actually is: audio becomes the track,
 video and images become backgrounds, `.lrc`/`.txt` files and dragged text become
-lyrics.
+lyrics. A picture the browser can't read, such as a HEIC outside Safari, is named and
+leaves the one there was.
 
 **Thirteen visual modes** — Particle Galaxy projects 6,500 stars along
 three spiral arms. Infinity Tunnel accelerates through neon rings on strong
@@ -205,9 +206,11 @@ or HTTPS and a browser with both encoders; the panel says so where one is missin
 Where only 60 fps can't be encoded, choose 30 fps.
 The dialog shows how far it is and about how long is left. You can switch to
 another tab meanwhile, but keep the browser open and the computer awake. A full
-song is fine: five minutes at 60 fps made a 414 MB file in under eight minutes on
-a laptop-class GPU (Radeon 780M), with about 1.1 GB in all browser processes at
-the end. Heavy WebGL styles take up to about 1.6 GB for the first minute or two.
+song is fine: five minutes at 60 fps of a photo with a visualiser and lyrics made a
+file of about 440 MB in under six minutes on a laptop-class GPU (Radeon 780M). All
+browser processes together took 1.5 GB at most and 1.1 GB at the end. Both formats
+took nine to ten and a half minutes and 2.1 GB at most. Animating the photo costs no
+time in 9:16 alone and about a minute and a half for such a song with both files.
 Memory for the finished file is freed once it is saved, or after several files
 with the next export or song.
 

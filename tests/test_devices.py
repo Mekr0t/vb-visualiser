@@ -3,8 +3,11 @@ import unittest
 from contextlib import contextmanager
 
 from .test_browser import RECORDS, ROOT, load_sample, studio
+from .test_camera import HAS_PATH, ROLLED, detail
+from .test_photo import get
 
 NO_AAC = 'AudioEncoder.isConfigSupported=async config=>({supported:false,config})'
+NO_CODECS = 'delete window.VideoEncoder; delete window.AudioEncoder; delete window.VideoFrame'
 BROKEN_AAC = "AudioEncoder.isConfigSupported=()=>Promise.reject(new TypeError('no'))"
 NO_60 = """const ask=VideoEncoder.isConfigSupported.bind(VideoEncoder);
     VideoEncoder.isConfigSupported=async c=>c.codec==='avc1.64002A'?{supported:false,config:c}:ask(c);"""
@@ -299,6 +302,84 @@ class DeviceTests(unittest.TestCase):
                     page.wait_for_selector('#ideasDialog[open]')
                     page.locator('.ideaUse').first.click()
                     page.wait_for_selector('#ideasDialog', state='hidden')
+
+    def test_a_photo_on_a_phone(self):
+        """Picked, animated, its point dragged, the phone turned, saved and made into a video."""
+        with studio() as desktop, touch(desktop, 390, 844) as page:
+            load_sample(page, 10)
+            page.tap('[data-space=studio]')
+            page.tap('[data-tool=edit]')
+            page.tap('#sec-bg summary')
+            with page.expect_file_chooser() as chooser:
+                page.tap('#bgBtn')
+            chooser.value.set_files({'name': 'IMG_0001.jpg', 'mimeType': 'image/png', 'buffer': detail(page, 900, 1200)})
+            page.wait_for_selector('#photoCtl:visible')
+            page.tap('#photoSeg [data-photo=image]')
+            page.wait_for_function(HAS_PATH)
+            finger = page.context.new_cdp_session(page)
+
+            def drag(start, end):
+                """A finger over the pad, both ends as shares of it."""
+                pad = page.locator('#focusPad')
+                pad.scroll_into_view_if_needed()
+                scrolled = page.evaluate("document.querySelector('#console').scrollTop")
+                box = pad.bounding_box()
+                for i in range(6):
+                    x, y = (a + (b - a) * i / 5 for a, b in zip(start, end))
+                    finger.send('Input.dispatchTouchEvent', {'type': 'touchMove' if i else 'touchStart', 'touchPoints': [
+                        {'x': box['x'] + box['width'] * x, 'y': box['y'] + box['height'] * y}]})
+                finger.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+                focus, = get(page, 'focus')
+                for value, wanted in zip(focus, end, strict=True):
+                    self.assertAlmostEqual(value, wanted, delta=.03)
+                self.assertEqual(page.evaluate("document.querySelector('#console').scrollTop"), scrolled, 'the panel stays')
+                return focus
+
+            focus = drag((.3, .8), (.7, .2))
+            self.assertEqual(page.get_attribute('#undoBtn', 'aria-label'), 'Undo Focus point')
+            for size in ((844, 390), (390, 844)):
+                page.set_viewport_size({'width': size[0], 'height': size[1]})
+                page.wait_for_timeout(300)
+                self.assertEqual(get(page, 'focus', 'photoMode'), [focus, 'image'])
+                self.assertLessEqual(page.evaluate(OVERFLOW), 0, size)
+                page.locator('#focusPad').scroll_into_view_if_needed()
+                pad, console = page.locator('#focusPad').bounding_box(), page.evaluate(BOXES)['console']
+                self.assertAlmostEqual(pad['width'] / pad['height'], .75, delta=.02)
+                self.assertGreaterEqual(pad['x'], console['left'])
+                self.assertLessEqual(pad['x'] + pad['width'], console['right'] + 1)
+                focus = drag((.2, .4), (.4 if size[0] > size[1] else .65, .3))
+
+            page.wait_for_timeout(600)
+            page.wait_for_selector('#saveState:has-text("Saved locally")', state='attached')
+            page.reload()
+            if 'project=' not in page.url:
+                page.tap('#resumeProject')
+            page.wait_for_selector('#player.loaded')
+            page.wait_for_function("!document.querySelector('#photoCtl').hidden")
+            self.assertEqual(get(page, 'focus', 'photoMode', 'photoMove'), [focus, 'image', True])
+            page.tap('#openExport')
+            page.tap('#shortClip')
+            page.wait_for_selector('#mp4Btn:enabled')
+            with page.expect_download(timeout=60000) as download:
+                page.tap('#mp4Btn')
+            self.assertTrue(download.value.suggested_filename.endswith('.mp4'))
+
+    def test_a_photo_without_mp4(self):
+        """No WebCodecs: the animated photo can still be recorded, along the same path."""
+        with altered(NO_CODECS) as page:
+            page.wait_for_function("document.querySelector('#otherWays').open")
+            self.assertTrue(page.is_disabled('#mp4Btn'))
+            page.set_input_files('#bgInput', {'name': 'photo.png', 'mimeType': 'image/png', 'buffer': detail(page, 900, 1200)})
+            page.wait_for_selector('#photoCtl', state='attached')
+            page.evaluate("document.querySelector('#photoSeg [data-photo=image]').click()")
+            page.click('#recBtn')
+            page.wait_for_function(ROLLED)
+            path, = get(page, 'photoPath')
+            self.assertFalse(path.get('even'))
+            with page.expect_download() as download:
+                page.click('#recBtn')
+            self.assertGreater(download.value.path().stat().st_size, 10000)
+            self.assertEqual(get(page, 'photoPath'), [path])
 
     def test_short_desktop_window_is_unchanged(self):
         with studio() as page:

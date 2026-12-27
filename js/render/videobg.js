@@ -50,7 +50,8 @@ function expect(asked){
   arriving = {asked, done:new Promise(resolve=>{ arrived=resolve; setTimeout(resolve,8000); })};
 }
 
-// `take` runs once there is a frame to show; `quiet` leaves the status alone.
+// `take` runs once there is a frame to show; `quiet` leaves the status alone, for
+// putting back the clip that one the user picked has pushed out.
 export function loadVideo(file, take, quiet){
   if(!file) return;
   if(loading) URL.revokeObjectURL(loading);      // superseded before it loaded
@@ -67,7 +68,7 @@ export function loadVideo(file, take, quiet){
       if(url!==next || loading) return;
       shows(true);
       take?.();
-    },{asked:!!take});
+    },{asked:!!take || quiet});
     arrived();
     video.playbackRate = state.vidRate;
     syncToAudio();

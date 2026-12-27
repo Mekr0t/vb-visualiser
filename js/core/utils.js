@@ -171,12 +171,15 @@ export const easeOut = t=>1-Math.pow(1-t,3);
 // When the page has a moment to spare.
 export const idle=fn=>window.requestIdleCallback ? requestIdleCallback(fn,{timeout:120}) : setTimeout(fn,30);
 
-// Generic image-file loader; revokes the object URL after decode
-export function loadImageFile(file, cb){
-  if(!file || !file.type.startsWith('image')) return;
+/* Generic image-file loader; revokes the object URL after decode. `use` says what the
+   picture is for: a large one that is ready late must not replace the one chosen for the
+   same after it. `failed(name)` if this browser can't read it, a HEIC say. */
+const chosen = {};
+export function loadImageFile(file, use, cb, failed){
+  if(!file) return;
   const url = URL.createObjectURL(file);
-  const img = new Image();
-  img.onload = ()=>{ img.sourceFile=file; whenFree(()=>cb(img),{asked:true}); URL.revokeObjectURL(url); };
-  img.onerror = ()=>URL.revokeObjectURL(url);
+  const img = chosen[use] = new Image(), latest = ()=>chosen[use]===img;
+  img.onload = ()=>{ img.sourceFile=file; whenFree(()=>{ if(latest()) cb(img); },{asked:true}); URL.revokeObjectURL(url); };
+  img.onerror = ()=>{ URL.revokeObjectURL(url); if(latest()) failed(file.name); };
   img.src = url;
 }

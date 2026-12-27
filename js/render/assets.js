@@ -57,7 +57,7 @@ export function lendLayers(name){
     const copy = copies.has(bg), made = movers.get(bg)?.made, had = made && name in made;
     return ()=>{
       if(!copy) copies.delete(bg);
-      if(made && !had) delete made[name];
+      if(made && !had){ made[name]?.close(); delete made[name]; }
     };
   });
   return ()=>undo.forEach(run=>run());
@@ -188,7 +188,7 @@ const SOFT = [{sigma:6, short:360}, {sigma:20, short:180}];
 function* softCopy(copy, w, h, {sigma, short}){
   const k = short/Math.min(W,H);
   const soft = canvas(Math.max(1,Math.round(w*k)), Math.max(1,Math.round(h*k)));
-  const c = soft.getContext('2d');
+  const c = soft.getContext('2d',{willReadFrequently:true});
   c.imageSmoothingQuality = 'high';
   c.drawImage(copy, 0, 0, soft.width, soft.height);
   const pixels = c.getImageData(0, 0, soft.width, soft.height);
@@ -212,6 +212,19 @@ function softCopies(copy, w, h){
     warm(){ if(!warming){ warming = true; idle(slice); } }
   };
 }
+/* A finished layer for a take, and whether no pixel of it lets anything through. A
+   take reads every frame of the stage back, which makes browsers draw that in memory.
+   There a canvas is copied, or fetched from the graphics card, each time it is drawn,
+   as it might have changed. A bitmap can't. */
+function inMemory(layer){
+  const {width,height} = layer, off = globalThis.OffscreenCanvas && new OffscreenCanvas(width,height);
+  const copy = off || canvas(width,height), c = copy.getContext('2d',{willReadFrequently:true});
+  c.drawImage(layer,0,0);
+  const {data} = c.getImageData(0,0,width,height);
+  let opaque = true;
+  for(let i=3;i<data.length && opaque;i+=4) opaque = data[i]===255;
+  return {copy:off?off.transferToImageBitmap():copy, opaque};
+}
 function movingLayers(img, size, frame, {focus, focusSize}, block){
   const fill = canvas(BW, BH);
   blurredUnderlay(fill.getContext('2d'), img, frame);
@@ -232,7 +245,16 @@ function movingLayers(img, size, frame, {focus, focusSize}, block){
   c.drawImage(img, (x-dx)/scale, (y-dy)/scale, w/scale, h/scale, 0, 0, copy.width, copy.height);
 
   const point = focus?.length ? [dx+focus[0]*dw, dy+focus[1]*dh] : null;
-  return {fill, copy, part:{x,y,w,h}, ...softCopies(copy,w,h), room:{W, H, rect:{x:dx,y:dy,w:dw,h:dh}, scale, fit:frame.fit,
+  return {fill, copy, part:{x,y,w,h}, ...softCopies(copy,w,h),
+    // For a take, on its first frame. `solid` then says that nothing shows through the photo.
+    readied:false, solid:false, ready(){
+      if(this.readied) return;
+      this.readied = true;
+      this.fill = inMemory(this.fill).copy;
+      ({copy:this.copy,opaque:this.solid} = inMemory(this.copy));
+    },
+    // The bitmaps would otherwise wait for the garbage collector. Not to be drawn again.
+    close(){ for(const layer of [this.fill,this.copy]) layer.close?.(); }, room:{W, H, rect:{x:dx,y:dy,w:dw,h:dh}, scale, fit:frame.fit,
     focus:point, radius:point ? focusSize/100*Math.min(dw,dh) : GUESS*Math.min(W,H), block}};
 }
 function customBackground(img, frame){

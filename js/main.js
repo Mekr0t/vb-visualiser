@@ -143,11 +143,12 @@ function handleTrackFile(f){
 // used to skip the framing reset and leave its controls hidden, so it silently
 // inherited the previous picture's crop with no way to see or undo it.
 function useAsBackground(f){
-  loadImageFile(f, img=>{
+  loadImageFile(f, 'background', img=>{
     applyBackgroundImage(img);
     setStatus('Background set from '+f.name);
-  });
+  }, unreadable);
 }
+const unreadable=name=>setStatus(`Can’t read "${name}" as a picture here. Try a JPEG or PNG.`,true);
 
 dz.addEventListener('click',()=>fi.click());
 dz.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fi.click();}});
@@ -851,7 +852,7 @@ function applyBackgroundImage(img){
 }
 $('bgBtn').addEventListener('click',()=>$('bgInput').click());
 $('bgInput').addEventListener('change',e=>{
-  loadImageFile(takeFile(e.target), applyBackgroundImage);
+  loadImageFile(takeFile(e.target), 'background', img=>{ setStatus(''); applyBackgroundImage(img); }, unreadable);
 });
 $('tCustomBg').addEventListener('change',e=>{
   if(e.target.checked && !state.customBgCanvas){
@@ -898,7 +899,8 @@ initVideoBg();
 
 $('coverBtn').addEventListener('click',()=>$('coverInput').click());
 $('coverInput').addEventListener('change',e=>{
-  loadImageFile(takeFile(e.target), img=>{
+  loadImageFile(takeFile(e.target), 'cover', img=>{
+    setStatus('');
     edit('Cover art',()=>{
       state.customArt=img;
       state.useCustomArt=true;
@@ -907,7 +909,7 @@ $('coverInput').addEventListener('change',e=>{
       paintUploads();
     });
     queueProject();
-  });
+  }, unreadable);
 });
 $('tCoverArt').addEventListener('change',e=>{
   if(e.target.checked && !state.customArt){

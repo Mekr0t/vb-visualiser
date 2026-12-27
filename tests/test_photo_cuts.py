@@ -4,12 +4,41 @@ from contextlib import contextmanager
 
 from tests.test_browser import (CLIP, edit_state, load_sample, names, playback, project_action, studio,
                                 wait_for_versions)
-from tests.test_camera import HAS_PATH, PATH, QUIET, SETUP, detail, reopen
-from tests.test_migration import MANIFEST, MEDIA, RECORD, pack
-from tests.test_photo import get, panel, switch_format, upload
+from tests.test_camera import DETAIL, HAS_PATH, PATH, QUIET, SETUP, detail, reopen
+from tests.test_migration import (BACKUP, MANIFEST, MEDIA, RECORD, STORED, app, export, import_backup, live,
+                                  media_of, pack, plain, save_version)
+from tests.test_photo import colours, get, panel, picture, switch_format, upload
 
 KINDS = ('none', 'sweep', 'focus', 'pulse')
 CUTS = "async()=>(await import('./js/edit/looks.js')).sequence.cuts"
+
+# Frames of an export in both formats, small enough to send to another browser profile.
+FRAMES = """async times=>{
+  const {beginOffline}=await import('./js/export/offline.js'), {withFormat}=await import('./js/render/render.js');
+  const c=document.createElement('canvas'), x=c.getContext('2d',{willReadFrequently:true}), out=[];
+  c.width=c.height=64;
+  for(const format of ['vertical','wide']) await withFormat(format,async()=>{
+    const take=await beginOffline({from:0,fps:30});
+    try{ for(const t of times){
+      await take.frame(Math.round(t*30));
+      x.drawImage(document.querySelector('#cv'),0,0,64,64); out.push([...x.getImageData(0,0,64,64).data]);
+    } }finally{ take.end(); }
+  });
+  return out;
+}"""
+
+# Whether the Image theme has the colours of the photo that is shown, and which file that is.
+SHOWN = """async()=>{
+  const {state}=await import('./js/core/state.js'), {extractPalette}=await import('./js/render/palette.js');
+  const {THEMES}=await import('./js/core/config.js'), {bg,accents}=extractPalette(state.customBgImage);
+  return [[bg,...accents].join()===[THEMES.image.bg,...THEMES.image.accents].join(),
+    [bg,...accents].join()===state.imagePalette.join(),state.customBgImage.sourceFile.name];
+}"""
+
+
+def apart(a, b):
+    """The mean difference of the two most different of these frames, 0..255."""
+    return max(sum(abs(p - q) for p, q in zip(x, y)) / len(x) for x, y in zip(a, b, strict=True))
 
 
 def animate(page, mode):
@@ -347,6 +376,103 @@ class PhotoCutTests(unittest.TestCase):
                             self.assertEqual(everything(), after)
                             page.click('#undoBtn')
 
+    def drawn_proposals(self, mode):
+        """Every proposal, with and without lyrics in both formats, applied and looked at as an export draws it."""
+        with scene(quiet=False) as page:
+            page.locator('#focusPad').click(position={'x': 118, 'y': 88})        # to the right, above the middle
+            page.fill('#focusSize', '15')
+            for name, place in (('wide', 'left'), ('vertical', 'bottom')):
+                switch_format(page, name)
+                page.click(f'#textSeg [data-place={place}]')
+            animate(page, mode)
+            page.evaluate("""async()=>{
+              const {beginOffline}=await import('./js/export/offline.js'), {dyn}=await import('./js/audio/beat.js');
+              const {THEMES}=await import('./js/core/config.js'), {cameraLayers}=await import('./js/render/assets.js');
+              const {state,sequence,cv}=T, P=CanvasRenderingContext2D.prototype;
+              const most=(a,b)=>{ let m=0; for(let i=0;i<a.length;i++) m=Math.max(m,Math.abs(a[i]-b[i])); return m; };
+              T.look=async()=>{
+                // During every transition and in the middle of every scene.
+                const cuts=sequence.cuts, ends=[0,...cuts.map(c=>c.time),T.audio.duration];
+                const times=ends.slice(0,-1).flatMap((t,i)=>[...(i?[t+.1]:[]),(t+ends[i+1])/2]);
+                const styles=[state,...cuts.map(c=>c.style)], shows=styles.map(s=>s.visualiser), {bg}=THEMES.image;
+                const pass=async({colour=bg,visualiser=true,shake=0},each)=>{
+                  THEMES.image.bg=colour;
+                  styles.forEach((s,i)=>{ s.visualiser=visualiser && shows[i]; });
+                  const take=await beginOffline({from:0,fps:30});
+                  try{
+                    // Three to begin with, until the browser has settled on how to draw.
+                    for(const [i,t] of [times[0],times[0],times[0],...times].entries()){
+                      if(shake) Object.assign(dyn,{shakeAmp:shake,pulse:shake});
+                      await take.frame(Math.round(t*30));
+                      const {data}=cv.getContext('2d').getImageData(0,0,cv.width,cv.height);
+                      if(i>2) each(data,i-3);
+                    }
+                  }finally{ take.end(); THEMES.image.bg=bg; styles.forEach((s,i)=>{ s.visualiser=shows[i]; }); }
+                };
+                const plain=[], out={visual:[],bare:0,ink:0,outside:[],covered:0};
+                await pass({visualiser:false,shake:1,colour:'#00ff00'},d=>plain.push(d));
+                await pass({visualiser:false,shake:1,colour:'#ff00ff'},(d,i)=>{ out.bare=Math.max(out.bare,most(d,plain[i])); });
+                await pass({shake:1,colour:'#00ff00'},(d,i)=>out.visual.push(most(d,plain[i])));
+
+                // The lyrics' ink, and the circle around the point where the camera has it.
+                const real={fillText:P.fillText,strokeText:P.strokeText,drawImage:P.drawImage};
+                let ink=[], photo=null;
+                const layers=cameraLayers(state.customBgCanvas), {part,room}=layers;
+                for(const name of ['fillText','strokeText']) P[name]=function(text,x,y,...rest){
+                  if(this.canvas===cv && this.textAlign==='center'){
+                    const m=this.measureText(text), t=this.getTransform(), o=name==='strokeText'?this.lineWidth/2:0;
+                    ink.push([t.a*(x-m.actualBoundingBoxLeft-o)+t.e,t.d*(y-m.actualBoundingBoxAscent-o)+t.f,
+                      t.a*(x+m.actualBoundingBoxRight+o)+t.e,t.d*(y+m.actualBoundingBoxDescent+o)+t.f]);
+                  }
+                  return real[name].call(this,text,x,y,...rest);
+                };
+                P.drawImage=function(image,...a){
+                  if(image===layers.copy){ const m=this.getTransform(); photo=[m.a*a[0]+m.e,m.d*a[1]+m.f,m.a*a[2]/part.w]; }
+                  return real.drawImage.call(this,image,...a);
+                };
+                try{ await pass({visualiser:false},()=>{
+                  const [x,y,k]=photo, cx=x+(room.focus[0]-part.x)*k, cy=y+(room.focus[1]-part.y)*k, r=room.radius*k;
+                  out.ink+=ink.length;
+                  for(const [x0,y0,x1,y1] of ink){
+                    if(x0<0 || y0<0 || x1>cv.width || y1>cv.height) out.outside.push([x0,y0,x1,y1]);
+                    const dx=cx-Math.min(x1,Math.max(x0,cx)), dy=cy-Math.min(y1,Math.max(y0,cy));
+                    if(Math.hypot(dx,dy)<r) out.covered++;
+                  }
+                  ink=[];
+                }); }finally{ Object.assign(P,real); }
+                return {...out,shows:shows.some(Boolean),scenes:styles.length};
+              };
+            }""")
+            for lyrics in (True, False):
+                for name in ('vertical', 'wide'):
+                    page.click('[data-tool=edit]')
+                    if get(page, 'lyrics')[0] != lyrics:
+                        page.locator('label:has(#tPhotoLyrics)').click()
+                    switch_format(page, name)
+                    for i, idea in enumerate(('Cinematic', 'Dynamic', 'Minimal')):
+                        with self.subTest(mode=mode, lyrics=lyrics, format=name, idea=idea):
+                            page.click('[data-tool=style]')
+                            page.click('#smartCreate')
+                            page.wait_for_selector('#ideasDialog[open]')
+                            page.locator('.ideaUse').nth(i).click()
+                            page.wait_for_selector('#ideasDialog', state='hidden')
+                            self.assertEqual(get(page, 'photoMode', 'lyrics', 'format'), [mode, lyrics, name])
+                            found = page.evaluate('T.look()')
+                            if mode == 'image':
+                                self.assertEqual(max(found['visual']), 0, found)
+                            else:
+                                self.assertTrue(found['shows'])
+                                self.assertGreater(max(found['visual']), 40, found)
+                            self.assertEqual((found['bare'], found['outside'], found['covered']), (0, [], 0), found)
+                            self.assertEqual(found['ink'] > 0, lyrics, found)
+                            page.click('#undoBtn')
+
+    def test_every_proposal_drawn_with_animate_image(self):
+        self.drawn_proposals('image')
+
+    def test_every_proposal_drawn_with_image_and_visualizer(self):
+        self.drawn_proposals('both')
+
     def test_the_preview_is_what_gets_applied(self):
         with scene('image') as page:
             page.evaluate("""async()=>{
@@ -401,6 +527,208 @@ class PhotoCutTests(unittest.TestCase):
             project_action(page, 'Duplicate')
             page.wait_for_function("document.querySelector('#projectName').value.endsWith('copy')")
             restored()
+
+    def test_a_photo_comes_back_with_all_that_belongs_to_it(self):
+        keys = ('focus', 'focusSize', 'textVertical', 'textWide', 'shadeVertical', 'shadeWide', 'bgFit', 'bgZoom',
+                'bgX', 'bgY', 'imagePalette', 'theme', 'photoMode', 'photoMove', 'photoAmount', 'photoPath')
+        everything = lambda page: (get(page, *keys), colours(page, 'image'), page.evaluate(SHOWN), page.evaluate(CUTS))
+        with scene(quiet=False) as page:
+            upload(page, picture(page, '#c03020', '#e0a020', 900, 1200), 'first.png')
+            page.click('[data-theme=image]')
+            page.locator('#focusPad').click(position={'x': 120, 'y': 60})
+            page.fill('#bgZoom', '150')
+            page.click('#textSeg [data-place=top]')
+            page.locator('label:has(#tShade)').click()
+            animate(page, 'both')
+            page.fill('#photoAmount', '80')
+            page.click('[data-tool=style]')
+            page.evaluate("()=>T.seek(12)")
+            page.click('#addCut')
+            page.locator('[aria-label="Photo transition"] [data-value=pulse]').click()
+            page.click('[data-tool=edit]')
+            first, frames = everything(page), page.evaluate(FRAMES, [6, 12.1])
+            self.assertEqual(first[2], [True, True, 'first.png'])
+            save_version(page)
+
+            upload(page, picture(page, '#2030c0', '#20a0c0', 1600, 700), 'second.png')
+            self.assertEqual(get(page, 'focus', 'photoMode', 'photoPath'), [[], 'both', first[0][-1]])
+            page.locator('#focusPad').click(position={'x': 30, 'y': 40})
+            page.click('#bgFitSeg [data-fit=contain]')
+            page.click('#textSeg [data-place=bottom]')
+            page.fill('#photoAmount', '25')
+            second, others = everything(page), page.evaluate(FRAMES, [6, 12.1])
+            self.assertEqual(second[2], [True, True, 'second.png'])
+            self.assertGreater(apart(frames, others), 10)
+
+            for wanted, picture_then, button, done in ((first, frames, '#undoBtn', 1), (second, others, '#redoBtn', None)):
+                for _ in range(5):
+                    page.click(button)
+                    self.assertTrue(all(page.evaluate(SHOWN)[:2]), 'the colours are those of the picture, all the way')
+                self.assertEqual(names(page)[1], 'Background image' if done else None)
+                self.assertEqual(everything(page), wanted)
+                self.assertLess(apart(page.evaluate(FRAMES, [6, 12.1]), picture_then), .3)
+
+            page.click('#projectsBtn')
+            project_action(page, 'History')
+            page.locator('.versions li button').last.click()
+            page.wait_for_function("document.querySelector('#projectName').value.endsWith('restored')")
+            page.wait_for_selector('#player.loaded')
+            self.assertEqual(everything(page), first)
+            self.assertLess(apart(page.evaluate(FRAMES, [6, 12.1]), frames), .3)
+
+    def test_everything_new_in_a_clean_profile(self):
+        """A project of v1.0 with all of v1.1 added, through a backup into another browser profile."""
+        with app() as one:
+            page = one.profile()
+            import_backup(page, BACKUP)
+            page.click('[data-tool=edit]')
+            page.evaluate("document.querySelectorAll('#console details').forEach(d=>{d.open=true})")
+
+            def compose(size, focus, places, mode, amount, kinds):
+                upload(page, detail(page, *size), f'{mode}.png')
+                page.click('[data-theme=image]')
+                page.locator('#focusPad').click(position=focus)
+                for name, place in zip(('wide', 'vertical'), places):
+                    switch_format(page, name)
+                    page.click(f'#textSeg [data-place={place}]')
+                    page.locator('label:has(#tShade)').click()
+                page.click(f'#photoSeg [data-photo={mode}]')
+                page.wait_for_function(HAS_PATH)
+                page.fill('#photoAmount', str(amount))
+                page.evaluate("""async kinds=>{
+                  const {sequence}=await import('./js/edit/looks.js');
+                  sequence.cuts=sequence.cuts.map((cut,i)=>({...cut,photo:kinds[i%kinds.length]}));
+                }""", kinds)
+                page.locator('#lyricLane button').first.click()
+                page.click('#lineLater')
+                page.click('[data-tool=edit]')
+                return page.evaluate(FRAMES, times)
+
+            times = [cut['time'] + .1 for cut in RECORD['current']['cuts']] + [2]
+            before = compose((600, 800), {'x': 40, 'y': 60}, ('left', 'top'), 'both', 70, ['pulse', 'sweep'])
+            save_version(page)
+            now = compose((1400, 600), {'x': 150, 'y': 30}, ('right', 'center'), 'image', 35, ['focus', 'none', 'auto'])
+            self.assertGreater(apart(before, now), 5)
+            data = export(page)
+            stored = page.evaluate(STORED)
+            doc, = stored['docs']
+            versions = len(RECORD['history'])
+            self.assertGreater(len(doc['history']), versions)
+            self.assertEqual([plain(e) for e in doc['history'][-versions:]], [plain(one.entry(e)) for e in RECORD['history']])
+            self.assertNotEqual(doc['current']['lyrics']['lines'], RECORD['current']['lyrics']['lines'])
+            self.assertEqual([c['time'] for c in doc['current']['cuts']], [c['time'] for c in RECORD['current']['cuts']])
+            for key, value in {'photoMode': 'image', 'photoAmount': 35, 'textWide': 'right', 'textVertical': 'center',
+                               'shadeWide': True}.items():
+                self.assertEqual(doc['current']['options'][key], value)
+
+            other = one.profile()
+            import_backup(other, data)
+            again = other.evaluate(STORED)
+            copied, = again['docs']
+            for was, entry in zip([doc['current'], *doc['history']], [copied['current'], *copied['history']], strict=True):
+                self.assertEqual(plain(entry), plain(was))
+                self.assertEqual(media_of(again, entry), media_of(stored, was))
+            for key in ('cuts', 'lines'):
+                self.assertEqual(live(other)[key], live(page)[key])
+            self.assertEqual(other.evaluate(SHOWN), [True, True, 'image.png'])
+            self.assertLess(apart(other.evaluate(FRAMES, times), now), .3)
+            # And the version before, with the other photo.
+            other.click('#projectsBtn')
+            project_action(other, 'History')
+            other.locator('.versions li button').first.click()
+            other.wait_for_function("document.querySelector('#projectName').value.endsWith('restored')")
+            other.wait_for_selector('#player.loaded')
+            self.assertEqual(other.evaluate(SHOWN), [True, True, 'both.png'])
+            self.assertLess(apart(other.evaluate(FRAMES, times), before), .3)
+
+    def test_a_transition_on_every_kind_of_crop(self):
+        """Close up, a wide photo and Fit whole: no jump, no bare edge, and the shade stays put."""
+        with scene('image') as page:
+            page.evaluate("""async()=>{
+              const {THEMES}=await import('./js/core/config.js'), {dyn}=await import('./js/audio/beat.js');
+              const {beginOffline}=await import('./js/export/offline.js'), {buildCustomBg}=await import('./js/render/assets.js');
+              const {lyr}=await import('./js/lyrics/lyrics.js'), {state,cv}=T, bg=THEMES.image.bg;
+              Object.assign(state,{photoAmount:100,lyrics:true,theme:'image',textVertical:'top',textWide:'top'});
+              lyr.offsetMs=-6000;                    // between two lines, sung all the same
+              const times=[11.45,11.65,12,12.3];
+              // Every moment in each of these ways. In one take, after a few frames: reading them back
+              // makes the browser draw in another way, a little different at hard edges. `each` gets the
+              // pictures of one moment.
+              const drawn=async(ways,each)=>{
+                const take=await beginOffline({from:0,fps:60});
+                try{
+                  for(const [n,t] of [times[0],times[0],...times].entries()){
+                    const pictures=[];
+                    for(const way of ways){
+                      way(); await take.frame(Math.round(t*60));
+                      pictures.push(cv.getContext('2d').getImageData(0,0,cv.width,cv.height).data);
+                    }
+                    if(n>1) each(...pictures);
+                  }
+                }finally{ take.end(); }
+              };
+              const most=(a,b)=>{ let m=0; for(let k=0;k<a.length;k++) m=Math.max(m,Math.abs(a[k]-b[k])); return m; };
+              const shade=on=>Object.assign(state,{shadeVertical:on,shadeWide:on});
+              T.crop=async kind=>{
+                const out={kind,jumps:[]}, photo=state.customBgImage;
+                T.cut('none'); const none=T.sequence.cuts;
+                T.cut(kind); const cuts=T.sequence.cuts;
+                // Seams at 2000 frames a second: the ends of the window and the cut itself.
+                for(const at of [11.48,12,12.52]){
+                  const all=await T.rects(at-.00125,2000,6);
+                  for(let i=1;i<all.length;i++) out.jumps.push(Math.max(...all[i].at.map((v,k)=>Math.abs(v-all[i-1].at[k]))));
+                }
+                const shaken=colour=>()=>{ state.fxZoom=100; THEMES.image.bg=colour; Object.assign(dyn,{shakeAmp:1,pulse:1}); };
+                const calm=on=>()=>{ state.fxZoom=0; THEMES.image.bg=bg; Object.assign(dyn,{shakeAmp:0,pulse:0}); shade(on); };
+                // How much of the light the shade and the fade let through, while the photo does its thing.
+                let first=null, off=0, seen=0, there=0; out.bare=0;
+                await drawn([shaken('#00ff00'),shaken('#ff00ff'),calm(false),calm(true)],(green,pink,lit,dark)=>{
+                  out.bare=Math.max(out.bare,most(green,pink));
+                  const through=[];
+                  for(let p=0;p<lit.length;p+=52) through.push(lit[p]>40 ? dark[p]/lit[p] : NaN);
+                  first??=through;
+                  through.forEach((v,k)=>{ if(v>=0 && first[k]>=0){ off+=Math.abs(v-first[k]); there+=1-v; seen++; } });
+                });
+                Object.assign(out,{off:off/seen,there:there/seen});
+                if(kind!=='sweep'){
+                  // On a white photo nothing but the shade and the fade is left to see.
+                  const white=Object.assign(document.createElement('canvas'),{width:photo.naturalWidth,height:photo.naturalHeight});
+                  const x=white.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,white.width,white.height);
+                  buildCustomBg(white);
+                  out.white=0;
+                  await drawn([none,cuts].map(list=>()=>{ calm(true)(); T.sequence.cuts=list; }),
+                    (a,b)=>{ out.white=Math.max(out.white,most(a,b)); });
+                  buildCustomBg(photo);
+                }
+                shade(false);
+                return out;
+              };
+            }""")
+            crops = {'close up': ((3000, 4000), 'cover', 250, (.8, .25)), 'wide': ((4800, 1200), 'cover', 100, (.9, .5)),
+                     'whole': ((4800, 1200), 'contain', 100, (.3, .5)), 'whole portrait': ((900, 1600), 'contain', 100, None)}
+            size = None
+            for crop, (photo, fit, zoom, focus) in crops.items():
+                if photo != size:
+                    page.evaluate(f"""async size=>{{
+                      const photo=new Image(); photo.src=URL.createObjectURL(new Blob([new Uint8Array(await ({DETAIL})(size))]));
+                      await photo.decode(); T.state.customBgImage=photo;
+                    }}""", photo)
+                    size = photo
+                for name in ('vertical', 'wide'):
+                    switch_format(page, name)
+                    for kind in KINDS[1:]:
+                        with self.subTest(crop, format=name, kind=kind):
+                            found = page.evaluate("""async([kind,fit,zoom,focus])=>{
+                              const {buildCustomBg}=await import('./js/render/assets.js');
+                              Object.assign(T.state,{bgFit:fit,bgZoom:zoom,focus:focus??[]});
+                              buildCustomBg(T.state.customBgImage);
+                              return T.crop(kind);
+                            }""", [kind, fit, zoom, focus])
+                            self.assertLess(max(found['jumps']), 1.5, found)
+                            self.assertEqual(found['bare'], 0, found)
+                            self.assertGreater(found['there'], .05, 'there is a shade to see')
+                            self.assertLess(found['off'], .02, found)
+                            self.assertLessEqual(found.get('white', 0), 5, found)
 
     def test_version_3_work_opens_and_damage_is_refused(self):
         options = {'focus': [], 'focusSize': 20, 'textVertical': 'default', 'textWide': 'default', 'shadeVertical': False,

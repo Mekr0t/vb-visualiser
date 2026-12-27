@@ -21,6 +21,7 @@ import { dyn, detectBeat, resetBeat } from '../audio/beat.js';
 import { spawnBurst, stepParticles, drawParticles, clearParticles } from './particles.js';
 import { getDisplay, lyr, resetLyricAnim } from '../lyrics/lyrics.js';
 import {createGate,moving,redraw} from '../core/pace.js';
+import {holding} from '../core/take.js';
 import { clock, mulberry32, mediaTime, mediaPaused, wallMs, rand, analyser } from '../core/clock.js';
 
 // Where the frame goes: the stage, or for the length of a renderView() call the
@@ -1444,25 +1445,33 @@ export function photoChoice(cuts,i,kind=cuts[i].photo){
       force:photoCueAt(cuts,cue.time,state,{mode:state.photoMode,path:state.photoPath})?.k??0};
   });
 }
+// Whether a rectangle reaches past every side of the canvas, wherever a shake or zoom has it.
+function hides({x,y,w,h}){
+  const {a,d,e,f}=ctx.getTransform();
+  return a*x+e<=0 && d*y+f<=0 && a*(x+w)+e>=cv.width && d*(y+h)+f>=cv.height;
+}
 // The photo between the still fill and the still fade: the camera's, a transition's or both.
 function drawPhoto(cue,share=0){
-  const {fill,copy,soft,warm,part,room}=cameraLayers(state.customBgCanvas), amount=movement(cue);
+  const layers=cameraLayers(state.customBgCanvas);
+  if(!view && holding()) layers.ready();
+  const {fill,copy,solid,soft,warm,part,room}=layers, amount=movement(cue);
   const pose=amount?poseAt(state.photoPath,view?.still?cue.time:mediaTime()):STILL;
   const {kind,out}=cue?photoKind(cue,room):{};
   // The first focus pull would hold up its own first frame.
   if(!clock.offline && photoDirected()) warm();
-  ctx.drawImage(fill,OX,OY,OW,OH);
   const at=kind==='pulse' ? pulseRect(part,room,amount,pose,share,cue.k,out)
     : cameraRect(part,cameraRoom(room,amount),pose,share);
-  ctx.drawImage(copy,at.x,at.y,at.w,at.h);
-  if(kind==='focus') defocus(cue.k).forEach((alpha,i)=>{
-    if(!(alpha>0)) return;
+  const all=solid && hides(at);
+  if(!all) ctx.drawImage(fill,OX,OY,OW,OH);
+  // The sharp photo and the blurred copies coming over it, from the last one that hides the rest.
+  const coats=kind==='focus' ? [1,...defocus(cue.k)] : [1];
+  for(let i=all?coats.lastIndexOf(1):0;i<coats.length;i++){
+    if(!(coats[i]>0)) continue;
     ctx.save();
-    ctx.globalAlpha=alpha;
-    ctx.imageSmoothingQuality='high';
-    ctx.drawImage(soft()[i],at.x,at.y,at.w,at.h);
+    ctx.globalAlpha=coats[i];
+    ctx.drawImage(i?soft()[i-1]:copy,at.x,at.y,at.w,at.h);
     ctx.restore();
-  });
+  }
   if(kind==='sweep') drawSweep(ctx,{x:OX,y:OY,w:OW,h:OH},THEMES.image.accents[0],cue.u,cue.k);
   ctx.fillStyle=footerFade();
   ctx.fillRect(OX,H*0.6,OW,H*0.4+OVERSCAN);

@@ -55,11 +55,18 @@ function missing(tried){
 export function prepareTake({signal,say=()=>{}}={}){
   // Part of an export that has been through this. Nothing may change by now.
   if(holding()) return null;
-  const tried=new Set(), clip=videoLoading();
+  const tried=new Set();
+  let clip=videoLoading();
   let jobs=missing(tried);
   if(!jobs.length && !clip) return null;
   return orAborted((async()=>{
-    if(clip){ say('Loading the video background…'); await clip; jobs=missing(tried); }
+    // One that can't be read brings back the clip before it, another wait.
+    for(let last;clip && clip!==last && !signal?.aborted;clip=videoLoading()){
+      say('Loading the video background…');
+      await (last=clip);
+      // Whether it shows decides what is needed.
+      tried.clear(); jobs=missing(tried);
+    }
     // The project may have come to need more while this waited.
     for(;jobs.length && !signal?.aborted;jobs=missing(tried)){
       say('Analysing the song…');

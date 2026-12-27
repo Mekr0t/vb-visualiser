@@ -152,7 +152,12 @@ class App:
 
     def open(self, page, project=None):
         page.goto(self.origin + '/?demo=0' + (f'&project={project}' if project else ''))
-        page.wait_for_selector('#startSample')
+        if project:
+            # The start screen goes once the project is in, and stays with a reason if it isn't.
+            page.wait_for_function("""()=>document.querySelector('#player.loaded') ||
+                !document.querySelector('#storageHint').textContent.startsWith('Projects and media autosave')""")
+        else:
+            page.wait_for_selector('#startSample')
 
 
 @contextmanager

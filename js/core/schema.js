@@ -16,6 +16,9 @@
   projects.js). The values are history: never change an entry that has shipped.
 */
 export const ADDED=[
+  // The composition around the background photo. Off, as older work was made.
+  {options:{focus:[],focusSize:20,textVertical:'default',textWide:'default',
+    shadeVertical:false,shadeWide:false,imagePalette:[]}},
 ];
 export const SCHEMA=1+ADDED.length;
 

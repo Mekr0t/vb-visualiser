@@ -12,7 +12,8 @@ import { $, loadImageFile, fmtTime, isAudioFile, isVideoFile, appleTouch } from 
 import { video, videoReady, loadVideo, restoreVideo, setVideoRate, initVideoBg, onVideoStatus } from './render/videobg.js';
 import { audio, graph, ensureAudioGraph, loadFile, setStatus, syncMetaInputs } from './audio/audio.js';
 import { buildCustomBg, refreshArt, reframeBackgrounds } from './render/assets.js';
-import { onPaletteChange } from './render/palette.js';
+import { onPaletteChange, applyImagePalette } from './render/palette.js';
+import { initFocus } from './ui/focus.js';
 import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, openLyricsModal, closeLyricsModal, runModalSearch, lyrStatus, lyricsRevision, restoreSync, saveSync, onLyricsChange, wordsFullyTimed,
 estimateWordTimes, countEstimated, snapWordsToOnsets } from './lyrics/lyrics.js';
 import { getOnsets, clearOnsetCache } from './audio/onsets.js';
@@ -45,7 +46,7 @@ buildSpokeColors();
    an event, can't leave the two apart, and again after every undo and redo. */
 const painters=[];
 const control=paint=>{ painters.push(paint); paint(); };
-let timeline, gallery, tiles, activeTool='style', estimating=false;
+let timeline, gallery, tiles, photo, activeTool='style', estimating=false;
 
 /* ---------------- file picking ---------------- */
 const dz=$('dropzone'), fi=$('fileInput');
@@ -385,7 +386,7 @@ function paintThemes(){
   document.querySelectorAll('.theme-btn').forEach(b=>{
     const t=THEMES[b.dataset.theme];
     b.classList.toggle('on',b.dataset.theme===state.theme);
-    b.classList.toggle('pending',t.dynamic==='auto'&&!t.ready);
+    b.classList.toggle('pending',t.ready===false);      // Auto and Image without a picture
     b.querySelector('.sw').style.background=
       `linear-gradient(135deg,${t.accents[0]},${t.accents[1]})`;
   });
@@ -395,12 +396,18 @@ function paintThemes(){
       ? (t.ready ? (t.mono?'Taken from the cover art — it reads as monochrome.'
                          :'Taken from the cover art.')
                  : 'Load a track with cover art, or upload one, and this follows it.')
+      : t.dynamic==='image'
+      ? (t.from==='photo' ? (t.mono?'Taken from the background photo — it reads as monochrome.'
+                                   :'Taken from the background photo.')
+        : t.from==='saved' ? 'Saved colours, because the photo isn’t available.'
+        : 'Neutral colours until a background photo is added.')
       : t.dynamic==='custom' ? 'Your colours. Accents run brightest to darkest.' : '';
   $('customColors').hidden = t.dynamic!=='custom';
 }
 
 function setTheme(k){
   state.theme=k;
+  if(k==='image') applyImagePalette(state.customBgImage);
   buildSpokeColors();
   paintThemes();
   queueSavePrefs();
@@ -437,12 +444,13 @@ $('ccFromArt').addEventListener('click',()=>{
 // Re-derived whenever the cover art changes. Cover framing applies to ID3 art
 // too, not just uploads, so its controls follow whether any art exists at all.
 onPaletteChange(()=>{
-  if(state.theme==='auto') buildSpokeColors();
+  if(state.theme==='auto' || state.theme==='image') buildSpokeColors();
   paintThemes();
   showFraming('coverFrameCtl', !!state.art);
 });
 
 control(syncCustomToTheme);
+control(()=>applyImagePalette(state.customBgImage));
 
 /* ---------------- lyrics controls ---------------- */
 control(()=>{ $('tLyrics').checked=state.lyrics; });
@@ -763,6 +771,8 @@ function paintFraming(p){
     document.querySelectorAll('#vidRateSeg button')
       .forEach(b=>b.classList.toggle('on',+b.dataset.rate===state.vidRate));
   }
+  // The focus pad outlines what the sliders leave in the frame.
+  if(p==='bg') photo?.paint();
 }
 
 function wireFraming(p){
@@ -786,6 +796,8 @@ function wireFraming(p){
 wireFraming('bg');
 wireFraming('cover');
 wireFraming('vid');
+photo=initFocus({framing:()=>paintFraming('bg')});
+control(photo.paint);
 // Declared, not assigned, so the palette hook below can call it whenever the
 // art arrives regardless of where that lands relative to this section.
 function showFraming(id,on){ $(id).hidden=!on; }
@@ -797,9 +809,14 @@ function showFraming(id,on){ $(id).hidden=!on; }
 function applyBackgroundImage(img){
   edit('Background image',()=>{
     state.customBgImage=null;      // resetFraming would redraw the outgoing one
+    // What was composed around the last picture, and its colours, go with it.
+    Object.assign(state,{focus:[],focusSize:20,textVertical:'default',textWide:'default',
+      shadeVertical:false,shadeWide:false,imagePalette:[]});
     resetFraming('bg');
     buildCustomBg(img);
     state.customBg=true;
+    applyImagePalette(img,true);
+    photo.paint();
     paintUploads();
   });
   queueProject();
@@ -828,6 +845,7 @@ function useAsVideoBg(file){
       state.videoBg=true;
       resetFraming('vid');
       paintUploads();
+      photo.hint();
     });
     queueProject();
   });
@@ -1161,6 +1179,7 @@ function paintLook(event){
     ?'Changes here apply to all scenes.':'Manual style controls affect the base only.');
   $('styleHelp').textContent=cut?'Choosing a style replaces this scene.':'';
   paintLettering(false,event?.type==='click' && event.target);
+  photo?.hint();
   tiles?.refresh();
 }
 // What the viewer sees: the base style, with the active scene's over it.
@@ -1274,7 +1293,8 @@ function repaint(values){
   const has=(...some)=>some.some(key=>keys.includes(key));
   if(has('background') && !state.customBgImage) state.customBgCanvas=null;
   if(has('cover','useCustomArt')) refreshArt();      // the Auto theme as well
-  if(keys.some(key=>/^background$|^(bg|cover)(Fit|Zoom|X|Y)$/.test(key))) reframeBackgrounds();
+  if(keys.some(key=>/^background$|^(bg|cover)(Fit|Zoom|X|Y)$|^focus|^text(Vertical|Wide)$/.test(key)))
+    reframeBackgrounds();
   if(has('video')) restoreVideo(values.video);
   if(has('vidRate')) setVideoRate(state.vidRate);
   if(has('videoBg')) followAudio();
@@ -1312,6 +1332,8 @@ if(restored){
     if(files.background){
       buildCustomBg(await image(files.background));
       showFraming('bgFrame',true);
+      applyImagePalette(state.customBgImage);
+      photo.paint();
     }
     if(files.video){
       restoreVideo(files.video);

@@ -1,4 +1,5 @@
 import { THEMES } from '../core/config.js';
+import { state } from '../core/state.js';
 
 /*
   Auto palette: pull a usable three-accent theme out of the cover art.
@@ -158,3 +159,28 @@ export function applyAutoPalette(img){
 }
 
 const AUTO_FALLBACK={bg:'#0F1012', accents:['#F1EEE6','#D9A44A','#6B7078']};
+
+/* The Image theme comes from the project's background photo, never the cover.
+   `stored` is the palette the project kept, for when the photo can't be read;
+   `from` says which of the three it is. */
+export function imageTheme(img, stored){
+  const p=img && extractPalette(img);
+  if(p) return {bg:p.bg, accents:p.accents, mono:p.mono, ready:true, from:'photo'};
+  if(stored?.length)
+    return {bg:stored[0], accents:stored.slice(1), mono:false, ready:true, from:'saved'};
+  const {bg,accents}=THEMES.studio;
+  return {bg, accents:[...accents], mono:false, ready:false, from:'none'};
+}
+
+/* Recomputes THEMES.image and notifies. The project keeps the colours of a new
+   photo (`keep`), or once the theme is in use: merely opening older work must
+   not change it. */
+export function applyImagePalette(img, keep=state.theme==='image'){
+  const t=THEMES.image, before=[t.from,t.bg,...t.accents].join();
+  const next=imageTheme(img, state.imagePalette);
+  const colours=[next.bg,...next.accents];
+  if(next.from==='photo' && (keep || state.imagePalette.length) &&
+     colours.join()!==state.imagePalette.join()) state.imagePalette=colours;
+  Object.assign(t,next);
+  if(before!==[t.from,t.bg,...t.accents].join()) for(const fn of hooks) fn();
+}

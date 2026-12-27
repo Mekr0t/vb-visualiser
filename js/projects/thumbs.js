@@ -10,13 +10,15 @@ import {lyr,splitWords,sweepChars} from '../lyrics/lyrics.js';
 import {activeCut,cutStyle,trackCuts} from '../edit/looks.js';
 import {readEntry} from './project-file.js';
 import {buildArtBg,buildCustomBg} from '../render/assets.js';
-import {extractPalette} from '../render/palette.js';
+import {extractPalette,imageTheme} from '../render/palette.js';
 import {renderScene,draftStyle} from '../render/preview.js';
 import {fontsFor} from '../ui/hover.js';
 import {fitCanvas} from '../core/format.js';
 
 const AT=.4;       // how far into the song the scene is taken from
-const FRAMING=['bg','cover'].flatMap(p=>['Fit','Zoom','X','Y'].map(k=>p+k));
+// How the two pictures are cropped and composed around.
+const FRAMING=[...['bg','cover'].flatMap(p=>['Fit','Zoom','X','Y'].map(k=>p+k)),
+  'focus','focusSize','textVertical','textWide','shadeVertical','shadeWide'];
 
 // A line to show, partly sung, or null without lyrics.
 function lyricPose(lines){
@@ -52,7 +54,8 @@ export function currentLook(){
     state.customBg && file(state.customBgImage?.sourceFile),
     art && (file(art.sourceFile)??[art.width,art.height]),
     (state.customBg||art) && FRAMING.map(k=>state[k]),
-    style.theme==='auto' && THEMES.auto.accents]);
+    style.theme==='auto' && THEMES.auto.accents,
+    style.theme==='image' && [THEMES.image.bg,THEMES.image.accents]]);
   return {key,format,ready:()=>fontsReady(style,disp),
     draw:canvas=>renderScene(canvas,style,{format,disp,song})};
 }
@@ -90,7 +93,7 @@ export async function storedLook(raw,media){
   return {format,draw(canvas){
     const keys=['art','artBgCanvas','customBgImage','customBgCanvas',...FRAMING];
     const kept=Object.fromEntries(keys.map(k=>[k,state[k]]));
-    const auto={...THEMES.auto};
+    const auto={...THEMES.auto}, fromPhoto={...THEMES.image};
     try{
       for(const k of FRAMING) if(k in patch) state[k]=patch[k];
       state.art=cover;
@@ -98,11 +101,13 @@ export async function storedLook(raw,media){
       if(cover) buildArtBg(cover);
       if(background) buildCustomBg(background);
       Object.assign(THEMES.auto,(cover && extractPalette(cover)) || THEMES.studio,{label:auto.label});
+      Object.assign(THEMES.image,imageTheme(background,data.options.imagePalette));
       return renderScene(canvas,{...patch,hasTrack:true,art:cover,artBgCanvas:state.artBgCanvas,
         customBgCanvas:state.customBgCanvas},{format,disp,song:{at:data.duration*AT,length:data.duration}});
     }finally{
       Object.assign(state,kept);
       Object.assign(THEMES.auto,auto);
+      Object.assign(THEMES.image,fromPhoto);
     }
   }};
 }

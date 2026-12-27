@@ -11,7 +11,7 @@ const DEFAULTS={...state,offsetMs:0};
 const KEYS={
   lyrOff:'offsetMs',lyrSize:'lyrSize',lyrPos:'lyrPos',lyrOutline:'lyrOutline',
   fxTrails:'fxTrails',fxZoom:'fxZoom',fxGlitch:'fxGlitch',fxVignette:'fxVignette',fxGrain:'fxGrain',
-  sens:'sensV',bgDark:'bgDarkness',shakeInt:'shakeIntensity',
+  sens:'sensV',bgDark:'bgDarkness',shakeInt:'shakeIntensity',focusSize:'focusSize',
   ...Object.fromEntries(['bg','cover','vid'].flatMap(p=>['Zoom','X','Y'].map(k=>[p+k,p+k])))
 };
 const native=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');

@@ -136,7 +136,8 @@ export function initTiles({current,cut}){
   function update(){
     const {prev,active,next}=sampleDisplay();
     const world=JSON.stringify([prev,active,next,state.wm,state.artBg,state.customBg,state.safe,
-      THEMES.auto.accents]);
+      THEMES.auto.accents,THEMES.image.accents,
+      state.focus,state.focusSize,state.textVertical,state.textWide,state.shadeVertical,state.shadeWide]);
     const style={...current(),lyrAnim:''};
     const animNow=world+JSON.stringify(style);
     if(animNow!==animSeen){ animSeen=animNow; anims.refresh(); }

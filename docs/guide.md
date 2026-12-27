@@ -31,12 +31,23 @@ visual would have been. Pausing holds the last frame drawn rather than
 collapsing to a flat line. A few seconds later the app stops drawing
 altogether, film grain included, until something changes.
 
-**Six themes** — Studio, Neon, Ember, Soda, plus **Auto**, which extracts a
+**Seven themes** — Studio, Neon, Ember, Soda, plus **Auto**, which extracts a
 palette from the cover art — discarding the near-black, near-white and near-grey
 pixels album art is mostly made of, and placing the winners by *perceived*
 brightness so a saturated red isn't bleached to match a yellow — and **Custom**,
 three accents and a background, seedable from Auto. A monochrome cover gets a
-grey ramp rather than invented colour.
+grey ramp rather than invented colour. **Image** takes its colours from your
+background photo, in the same way.
+
+**Composing around a photo** — with a background image loaded, *Background*
+offers a **Focus point**: click or tap what matters in the photo, or move the
+point with the arrow keys. Both formats are then cropped to keep it in view, and
+**Protected area** says how much room it needs. **Text position** puts the lyrics
+below, above, beside or across the middle, separately for 9:16 and 16:9, with an
+optional shade behind them. **Suggest from photo** picks a position and shade for
+both; nothing changes until you press it. Only some animations can move (Simple
+lines, Phrase focus and the word effects). The position sliders still correct the
+crop; placing the point anew with a click or tap sets them back to 0.
 
 **Beat reactions** — spectral-flux detection on a dedicated unsmoothed analyser
 drives flash, particle bursts and optional screen shake, with a sensitivity

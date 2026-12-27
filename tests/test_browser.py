@@ -177,7 +177,9 @@ SNAPSHOT = """async()=>{
   const size=f=>f&&f.name+f.size;
   return {prefs,framing,ui,title:state.title,artist:state.artist,offset:lyr.offsetMs,
     lyrics:[lyr.plain,lyr.source,lyr.lines],cuts:sequence.cuts,custom:THEMES.custom,
-    auto:THEMES.auto.ready&&THEMES.auto,
+    auto:THEMES.auto.ready&&THEMES.auto,image:THEMES.image.ready&&THEMES.image,
+    photo:[state.focus,state.focusSize,state.textVertical,state.textWide,state.shadeVertical,
+      state.shadeWide,state.imagePalette],
     on:[state.customBg,state.useCustomArt,state.videoBg,state.vidRate,video.playbackRate],
     media:[size(state.customBgImage?.sourceFile),size(state.customArt?.sourceFile),size(video.sourceFile),!!video.src,!!state.art],
     background:picture(state.customBgCanvas),art:picture(state.artBgCanvas)};
@@ -290,6 +292,11 @@ class BrowserTests(unittest.TestCase):
                 ('Background position', slider('bgY', -30)), ('Background fit', click('#bgFitSeg [data-fit=contain]')),
                 ('Reset framing', click('#bgFrameReset')), ('Background zoom', slider('bgZoom', 150)),
                 ('Background image', upload('bgInput', 'blue.png', 'image/png', blue)),
+                ('Theme', click('[data-theme=image]')), ('Focus point', click('#focusPad')),
+                ('Protected area', slider('focusSize', 35)),
+                ('Text position', click('#textSeg [data-place=top]')),
+                ('Shade behind text', toggle('tShade')), ('Focus point', click('#focusClear')),
+                ('Photo layout', click('#suggestBtn')),
                 ('Custom background', toggle('tCustomBg')),
                 ('Cover art', upload('coverInput', 'red.png', 'image/png', red)),
                 ('Cover zoom', slider('coverZoom', 170)), ('Cover position', slider('coverX', 20)),
@@ -507,7 +514,7 @@ class BrowserTests(unittest.TestCase):
                 page.click('#undoBtn' if i else '#smartUndo')
                 self.assertEqual(difference(strip(page.evaluate(SNAPSHOT)), strip(shots[-2 - i])), [], name)
             stored = "Object.entries(localStorage).filter(([k])=>k.startsWith('vb.cuts')).map(([,v])=>v)"
-            self.assertEqual(page.evaluate(stored), ['[]'])
+            self.assertEqual([json.loads(v)['cuts'] for v in page.evaluate(stored)], [[]])
             self.assertEqual(page.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('vb.sync'))"), [],
                              'an undone edit is not kept for the next load')
             for i in range(len(order)):

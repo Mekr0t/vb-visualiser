@@ -62,9 +62,10 @@ export function moving(){ restless=true; }
 document.fonts.addEventListener('loadingdone',redraw);
 
 function inputs(){
-  const {custom,auto}=THEMES;
+  const {custom,auto,image}=THEMES;
   return [asked, ...Object.values(state), state.customAccents.join(),
     custom.bg,custom.accents.join(), auto.bg,auto.accents.join(),
+    image.bg,image.accents.join(),
     audio.currentTime,audio.duration,audio.paused,audio.seeking,audio.readyState,
     // Every edit of the lines makes a new `timed`.
     lyr.timed,lyr.loaded,lyr.plain,lyr.offsetMs,

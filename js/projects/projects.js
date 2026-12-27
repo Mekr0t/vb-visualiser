@@ -12,7 +12,8 @@ import {initProjectGallery} from './project-gallery.js';
 import {packProject,unpackProject,readEntry} from './project-file.js';
 
 export const extras=['title','artist','recRange','recFrom','recTo','customBg','useCustomArt','videoBg','vidRate',
-  ...['bg','cover','vid'].flatMap(p=>['Fit','Zoom','X','Y'].map(k=>p+k))];
+  ...['bg','cover','vid'].flatMap(p=>['Fit','Zoom','X','Y'].map(k=>p+k)),
+  'focus','focusSize','textVertical','textWide','shadeVertical','shadeWide','imagePalette'];
 const fileIds=new WeakMap();
 const uid=()=>crypto.getRandomValues(new Uint32Array(4)).join('-');
 const request=req=>new Promise((resolve,reject)=>{

@@ -134,6 +134,8 @@ no valid styles to offer:
 
 A project's other choices, `extras` in `projects.js`, go into `options:{…}` of
 the entry instead, with a default in `state.js` and a check in `readEntry()`.
+An array among them, `focus` say, is replaced by a new one and never changed in
+place: `pace.js` notices a change by the reference, or a paused picture stays.
 
 The migration tests need no change for any of this. `test_undo_every_control`
 does ask for a line for every new control.
@@ -185,7 +187,8 @@ js/                   The app, plain ES modules
     transitions.js    Transitions between scenes
     videobg.js        Looping muted video background, slaved to the audio
     assets.js         Prerendered backgrounds, effective-cover-art logic
-    palette.js        Auto theme extracted from the cover art
+    palette.js        Auto and Image themes, from the cover art and the photo
+    photo.js          Crop around the photo's focus point, and room for lyrics
   edit/
     looks.js          Styles and the timeline's cuts
     library.js        Favourites and own presets (localStorage, all projects)
@@ -213,6 +216,7 @@ js/                   The app, plain ES modules
     ideas.js          Smart Create dialog: three edits side by side
     watch.js          Full screen player
     safezones.js      Platform safe zones: margins and the preview overlay
+    focus.js          Focus point and text position over the background photo
     demo.js           Demo mode and the sample song
   vendor/             js-yaml 4.1.0 (MIT), loaded only to read LRCLIB word timings; mp4-muxer for MP4
 assets/               Bundled fonts with their licences, and the link preview image

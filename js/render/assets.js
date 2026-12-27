@@ -1,12 +1,11 @@
-import { W, H, OW as BW, OH as BH, OVERSCAN } from '../core/format.js';
+import { G, W, H, OW as BW, OH as BH, OVERSCAN, placeKey } from '../core/format.js';
 import { state } from '../core/state.js';
 import { drawImageFramed } from '../core/utils.js';
 import { applyAutoPalette } from './palette.js';
+import { photoFrame } from './photo.js';
 
-// The two uploaded layers as the renderer wants them: slider units turned
+// The cover and the video as the renderer wants them: slider units turned
 // into the -1..1 / multiplier form drawImageFramed takes.
-export const bgFrame    = ()=>({fit:state.bgFit,    zoom:state.bgZoom/100,
-                                ox:state.bgX/100,   oy:state.bgY/100});
 export const coverFrame = ()=>({fit:state.coverFit, zoom:state.coverZoom/100,
                                 ox:state.coverX/100,oy:state.coverY/100});
 export const vidFrame    = ()=>({fit:state.vidFit,   zoom:state.vidZoom/100,
@@ -143,8 +142,13 @@ function blurredUnderlay(b, img, frame){
 // card. Same live-dimming rule as buildArtBg.
 export function buildCustomBg(img){
   state.customBgImage = img;      // kept so the framing sliders can re-render
-  const frame = bgFrame();
-  state.customBgCanvas = prerender(()=>customBackground(img,frame));
+  // As composed now. The crop itself waits for the format it is drawn in.
+  const settings = {fit:state.bgFit, zoom:state.bgZoom, x:state.bgX, y:state.bgY,
+    focus:state.focus, focusSize:state.focusSize};
+  const places = {vertical:state[placeKey('vertical')], wide:state[placeKey('wide')]};
+  const size = {width:img.naturalWidth||img.width, height:img.naturalHeight||img.height};
+  state.customBgCanvas = prerender(()=>
+    customBackground(img, photoFrame(size,settings,G,places[G.name])));
 }
 function customBackground(img, frame){
   const c = document.createElement('canvas');

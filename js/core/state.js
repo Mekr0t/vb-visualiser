@@ -61,6 +61,13 @@ export const state = {
   // the next one is never what was meant.
   bgFit:'cover',    bgZoom:100,    bgX:0,    bgY:0,
   coverFit:'cover', coverZoom:100, coverX:0, coverY:0,
+  // How the video is composed around the background photo. All of it belongs to
+  // the project, not to a style. Arrays are replaced, never changed in place.
+  focus:[],            // point of interest, [x,y] in 0..1 of the upright photo; [] = none
+  focusSize:20,        // 5-50, radius of the area kept clear, % of the photo's shorter side
+  textVertical:'default', textWide:'default',   // where the lyrics sit, one of PLACES (format.js)
+  shadeVertical:false, shadeWide:false,         // a soft shade behind them there
+  imagePalette:[],     // the Image theme: [bg, accent, accent, accent] of the photo; [] = none yet
   // Video background. Its own framing rather than sharing the image one —
   // switching between a portrait still and a landscape clip should not carry
   // the crop across. vidRate drives the slow-motion look.

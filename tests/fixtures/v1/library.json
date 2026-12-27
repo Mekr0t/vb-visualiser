@@ -1,0 +1,76 @@
+{
+ "favorites": [
+  "builtin:Silk",
+  "user:btmh40hay9"
+ ],
+ "presets": [
+  {
+   "id": "user:btmh40hay9",
+   "name": "My glass",
+   "style": {
+    "mode": "crystal",
+    "theme": "soda",
+    "visualiser": true,
+    "flash": true,
+    "particles": false,
+    "shake": false,
+    "card": false,
+    "lyrCaps": false,
+    "lyrThemeColor": true,
+    "lyrColor": "#ffffff",
+    "lyrAnim": "editorial",
+    "lyrFont": "serif",
+    "lyrSize": 106,
+    "lyrPos": 50,
+    "lyrOutline": 32,
+    "fxTrails": 0,
+    "fxZoom": 0,
+    "fxGlitch": 0,
+    "fxVignette": 30,
+    "fxGrain": 0,
+    "typeSource": "title",
+    "shakeIntensity": 0,
+    "customAccents": [
+     "#7FE3FF",
+     "#FF7AC8",
+     "#FFD166"
+    ],
+    "customBgColor": "#101018"
+   }
+  },
+  {
+   "id": "user:ntuhk21mi0",
+   "name": "My fire",
+   "style": {
+    "mode": "bars",
+    "theme": "ember",
+    "visualiser": true,
+    "flash": true,
+    "particles": true,
+    "shake": false,
+    "card": false,
+    "lyrCaps": true,
+    "lyrThemeColor": false,
+    "lyrColor": "#ffffff",
+    "lyrAnim": "sweep",
+    "lyrFont": "anton",
+    "lyrSize": 135,
+    "lyrPos": 50,
+    "lyrOutline": 32,
+    "fxTrails": 0,
+    "fxZoom": 35,
+    "fxGlitch": 0,
+    "fxVignette": 30,
+    "fxGrain": 0,
+    "typeSource": "title",
+    "shakeIntensity": 0,
+    "customAccents": [
+     "#7FE3FF",
+     "#FF7AC8",
+     "#FFD166"
+    ],
+    "customBgColor": "#101018"
+   }
+  }
+ ]
+}

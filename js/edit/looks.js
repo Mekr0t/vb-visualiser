@@ -101,3 +101,11 @@ export function validCuts(raw,duration){
   }
   return cuts;
 }
+// The same, and whether every stored cut survived with nothing left out.
+export function readCuts(raw,duration){
+  const cuts=validCuts(raw,duration);
+  const whole=cut=>(cut.transition===undefined || transitions.has(cut.transition)) &&
+    (cut.style!=null || cut.lyr==null || typeof cut.lyr==='object' &&
+      Object.keys(cut.lyr).length===Object.keys(validLettering(cut.lyr)??{}).length);
+  return {cuts,complete:Array.isArray(raw) && cuts.length===raw.length && raw.every(whole)};
+}

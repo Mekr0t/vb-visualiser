@@ -2041,8 +2041,8 @@ class BrowserTests(unittest.TestCase):
               const db=await new Promise(r=>{const q=indexedDB.open('vb.studio.projects');q.onsuccess=()=>r(q.result)});
               const store=db.transaction('projects','readwrite').objectStore('projects');
               const doc=await new Promise(r=>{const q=store.get('seed-0');q.onsuccess=()=>r(q.result)});
-              delete doc.current.prefs.format;
-              for(const old of doc.history) delete old.prefs.format;
+              // Such work carries no version mark either.
+              for(const old of [doc.current,...doc.history]){ delete old.schema; delete old.prefs.format; }
               await new Promise(r=>{store.put(doc).onsuccess=r});
               db.close();
             }""")
@@ -2071,6 +2071,7 @@ class BrowserTests(unittest.TestCase):
                 manifest = json.loads(payload[12:12 + length])
                 for entry in [manifest['current'], *manifest['history']]:
                     entry['prefs'].pop('format', None)
+                    entry.pop('schema', None)
                 return repack(payload, length, manifest)
 
             def repack(payload, length, manifest):

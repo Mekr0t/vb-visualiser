@@ -43,8 +43,10 @@ The [user guide](docs/guide.md) describes each of them.
 | Safari on iPhone | yes | yes, its faulty sound description is repaired | not tested |
 | Safari on Mac, Android | not tested on real devices | needs WebCodecs with AAC | depends on the browser |
 
-Tested with Edge 159, Chromium 149 and Firefox 157 on Windows. Phone layouts
-are checked by emulation only. Held sideways, a phone shows the picture and the
+Tested with Edge 159, Chromium 149 and Firefox 157 on Windows, and in Safari on
+a real iPhone over HTTPS: MP4 export with sound, and playing and seeking after a
+refresh. Android has not been tried on a real phone, and phone layouts are
+checked by emulation. Held sideways, a phone shows the picture and the
 panel side by side. To try a real phone, open the deployed site
 (encoders need HTTPS), then: play the sample, turn the phone on its side, open
 every panel, export a 10s clip and play the file from the gallery.

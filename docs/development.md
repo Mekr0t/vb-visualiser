@@ -86,6 +86,64 @@ that is skipped or missing fails the run.
 
 Not covered, deliberately: the real LRCLIB, and the DOM wiring in `main.js`.
 
+## Stored data
+
+Projects and their history (IndexedDB), the preset library and the timeline's
+cuts (localStorage) outlive the code that wrote them. `js/core/schema.js` holds
+their version: work without a mark is version 1, a newer version is refused with
+a request to reload, anything else is damaged. Reading migrates a copy and then
+validates it strictly, so what can't be read is left exactly as it was. Every
+project entry goes through `readEntry()` in `project-file.js`; the library and
+the cuts migrate in their own loaders. The settings in `vb.prefs.v1` stay
+lenient and skip what they don't know.
+
+A new setting that is saved with a project or a style needs an entry in `ADDED`
+in the same change, saying what older work gets, or that work stops opening:
+
+```js
+export const ADDED=[
+  {settings:{fxBloom:0}, style:['fxBloom']},
+];
+```
+
+Never edit an entry that has shipped; the next setting gets one of its own after
+it. The rest of what a setting such as `fxBloom` needs:
+
+1. `state.js`: its default, of the type it always has.
+2. `prefs.js`: its name in `KEYS`, and in `VALID` its range or allowed values
+   (a plain boolean needs none).
+3. `index.html`: its control, with the key as the id, or `tName` for a checkbox
+   whose key is `name`. `main.js`: the binding of that control, for a slider one
+   more name in the list with `fxGrain`, for a checkbox a line like
+   `tFlash:'flash'`.
+   `sliders.js`: a slider also in `KEYS`, for the reset.
+4. `history.js`: its name for Undo in `NAMES`.
+5. `render.js`: what it does.
+
+If it is part of a style, one of these two as well. Without it Smart Create has
+no valid styles to offer:
+
+- Every built-in preset sets it: a value in `lookValues()` in `looks.js`.
+  `STYLE_KEYS`, `applyPreset()` in `main.js` and `sceneStyle()` in `arrange.js`
+  then have it by themselves. A checkbox is named `tName` there, for the key
+  `name`, and is listed in `toggles` in `applyPreset()`.
+- Built-in presets leave it to the user, like `shakeIntensity`: its name in the
+  list at the end of `STYLE_KEYS` in `looks.js`, `fxBloom:state.fxBloom` in what
+  `sceneStyle()` in `arrange.js` returns, and `values.fxBloom=style.fxBloom` in
+  `applyPreset()` in `main.js`.
+
+A project's other choices, `extras` in `projects.js`, go into `options:{…}` of
+the entry instead, with a default in `state.js` and a check in `readEntry()`.
+
+The migration tests need no change for any of this. `test_undo_every_control`
+does ask for a line for every new control.
+
+`tests/fixtures/v1/` is what v1.0 stored, never to be regenerated.
+`tests/test_migration.py` reads it with today's code and with a simulated next
+version, and fails when a stored key list grows without an entry;
+`tests/test_schema.mjs` covers the migration itself. For a later set of fixtures,
+`python tools/make_fixture.py <new folder>` drives the running app.
+
 ## Structure
 
 ```
@@ -97,6 +155,7 @@ js/                   The app, plain ES modules
   core/
     config.js         Themes, lyric faces, modes, reduced-motion
     state.js          Single shared mutable state object
+    schema.js         Versions of stored work and how older work is migrated
     prefs.js          Settings persistence (localStorage, validated on load)
     format.js         The two formats: frame size and the layout of each
     clock.js          Time, randomness and analysers the frame loop reads
@@ -159,8 +218,8 @@ js/                   The app, plain ES modules
 assets/               Bundled fonts with their licences, and the link preview image
 demo/                 The placeholder track and sample lyrics
 pipeline/             Optional Python pipeline
-tools/                make_og.py and make_track.py, run from the repo root
-tests/                Browser suite (test.html), Python and Node tests
+tools/                make_og.py, make_track.py and make_fixture.py, run from the repo root
+tests/                Browser suite (test.html), Python and Node tests, stored-data fixtures
 docs/                 The user guide and development notes
 ```
 

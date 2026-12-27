@@ -1,5 +1,6 @@
-import {validateSettings} from '../core/prefs.js';
-import {validCuts} from '../edit/looks.js';
+import {validateSettings,KEYS} from '../core/prefs.js';
+import {readCuts} from '../edit/looks.js';
+import {migrateEntry} from '../core/schema.js';
 
 // 4-byte signature, little-endian manifest length and CRC32, UTF-8 JSON,
 // then the original media bytes in manifest order. No base64 or full video buffers.
@@ -23,25 +24,39 @@ function check(ok){
 const text=v=>typeof v==='string', finite=Number.isFinite;
 const timed=v=>text(v?.text) && (v.time===null || finite(v.time));
 
-function validateEntry(entry,ids){
-  check(text(entry?.name) && finite(entry.duration) && entry.duration>0 && finite(entry.position));
-  validateSettings(entry.prefs);
-  const o=entry.options, l=entry.lyrics;
-  check(text(o?.title) && text(o.artist) && finite(o.recFrom) && finite(o.recTo) &&
+// The reason names the part, so that it is clear what is wrong.
+function need(ok,part){
+  if(!ok) throw Error(`Damaged project: ${part} can’t be read.`);
+}
+/* The one way a stored project entry is read: brought to today's version on a
+   copy, then checked as a whole. Nothing is repaired or left out, so a bad part
+   refuses the entry. `ids`: the files there are, where that is known. */
+export function readEntry(raw,ids){
+  need(raw && typeof raw==='object','its record');
+  const entry=migrateEntry(raw);          // refuses a newer version first
+  need(text(entry.name) && finite(entry.duration) && entry.duration>0 && finite(entry.position),'its name or length');
+  const {prefs,options:o,lyrics:l,files}=entry;
+  need(prefs && KEYS.every(k=>Object.hasOwn(prefs,k)),'a setting');
+  try{ validateSettings(prefs); }
+  catch(error){ need(false,`a setting (${error.message})`); }
+  need(text(o?.title) && text(o.artist) && finite(o.recFrom) && finite(o.recTo) &&
     [.25,.5,1].includes(o.vidRate) &&
-    ['recRange','customBg','useCustomArt','videoBg'].every(k=>typeof o[k]==='boolean'));
+    ['recRange','customBg','useCustomArt','videoBg'].every(k=>typeof o[k]==='boolean'),'an option');
   for(const p of ['bg','cover','vid']){
-    check(['cover','contain'].includes(o[p+'Fit']) && finite(o[p+'Zoom']) &&
+    need(['cover','contain'].includes(o[p+'Fit']) && finite(o[p+'Zoom']) &&
       o[p+'Zoom']>=100 && o[p+'Zoom']<=400 &&
-      ['X','Y'].every(k=>finite(o[p+k]) && Math.abs(o[p+k])<=100));
+      ['X','Y'].every(k=>finite(o[p+k]) && Math.abs(o[p+k])<=100),'the framing of a picture');
   }
-  check(text(l?.source) && finite(l.offsetMs) && typeof l.edited==='boolean' &&
+  need(text(l?.source) && finite(l.offsetMs) && typeof l.edited==='boolean' &&
     typeof l.plain==='boolean' && Array.isArray(l.lines) &&
     l.lines.every(line=>timed(line) && (line.words==null ||
-      (Array.isArray(line.words) && line.words.every(timed)))));
-  check(Array.isArray(entry.cuts) && validCuts(entry.cuts,entry.duration).length===entry.cuts.length);
-  check(text(entry.files?.audio) && Object.entries(entry.files).every(([kind,key])=>
-    ['audio','cover','background','video'].includes(kind) && ids.has(key)));
+      (Array.isArray(line.words) && line.words.every(timed)))),'its lyrics');
+  const {cuts,complete}=readCuts(entry.cuts,entry.duration);
+  need(complete,'a scene');
+  need(text(files?.audio) && Object.entries(files).every(([kind,key])=>
+    ['audio','cover','background','video'].includes(kind) && (ids?ids.has(key):text(key))),'a media file');
+  entry.cuts=cuts;
+  return entry;
 }
 
 export async function packProject({current,history},media){
@@ -82,9 +97,9 @@ export async function unpackProject(file,uid){
   }
   check(offset===file.size);
   const used=new Set();
-  for(const entry of [current,...history]){
-    validateEntry(entry,ids);
-    if(entry!==current) check(finite(entry.savedAt));
+  const entries=[current,...history].map(entry=>readEntry(entry,ids));
+  for(const entry of entries){
+    if(entry!==entries[0]) check(finite(entry.savedAt));
     for(const kind of Object.keys(entry.files)){
       const key=ids.get(entry.files[kind]);
       entry.files[kind]=key;
@@ -93,5 +108,5 @@ export async function unpackProject(file,uid){
   }
   check(used.size===media.size);
   for(const {key,crc} of files) check(await checksum(media.get(ids.get(key)))===crc);
-  return {current,history,media};
+  return {current:entries[0],history:entries.slice(1),media};
 }

@@ -125,7 +125,8 @@ export function initGallery({current,apply,repaint}){
       entry.star.setAttribute('aria-label',action);
       entry.star.title=on?'Remove from favorites':'Add to favorites';
     });
-    $('libraryHint').hidden=library.persistent;
+    $('libraryHint').textContent=library.notice||'Presets and favorites last only until this tab closes.';
+    $('libraryHint').hidden=library.persistent && !library.notice;
     filter();
   }
   function filter(){

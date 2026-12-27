@@ -22,7 +22,7 @@ import { CHOICES } from '../export/batch.js';
 
 const KEY='vb.prefs.v1';
 
-const KEYS=[
+export const KEYS=[
   'format',
   'mode','theme','visualiser','flash','particles','shake','card','artBg','wm','safe','lyrics',
   'sensV','bgDarkness','shakeIntensity','wmText','recFps','panelW','safeZone',

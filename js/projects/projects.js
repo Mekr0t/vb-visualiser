@@ -3,14 +3,15 @@ import {currentPrefs,applySettings} from '../core/prefs.js';
 import {audio} from '../audio/audio.js';
 import {video} from '../render/videobg.js';
 import {lyr,onLyricsChange,rebuildTimed,lyrStatus} from '../lyrics/lyrics.js';
-import {sequence,validCuts} from '../edit/looks.js';
+import {sequence} from '../edit/looks.js';
+import {SCHEMA} from '../core/schema.js';
 import {$} from '../core/utils.js';
 import {clock} from '../core/clock.js';
 import {currentLook,storedLook,picture} from './thumbs.js';
 import {initProjectGallery} from './project-gallery.js';
-import {packProject,unpackProject} from './project-file.js';
+import {packProject,unpackProject,readEntry} from './project-file.js';
 
-const extras=['title','artist','recRange','recFrom','recTo','customBg','useCustomArt','videoBg','vidRate',
+export const extras=['title','artist','recRange','recFrom','recTo','customBg','useCustomArt','videoBg','vidRate',
   ...['bg','cover','vid'].flatMap(p=>['Fit','Zoom','X','Y'].map(k=>p+k))];
 const fileIds=new WeakMap();
 const uid=()=>crypto.getRandomValues(new Uint32Array(4)).join('-');
@@ -72,10 +73,12 @@ function snapshot(){
   }
   const {lines,plain,offsetMs,edited,source}=lyr;
   const data=structuredClone({
+    schema:SCHEMA,
     name:$('projectName').value.trim()||state.fileName.replace(/\.[^.]+$/,'')||'Untitled',
     prefs:currentPrefs(),options:Object.fromEntries(extras.map(k=>[k,state[k]])),
     lyrics:{lines,plain,offsetMs,edited,source},cuts:sequence.cuts,files,
-    duration:audio.duration,position:Math.floor(audio.currentTime*100)/100
+    // Never short of the last scene: another browser may measure the song shorter.
+    duration:Math.max(audio.duration,(sequence.cuts.at(-1)?.time??-1)+.01),position:Math.floor(audio.currentTime*100)/100
   });
   return {data,blobs};
 }
@@ -160,7 +163,7 @@ async function drawStored(doc){
   if(!canDraw()) return null;
   const look=await storedLook(doc.current,kind=>
     transaction('readonly',(docs,media)=>request(media.get(doc.current.files[kind]))));
-  if(!canDraw()) return null;
+  if(!look || !canDraw()) return null;
   const blob=await picture(look);
   if(blob) await keepThumb(doc.id,{blob,key:''},true).catch(()=>{});
   return blob;
@@ -235,17 +238,18 @@ export async function readProject(){
     const result=await transaction('readonly',async(docs,media)=>{
       const doc=await request(docs.get(id));
       if(!doc) throw Error('Project not found on this device.');
+      const data=readEntry(doc.current);      // a copy: the record stays as it is
       const files={};
-      for(const [kind,key] of Object.entries(doc.current.files)){
+      for(const [kind,key] of Object.entries(data.files)){
         const file=await request(media.get(key));
         if(!file) throw Error('A project file is missing.');
         files[kind]=file;
         fileIds.set(file,key);
       }
-      return {id,rev:doc.rev,data:doc.current,files,thumbKey:doc.thumb?.key};
+      return {id,rev:doc.rev,data,files,thumbKey:doc.thumb?.key};
     });
     const {prefs,options}=result.data;
-    applySettings({format:'vertical',...prefs});     // all there was before the choice
+    applySettings(prefs);
     for(const k of extras) if(typeof options[k]===typeof state[k]) state[k]=options[k];
     $('projectName').value=result.data.name;
     return result;
@@ -260,7 +264,7 @@ export function startProject(saved){
   if(saved){
     Object.assign(lyr,saved.data.lyrics);
     lyr.loaded=!!lyr.lines.length;
-    sequence.cuts=validCuts(saved.data.cuts,audio.duration);
+    sequence.cuts=saved.data.cuts;     // checked against the stored length
     rebuildTimed();
     $('lyrOff').value=lyr.offsetMs;
     $('lyrOffVal').textContent=(lyr.offsetMs/1000).toFixed(2)+' s';
@@ -302,6 +306,8 @@ async function exportProject(id){
   const {doc,media}=await transaction('readonly',async(docs,store)=>{
     const doc=await request(docs.get(id));
     if(!doc) throw Error('Project no longer available.');
+    doc.current=readEntry(doc.current);     // the backup's copy, not the record
+    doc.history=doc.history.map(entry=>readEntry(entry));
     const media=new Map();
     for(const entry of [doc.current,...doc.history]){
       for(const key of Object.values(entry.files)){
@@ -342,7 +348,7 @@ async function copy(doc,version){
   await transaction('readwrite',async docs=>{
     const source=await request(docs.get(doc.id));
     if(!source || source.rev!==doc.rev) throw Error('Project changed. Reopen Projects and try again.');
-    const data=version||source.current;
+    const data=readEntry(version||source.current);
     const suffix=version?' · restored':' · copy';
     const current={...data,name:data.name.slice(0,96-suffix.length)+suffix};
     docs.add({id,rev:1,created:now,updated:now,current,history:[],

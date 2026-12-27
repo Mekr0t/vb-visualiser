@@ -122,10 +122,10 @@ def check_browser():
     from playwright.sync_api import sync_playwright
 
     from pipeline.run import server
+    from tests.browser import launch
 
     with server({}) as origin, sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                     executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+        browser = launch(pw)
         try:
             print('Browser', os.getenv('PIPELINE_BROWSER_CHANNEL') or 'chromium', browser.version)
             page = browser.new_page()

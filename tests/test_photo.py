@@ -1,6 +1,5 @@
 """Composing around the background photo: python -m unittest tests.test_photo."""
 import json
-import os
 import struct
 import unittest
 
@@ -8,6 +7,7 @@ from playwright.sync_api import sync_playwright
 
 from pipeline.run import server
 
+from .browser import launch
 from .test_browser import (RECORDS, ROOT, load_sample, names, project_action, studio,
                            wait_for_versions)
 
@@ -232,8 +232,7 @@ class PhotoTests(unittest.TestCase):
         routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
                   '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
         with server(routes) as origin, sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                         executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+            browser = launch(pw)
             try:
                 context = browser.new_context(viewport={'width': 390, 'height': 800}, has_touch=True,
                                               is_mobile=True)
@@ -291,8 +290,7 @@ class PhotoTests(unittest.TestCase):
         routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
                   '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
         with server(routes) as origin, sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                         executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+            browser = launch(pw)
             try:
                 errors = []
                 page = browser.new_page()

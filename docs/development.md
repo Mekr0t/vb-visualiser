@@ -75,8 +75,14 @@ back to another record, races with edits and track changes, and the search list.
 
 `python -m unittest tests.test_performance` checks when the live app draws
 and when it rests, `tests.test_export` the exported file itself, and
-`tests.test_devices` phone layouts and browsers that can't encode MP4. Set
-`PIPELINE_BROWSER_CHANNEL=msedge` (or `chrome`) to use an installed browser.
+`tests.test_devices` phone layouts and browsers that can't encode MP4.
+
+`.venv/Scripts/python -m tests` runs everything, JavaScript tests included, four
+processes at a time (`--jobs N`) at below-normal priority. Words select the tests
+whose id contains any of them: `.venv/Scripts/python -m tests photo migration`.
+A skipped test fails the run. The browser tests draw on the GPU: they use
+Playwright's full Chromium (`playwright install chromium`) in headless mode.
+`PIPELINE_BROWSER_CHANNEL=msedge` (or `chrome`) picks an installed browser instead.
 
 **GitHub Actions** (`.github/workflows/tests.yml`) runs everything for each pull
 request and each push to `main`, on Windows with Edge: exports need an H.264 and

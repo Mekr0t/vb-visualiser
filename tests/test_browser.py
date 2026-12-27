@@ -2,7 +2,6 @@
 import json
 import tempfile
 import unittest
-import os
 import zlib
 from contextlib import contextmanager
 from pathlib import Path
@@ -11,6 +10,7 @@ from playwright.sync_api import sync_playwright
 
 from pipeline import styles
 from pipeline.run import ROOT, load_track, server
+from tests.browser import launch
 
 
 @contextmanager
@@ -19,8 +19,7 @@ def studio():
     routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
               '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
     with server(routes) as origin, sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                     executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+        browser = launch(pw)
         try:
             context = browser.new_context(viewport={'width': 1280, 'height': 900})
             context.route('https://**/*', lambda route: route.abort())
@@ -835,8 +834,7 @@ class BrowserTests(unittest.TestCase):
         routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
                   '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
         with server(routes) as origin, sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                         executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+            browser = launch(pw)
             try:
                 page = browser.new_page()
                 page.route('https://**/*', lambda route: route.abort())
@@ -889,8 +887,7 @@ class BrowserTests(unittest.TestCase):
         routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
                   '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
         with server(routes) as origin, sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                         executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+            browser = launch(pw)
             try:
                 context = browser.new_context()
                 context.route('https://**/*', lambda route: route.abort())
@@ -937,8 +934,7 @@ class BrowserTests(unittest.TestCase):
         routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
                   '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
         with server(routes) as origin, sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                         executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+            browser = launch(pw)
             try:
                 page = browser.new_page(viewport={'width': 1280, 'height': 820})
                 errors = []
@@ -975,8 +971,7 @@ class BrowserTests(unittest.TestCase):
         routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
                   '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
         with server(routes) as origin, sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                         executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+            browser = launch(pw)
             try:
                 page = browser.new_page(viewport={'width': 375, 'height': 800})
                 errors = []
@@ -1015,8 +1010,7 @@ class BrowserTests(unittest.TestCase):
         """A module left over from before an update stops the app: it fetches new ones, once."""
         for broken, loads in ((1, 2), (99, 2)):
             with self.subTest(broken=broken), server({'/': ROOT / 'index.html'}) as origin, sync_playwright() as pw:
-                browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                             executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+                browser = launch(pw)
                 try:
                     page = browser.new_page()
                     page.route('https://**/*', lambda route: route.abort())
@@ -1052,8 +1046,7 @@ class BrowserTests(unittest.TestCase):
                     index = Path(temp) / 'index.html'
                     index.write_bytes((ROOT / 'index.html').read_bytes().replace(b'<body>', media, 1))
                 with server({'/': index}) as origin, sync_playwright() as pw:
-                    browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                                 executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+                    browser = launch(pw)
                     try:
                         page = browser.new_page()
                         page.route('https://**/*', lambda route: route.abort())
@@ -1077,8 +1070,7 @@ class BrowserTests(unittest.TestCase):
 
     def test_workspace_controls(self):
         with server({'/': ROOT / 'index.html'}) as origin, sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                         executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+            browser = launch(pw)
             try:
                 page = browser.new_page()
                 errors = []
@@ -2489,7 +2481,7 @@ class BrowserTests(unittest.TestCase):
 
     def test_existing_suite(self):
         with server({'/tests/test.html': ROOT / 'tests/test.html'}) as origin, sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'))
+            browser = launch(pw)
             try:
                 page = browser.new_page()
                 page.route('https://**/*', lambda route: route.abort())
@@ -2790,8 +2782,7 @@ class BrowserTests(unittest.TestCase):
         with server(inputs) as origin, sync_playwright() as pw:
             # Some graphics drivers round the same drawing differently from run to
             # run. This is about the app, so the drawing is left to the processor.
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                         args=['--disable-gpu'])
+            browser = launch(pw, args=['--disable-gpu'])
             try:
                 page = browser.new_page()
                 page.route('https://**/*', lambda route: route.abort())
@@ -2835,8 +2826,7 @@ class BrowserTests(unittest.TestCase):
                  'cover': '/input/cover.png', 'title': 'Ľúčť'}
         with server(inputs) as origin, sync_playwright() as pw:
             # The GPU canvas differs by a byte or so between identical takes.
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                         args=['--disable-accelerated-2d-canvas'])
+            browser = launch(pw, args=['--disable-accelerated-2d-canvas'])
             try:
                 page = browser.new_page()
                 page.route('https://**/*', lambda route: route.abort())

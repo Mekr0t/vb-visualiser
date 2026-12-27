@@ -7,6 +7,8 @@
   `settings` are {fit,zoom,x,y,focus,focusSize} in the units of state, and a
   `format` is one of FORMATS.
 */
+import {RESERVE,GUESS} from './camera.js';
+
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 
 const GRID=32, SAMPLE=256;     // cells each way, and the longest side they are read from
@@ -69,7 +71,7 @@ const blockFor=(format,place)=>format.blocks[place]??
   {cx:format.W/2,w:format.text.maxW,y:format.text.base,subject:[.5,.5]};
 
 // Where drawImageFramed() puts the photo in a W x H frame.
-function placed(size,frame,{W,H}){
+export function placed(size,frame,{W,H}){
   const s=(frame.fit==='contain'?Math.min:Math.max)(W/size.width,H/size.height)*frame.zoom;
   const dw=size.width*s, dh=size.height*s;
   const at=(length,drawn,pan)=>(length-drawn)/2-pan*Math.max(0,(drawn-length)/2);
@@ -144,9 +146,9 @@ function judge(layout,place){
   const text=[block.cx-block.w/2,base-px-more,block.cx+block.w/2,base+px*.5+more];
 
   const focus=settings.focus?.length?settings.focus:null;
-  const short=Math.min(W,H), reserve=.08*short;      // room for a camera to move
+  const short=Math.min(W,H), reserve=RESERVE*short;      // room for the camera to move
   const cx=focus?dx+focus[0]*dw:W/2, cy=focus?dy+focus[1]*dh:H/2;
-  const r=(focus?settings.focusSize/100*Math.min(dw,dh):.12*short)+reserve;
+  const r=(focus?settings.focusSize/100*Math.min(dw,dh):GUESS*short)+reserve;
   let covered=0, out=0;
   for(const [i,j] of DISC){
     const x=cx+i*r, y=cy+j*r;

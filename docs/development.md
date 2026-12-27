@@ -195,11 +195,13 @@ js/                   The app, plain ES modules
     assets.js         Prerendered backgrounds, effective-cover-art logic
     palette.js        Auto and Image themes, from the cover art and the photo
     photo.js          Crop around the photo's focus point, and room for lyrics
+    camera.js         The camera's path over the photo, and its room in a format
   edit/
     looks.js          Styles and the timeline's cuts
     library.js        Favourites and own presets (localStorage, all projects)
     arrange.js        Smart Create planner: looks and cuts for the sections
     history.js        Undo and redo for the whole edit
+    route.js          Makes the camera's path for the loaded song
   export/
     recorder.js       Canvas + audio capture to MP4/WebM (MediaRecorder)
     mp4.js            MP4 encoding and muxing (WebCodecs)
@@ -253,6 +255,19 @@ format; `W`, `H` and `G` are those of the frame being drawn. A preview draws in
 another with `renderView(…,{format})`, and `withFormat(name,work)` in `render.js`
 lends the stage one for the length of an export without touching the project.
 Whatever is derived from the frame's size and kept has to be kept per format.
+
+The camera over the background photo (`camera.js`) is one path per song, stored
+with the project: a pose depends on the track time alone, so seeking, previews
+and exports agree. Nothing about it may change at a cut, which is why the share
+of its accent that Beat zoom takes over eases between scenes (`beatShare()`).
+Each format turns the path into its own geometry and moves less where there is
+too little room, rather than clamping, and keeps some of the room it gains for
+screen shake. Movement off draws the prerendered canvas as before.
+
+`route.js` makes the path once and a stored one is used as it is. Two paths are
+made again: one of this session made before the song had lyrics, when they
+arrive, and an even one (`even:true`, the song couldn't be analysed), when
+movement is switched on by hand. Neither happens during a recording or an export.
 
 Two arrays, deliberately: `lyr.lines` is authoring order (what you read,
 possibly with untimed rows mid-sync) and `lyr.timed` is the sorted, timed-only

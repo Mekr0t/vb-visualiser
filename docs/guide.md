@@ -49,6 +49,18 @@ both; nothing changes until you press it. Only some animations can move (Simple
 lines, Phrase focus and the word effects). The position sliders still correct the
 crop; placing the point anew with a click or tap sets them back to 0.
 
+**Camera movement** — the photo slowly pushes in and drifts along one path for
+the whole song: calm in the verses, closest in the chorus or drop, with a small
+punch on a few strong hits. Cuts and style changes don't restart it, and
+**Movement amount** sets how far it goes. The photo never shows a bare edge, the
+focus point stays in view, and where there isn't room it simply moves less; with
+*Fit whole* the photo stays whole, starting a little smaller. It stands still in
+Safe mode and while your system asks for reduced motion. A video background
+covers the photo; **Show the photo instead** switches the video off. A song that
+can't be analysed gets even movement, and the panel says so; switching movement
+off and on tries again. An export or a recording waits for the analysis, and can
+be cancelled meanwhile.
+
 **Beat reactions** — spectral-flux detection on a dedicated unsmoothed analyser
 drives flash, particle bursts and optional screen shake, with a sensitivity
 control over how many beats count. Motion scales by the frame delta, so a

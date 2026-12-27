@@ -1,11 +1,13 @@
 /*
   The panel for composing around the background photo: the point of interest,
-  where the lyrics sit, and a suggestion for both.
+  where the lyrics sit, a suggestion for both, and the camera's movement.
 */
 import {$} from '../core/utils.js';
 import {state} from '../core/state.js';
 import {FORMATS,placeKey,shadeKey} from '../core/format.js';
-import {LYRIC_ANIMS} from '../core/config.js';
+import {LYRIC_ANIMS,reduceMotion} from '../core/config.js';
+import {audio} from '../audio/audio.js';
+import {needRoute,retryRoute,analysing} from '../edit/route.js';
 import {buildCustomBg} from '../render/assets.js';
 import {analyse,photoFrame,visibleArea,suggest,problem} from '../render/photo.js';
 import {video} from '../render/videobg.js';
@@ -66,16 +68,26 @@ export function initFocus({framing}){
     }
   }
 
+  // Why the photo stands still, or moves in a way of its own.
+  function camera(){
+    if(!state.photoMove) return '';
+    if(state.safe) return 'Camera movement is off in Safe mode.';
+    if(reduceMotion) return 'Camera movement is off while reduced motion is on.';
+    if(analysing()) return 'Analysing the song…';
+    return state.photoPath?.even?'Even movement, as the song couldn’t be analysed.':'';
+  }
+
   function hint(){
     if(!state.customBgImage) return;
     const place=state[placeKey(state.format)];
     const fixed=[state.lyrAnim,...sequence.cuts.map(cut=>cutStyle(cut).lyrAnim??state.lyrAnim)]
       .find(anim=>!LYRIC_ANIMS[anim]?.block);
     const stuck=place!=='default' && fixed;
+    const covered=!!(state.videoBg && video.sourceFile);
     let text='';
     if(stuck) text=(LYRIC_ANIMS[fixed]?.label??'This animation')+
       ' stays in the middle, so the text position doesn’t move it.';
-    else if(state.videoBg && video.sourceFile)
+    else if(covered)
       text='The video background is on top. The photo layout shows once it’s off.';
     else if(!state.customBg){
       if(place!=='default' || state.focus.length)
@@ -85,7 +97,9 @@ export function initFocus({framing}){
       const why=found && problem(found,place,place!=='default' && state[shadeKey(state.format)]);
       if(why) text='Here the text '+why+'.';
     }
+    text=[text,camera()].filter(Boolean).join(' ');
     if($('photoHint').textContent!==text) $('photoHint').textContent=text;
+    $('showPhoto').hidden=!covered;
     $('usePhrase').hidden=!stuck;
   }
 
@@ -107,6 +121,11 @@ export function initFocus({framing}){
     }
     $('tShade').checked=state[shadeKey(state.format)];
     $('tShade').disabled=place==='default';
+    $('tMove').checked=state.photoMove;
+    $('photoAmount').value=state.photoAmount;
+    $('photoAmountVal').textContent=state.photoAmount+'%';
+    $('photoAmount').disabled=!state.photoMove;
+    needRoute();
     draw();
     hint();
   }
@@ -165,6 +184,20 @@ export function initFocus({framing}){
   $('focusClear').onclick=()=>{ state.focus=[]; changed(); };
   for(const b of buttons) b.onclick=()=>{ state[placeKey(state.format)]=b.dataset.place; changed(); };
   $('tShade').addEventListener('change',e=>{ state[shadeKey(state.format)]=e.target.checked; paint(); });
+  $('tMove').addEventListener('change',e=>{
+    state.photoMove=e.target.checked;
+    if(state.photoMove) retryRoute();
+    paint();
+  });
+  $('photoAmount').addEventListener('input',e=>{ state.photoAmount=+e.target.value; paint(); });
+  // Through the controls of the backgrounds, as one step.
+  $('showPhoto').onclick=()=>{
+    edit('Video background',()=>{
+      $('tVideoBg').click();
+      if(!state.customBg) $('tCustomBg').click();
+    });
+    hint();
+  };
   $('suggestBtn').onclick=()=>{
     if(!state.customBgImage) return;
     if(!analyse(state.customBgImage)){
@@ -188,7 +221,13 @@ export function initFocus({framing}){
   };
 
   document.addEventListener('vb:format',paint);
-  onLyricsChange(hint);
+  document.addEventListener('vb:route',hint);
+  audio.addEventListener('loadedmetadata',paint);
+  onLyricsChange(()=>{ hint(); needRoute(); });
+  $('tLyrics').addEventListener('change',needRoute);
+  // A path that had to stay as it was for the length of a take or an export.
+  document.addEventListener('vb:recording',needRoute);
+  $('exportDialog').addEventListener('close',needRoute);
   new ResizeObserver(draw).observe(pad.parentElement);
   return {paint,hint};
 }

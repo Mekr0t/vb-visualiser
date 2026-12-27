@@ -7,7 +7,7 @@ import {audio,ensureAudioGraph,graph,setStatus} from '../audio/audio.js';
 import {state} from '../core/state.js';
 import {THEMES,reduceMotion} from '../core/config.js';
 import {clock} from '../core/clock.js';
-import {isRecording} from '../export/recorder.js';
+import {isExporting} from '../export/recorder.js';
 import {startRenderLoop,stopRenderLoop} from '../render/render.js';
 import {renderDraft,tickLive} from '../render/preview.js';
 import {fontsFor,stopPreview} from './hover.js';
@@ -50,7 +50,7 @@ export function initIdeas({ready,apply}){
     return {canvas,name,tagline,strip,use};
   });
 
-  const refused=()=>isRecording() || clock.offline || $('exportDialog').open;
+  const refused=()=>isExporting() || clock.offline;
   const director=()=>!reduceMotion && !state.safe;
   const fonts=list=>Promise.all(list.flatMap(p=>[p.base,...p.cuts]).map(s=>fontsFor(s.style)));
   const make=data=>propose({plan:{...data.plan,duration:audio.duration},

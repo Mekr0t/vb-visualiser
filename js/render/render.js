@@ -1,4 +1,5 @@
-import {transitionAt,composite} from './transitions.js';
+import {transitionAt,composite,smooth} from './transitions.js';
+import {poseAt,cameraRoom,cameraRect} from './camera.js';
 import {depthCue,depthPass} from './depth-type.js';
 import {ART_MODES} from '../core/config.js';
 import {W,H,G,OW,OH,OVERSCAN,FORMATS,setFrame,inFrame,placeKey,shadeKey} from '../core/format.js';
@@ -11,7 +12,7 @@ import { optics } from './optics.js';
 import {depthScene} from './depth.js';
 import { currentShot, depthMotion } from '../audio/director.js';
 import { $, hexToRgb, mixHex, withAlpha, rr, ellip, wrapFit, wrapReadable, inkReach, squeeze, fmtTime, easeOut, clamp, drawImageFramed } from '../core/utils.js';
-import { coverFrame, vidFrame, fitted } from './assets.js';
+import { coverFrame, vidFrame, fitted, cameraLayers } from './assets.js';
 import { video, videoReady } from './videobg.js';
 import { audio, graph } from '../audio/audio.js';
 import { isRecording, isExporting } from '../export/recorder.js';
@@ -1396,6 +1397,19 @@ function footerFade(){
   return footers[G.name];
 }
 
+/* How much of the beat accent of the photo's camera the whole frame's Beat zoom
+   of the scene already does, 0..1. It eases from one scene to the next, as
+   nothing about the camera may jump at a cut. */
+export function beatShare(cuts,base,time){
+  let zoom=base;
+  for(const cut of cuts){
+    if(cut.time>time+.4) break;
+    zoom+=(cutStyle(cut).fxZoom-zoom)*smooth(clamp((time-cut.time)/.8+.5,0,1));
+  }
+  return zoom/100;
+}
+
+let stageShare=0;            // beatShare() of the stage's frame
 let lastFrame=0;
 let introStyle=null;
 export function setIntroStyle(name){
@@ -1410,6 +1424,7 @@ export function renderFrame(now){
   const move=state.safe || reduceMotion || !cuts.length ? null : transitionAt(cuts,time,state);
   // Take the base before the scene is applied over it.
   if(move) completeMove(move);
+  stageShare=beatShare(cuts,state.fxZoom,time);    // from the base, as well
   if(!cut) return drawFrame(now,move);
   const patch=cutStyle(cut);
   if(state.lyrAnim!=='depth') return withStyle(patch,()=>drawFrame(now,move));
@@ -1585,6 +1600,16 @@ function drawFrame(now,move){
     drawImageFramed(ctx,video,OX,OY,OW,OH,vidFrame());
     ctx.fillStyle=footerFade();
     ctx.fillRect(OX,H*0.6,OW,H*0.4+OVERSCAN);
+  }else if(photo && state.photoMove && state.photoPath && state.photoAmount>0 &&
+      fx && !reduceMotion && !view?.still){
+    // The camera: the photo moves between the still fill and the still fade.
+    const {fill,copy,part,room}=cameraLayers(state.customBgCanvas);
+    ctx.drawImage(fill,OX,OY,OW,OH);
+    const at=cameraRect(part,cameraRoom(room,state.photoAmount),poseAt(state.photoPath,mediaTime()),
+      view ? view.share : stageShare);
+    ctx.drawImage(copy,at.x,at.y,at.w,at.h);
+    ctx.fillStyle=footerFade();
+    ctx.fillRect(OX,H*0.6,OW,H*0.4+OVERSCAN);
   }else if(photo){
     ctx.drawImage(fitted(state.customBgCanvas),OX,OY,OW,OH);
   }else if(state.artBg && state.artBgCanvas){
@@ -1718,6 +1743,7 @@ function drawFrame(now,move){
      poses     one function per frame to draw, setting clock and dyn. All but the
                last are drawn for the sake of trails only.
      move      a transition to draw, as transitionAt() returns it
+   A live view needs `share`, the beatShare() of its moment.
    `format` is the frame it shows, the project's unless told otherwise.
    Particles are left out: they are one shared simulation, seeded by the look
    on the stage. */

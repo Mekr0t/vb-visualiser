@@ -8,6 +8,7 @@
 import { LYRIC_FONTS, DEPTH_MODES } from '../core/config.js';
 import {prepareDirector} from '../audio/director.js';
 import {trackCuts,cutStyle} from '../edit/looks.js';
+import {prepareRoute} from '../edit/route.js';
 import { state } from '../core/state.js';
 import { audio, graph, ensureAudioGraph } from '../audio/audio.js';
 import { clock, mulberry32 } from '../core/clock.js';
@@ -142,8 +143,10 @@ let busy=false;
 
    `warmup` seconds (as far as the track start allows) lead up to `from`, so
    history such as the scrolling waveform and trails is not empty there. The
-   caller draws them as frame(-warmFrames) .. frame(-1), in order. */
-export async function beginOffline({from=0, fps=30, seed=1, warmup=0}={}){
+   caller draws them as frame(-warmFrames) .. frame(-1), in order.
+
+   An aborted `signal` ends the preparations after the step they are at. */
+export async function beginOffline({from=0, fps=30, seed=1, warmup=0, signal}={}){
   if(busy) throw new Error('An offline render is already running');
   if(!state.hasTrack || !state.audioFile) throw new Error('Load a track first');
   if(!(warmup>=0)) throw new Error('warmup must be zero or more seconds');
@@ -155,7 +158,10 @@ export async function beginOffline({from=0, fps=30, seed=1, warmup=0}={}){
     if(state.director || DEPTH_MODES.includes(state.mode) ||
        trackCuts(state.audioFile).some(c=>DEPTH_MODES.includes(cutStyle(c).mode)))
       await prepareDirector(state.audioFile);
+    if(state.photoMove && !state.photoPath) await prepareRoute(state.audioFile);
+    signal?.throwIfAborted();
     audioData=await decodeMono(state.audioFile);
+    signal?.throwIfAborted();
     font=await loadFonts();
   }catch(error){ busy=false; throw error; }
 

@@ -5,6 +5,7 @@ import {planarFrame} from './video-frame.js';
 import {prepareStructure} from '../audio/structure.js';
 import {prepareDirector} from '../audio/director.js';
 import {songLines} from '../ui/sections.js';
+import {prepareRoute} from '../edit/route.js';
 import {pickHighlight} from '../audio/highlight.js';
 import {FORMATS} from '../core/format.js';
 import {OUTPUTS,planBatch,runBatch,exportTime} from './batch.js';
@@ -52,7 +53,7 @@ let rec=null, chunks=[], ticker=null, startedAt=0, warned=false, stopAt=null;
 let capture=null;
 let forget=()=>{};     // drops a Best part still being looked for; see initRecorder
 let release=()=>{};    // lets go of the files of the last export of several
-let unroll=null;       // calls off a take that is still seeking to its start
+let unroll=null;       // calls off a take that has not begun to roll, saying why
 
 function liveVideo(canvas,fps){
   if(!globalThis.MediaStreamTrackGenerator || !globalThis.VideoFrame){
@@ -164,13 +165,15 @@ function cleanup(){
 
 export function stopRecording(){
   if(!rec) return;
-  if(unroll){ unroll(); return; }
+  // Only another song calls this so early, and its range is painted by now.
+  if(unroll){ unroll('Recording cancelled: the song changed'); return; }
   if(rec.state!=='inactive') rec.stop();   // onstop assembles and downloads
   audio.pause();
 }
 
 export function startRecording(fps){
   if(isRecording()) { stopRecording(); return; }
+  if(unroll){ unroll('Recording cancelled'); return; }
   if(rec || $('exportDialog')?.open) return;
   if(!state.hasTrack){ recStatus('Load a track first',true); return; }
   if(!(recWindow().to>recWindow().from)){ recStatus('Invalid recording range',true); return; }
@@ -224,27 +227,34 @@ export function startRecording(fps){
     catch(error){cleanup();recStatus(error.message,true);return;}
     startedAt=performance.now();
     audio.play().catch(()=>{if(isRecording()) stopRecording();});
-    $('otherWays').open=true;          // the way to stop it stays in sight
     $('recBtn').classList.add('recording');
     $('recBtn').textContent='Stop & save';
-    document.dispatchEvent(new Event('vb:recording'));   // undo stands down meanwhile
     clearInterval(ticker);
     ticker=setInterval(tick,250);
     tick();
   };
   audio.pause();
-  if(Math.abs(audio.currentTime-win.from)>0.01){
+  unroll=why=>{
+    audio.removeEventListener('seeked',begin);
+    document.removeEventListener('visibilitychange',roll);
+    cleanup();
+    recStatus(why,true);
+  };
+  $('otherWays').open=true;            // the way to stop it stays in sight
+  $('recBtn').textContent='Cancel recording';
+  document.dispatchEvent(new Event('vb:recording'));   // undo and the rest stand down meanwhile
+  const roll=()=>{
+    // After a wait the tab may be hidden, where only frozen frames would come.
+    if(document.hidden) return document.addEventListener('visibilitychange',roll,{once:true});
+    if(Math.abs(audio.currentTime-win.from)<=0.01) return begin();
     audio.addEventListener('seeked',begin,{once:true});
-    unroll=()=>{
-      audio.removeEventListener('seeked',begin);
-      cleanup();
-      // Only another song does this, and its range is painted by now.
-      recStatus('Recording cancelled: the song changed',true);
-    };
     audio.currentTime=win.from;
-  }else{
-    begin();
-  }
+  };
+  // Not before the camera has its path, or the video would start standing still.
+  if(!state.photoMove || state.photoPath) return roll();
+  const take=rec;
+  recStatus('Analysing the song…');
+  prepareRoute(state.audioFile).then(()=>{ if(rec===take) roll(); });
 }
 
 // `changed` saves a range that was set without an event of its own.
@@ -276,7 +286,7 @@ export function initRecorder({changed=()=>{}}={}){
       :`${fmtTime(o.from)}–${fmtTime(o.to)} · ${length(o)}`;
     $('recFormatHint').hidden=!multi;
     $('recFormatHint').textContent=`Real time records one file, in the project’s ${FORMATS[state.format].label}, over the selected range.`;
-    btn.disabled=!isRecording() && (!valid || !canRecord);
+    btn.disabled=!rec && (!valid || !canRecord);
     $('fullSong').disabled=!ready;
     $('shortClip').disabled=!ready || audio.duration<=10;
     $('customRange').disabled=!ready;
@@ -420,7 +430,7 @@ export function initRecorder({changed=()=>{}}={}){
     .forEach(x=>x.classList.toggle('on',+x.dataset.fps===state.recFps));
   document.querySelectorAll('#fpsSeg button').forEach(b=>{
     b.addEventListener('click',()=>{
-      if(isRecording()) return;      // switching mid-take would desync the stream
+      if(rec) return;                // switching mid-take would desync the stream
       state.recFps=+b.dataset.fps;
       paintFps();
       summary();
@@ -439,7 +449,7 @@ export function initRecorder({changed=()=>{}}={}){
   if(encodes) settled();
   else probeMP4().then(found=>{ encodes=found; settled(); });
   if(canRecord && extFor(bestMime())!=='mp4') $('recHint').append(' It saves a WebM file here, not MP4.');
-  other.querySelector('summary').addEventListener('click',e=>{ if(isRecording()) e.preventDefault(); });
+  other.querySelector('summary').addEventListener('click',e=>{ if(rec) e.preventDefault(); });
 
   /* --- in / out points --- */
   const rangeRow=$('recRangeRow'), fromIn=$('recFrom'), toIn=$('recTo');
@@ -448,7 +458,7 @@ export function initRecorder({changed=()=>{}}={}){
     rangeRow.hidden=!state.recRange;
     fromIn.value=fmtTime(state.recFrom);
     toIn.value=state.recTo?fmtTime(state.recTo):'';
-    if(isRecording()) return;
+    if(rec) return;
     if(state.recRange && Number.isFinite(audio.duration)){
       const w=recWindow();
       recStatus(w.to>w.from
@@ -499,13 +509,13 @@ export function initRecorder({changed=()=>{}}={}){
   bestButtons.forEach(b=>b.addEventListener('click',()=>findBest(+b.dataset.best)));
 
   $('fullSong').onclick=()=>{
-    if(isRecording()) return;
+    if(rec) return;
     forget();
     state.recRange=custom=false;
     paintRange();
   };
   $('shortClip').onclick=()=>{
-    if(isRecording()) return;
+    if(rec) return;
     forget();
     state.recFrom=Math.max(0,Math.floor(Math.min(audio.currentTime,audio.duration-10)));
     state.recTo=state.recFrom+10;
@@ -514,7 +524,7 @@ export function initRecorder({changed=()=>{}}={}){
     paintRange();
   };
   $('customRange').onclick=()=>{
-    if(isRecording()) return;
+    if(rec) return;
     forget();
     state.recRange=custom=true;
     paintRange();

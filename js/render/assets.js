@@ -2,7 +2,8 @@ import { G, W, H, OW as BW, OH as BH, OVERSCAN, placeKey } from '../core/format.
 import { state } from '../core/state.js';
 import { drawImageFramed } from '../core/utils.js';
 import { applyAutoPalette } from './palette.js';
-import { photoFrame } from './photo.js';
+import { photoFrame, placed } from './photo.js';
+import { MOST, GUESS } from './camera.js';
 
 // The cover and the video as the renderer wants them: slider units turned
 // into the -1..1 / multiplier form drawImageFramed takes.
@@ -147,8 +148,49 @@ export function buildCustomBg(img){
     focus:state.focus, focusSize:state.focusSize};
   const places = {vertical:state[placeKey('vertical')], wide:state[placeKey('wide')]};
   const size = {width:img.naturalWidth||img.width, height:img.naturalHeight||img.height};
-  state.customBgCanvas = prerender(()=>
-    customBackground(img, photoFrame(size,settings,G,places[G.name])));
+  const compose = ()=>photoFrame(size,settings,G,places[G.name]);
+  state.customBgCanvas = prerender(()=>customBackground(img, compose()));
+  movers.set(state.customBgCanvas, {made:{}, make:()=>
+    movingLayers(img, size, compose(), settings, places[G.name]!=='default')});
+}
+
+/* What a moving camera draws instead of the finished canvas, for the format of
+   the moment: the blurred fill, a copy of as much of the photo as the camera can
+   ever bring into view, taken from the original so that nothing is enlarged
+   twice, and what cameraRoom() takes. Made when first drawn and gone with the
+   background it belongs to. */
+const movers = new WeakMap();
+export function cameraLayers(bg){
+  const mover = movers.get(bg);
+  return mover.made[G.name] ??= mover.make();
+}
+function canvas(width, height){
+  const c = document.createElement('canvas');
+  c.width = width; c.height = height;
+  return c;
+}
+function movingLayers(img, size, frame, {focus, focusSize}, block){
+  const fill = canvas(BW, BH);
+  blurredUnderlay(fill.getContext('2d'), img, frame);
+
+  const {dw,dh,dx,dy} = placed(size, frame, G);
+  const scale = dw/size.width, contain = frame.fit==='contain';
+  // Pushing in only narrows what is seen; a photo shrunk to fit shows more.
+  const reach = contain ? MOST : 1;
+  const span = (from, length, side)=>{
+    const half = (side/2+OVERSCAN)*reach, lo = Math.max(from, side/2-half);
+    return [lo, Math.min(from+length, side/2+half)-lo];
+  };
+  const [x,w] = span(dx,dw,W), [y,h] = span(dy,dh,H);
+  const k = Math.min(1, scale*(contain ? 1 : MOST));     // copy px per photo px
+  const copy = canvas(Math.ceil(w/scale*k), Math.ceil(h/scale*k));
+  const c = copy.getContext('2d');
+  c.imageSmoothingQuality = 'high';
+  c.drawImage(img, (x-dx)/scale, (y-dy)/scale, w/scale, h/scale, 0, 0, copy.width, copy.height);
+
+  const point = focus?.length ? [dx+focus[0]*dw, dy+focus[1]*dh] : null;
+  return {fill, copy, part:{x,y,w,h}, room:{W, H, rect:{x:dx,y:dy,w:dw,h:dh}, scale, fit:frame.fit,
+    focus:point, radius:point ? focusSize/100*Math.min(dw,dh) : GUESS*Math.min(W,H), block}};
 }
 function customBackground(img, frame){
   const c = document.createElement('canvas');

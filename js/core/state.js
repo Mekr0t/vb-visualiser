@@ -68,6 +68,9 @@ export const state = {
   textVertical:'default', textWide:'default',   // where the lyrics sit, one of PLACES (format.js)
   shadeVertical:false, shadeWide:false,         // a soft shade behind them there
   imagePalette:[],     // the Image theme: [bg, accent, accent, accent] of the photo; [] = none yet
+  // The camera over that photo, see render/camera.js. The path belongs to the
+  // song; it is replaced, never changed in place.
+  photoMove:false, photoAmount:50, photoPath:null,
   // Video background. Its own framing rather than sharing the image one —
   // switching between a portrait still and a landscape clip should not carry
   // the crop across. vidRate drives the slow-motion look.

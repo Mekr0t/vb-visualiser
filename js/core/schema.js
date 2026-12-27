@@ -19,6 +19,8 @@ export const ADDED=[
   // The composition around the background photo. Off, as older work was made.
   {options:{focus:[],focusSize:20,textVertical:'default',textWide:'default',
     shadeVertical:false,shadeWide:false,imagePalette:[]}},
+  // The camera over that photo. Older work stands still.
+  {options:{photoMove:false,photoAmount:50,photoPath:null}},
 ];
 export const SCHEMA=1+ADDED.length;
 

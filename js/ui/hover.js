@@ -8,12 +8,12 @@
 */
 import {LYRIC_FONTS,reduceMotion} from '../core/config.js';
 import {clock} from '../core/clock.js';
-import {isRecording} from '../export/recorder.js';
+import {isExporting} from '../export/recorder.js';
 import {sampleDisplay} from '../render/preview.js';
 
 const INTENT=80, FRAME=1000/30, FONT_WAIT=1500;
 
-export const busy=()=>clock.offline || isRecording() || document.hidden ||
+export const busy=()=>clock.offline || isExporting() || document.hidden ||
   !!document.querySelector('dialog[open],.modal-overlay:not([hidden])');
 
 /* ---------------- the one animation ---------------- */

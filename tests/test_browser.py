@@ -179,6 +179,7 @@ SNAPSHOT = """async()=>{
     auto:THEMES.auto.ready&&THEMES.auto,image:THEMES.image.ready&&THEMES.image,
     photo:[state.focus,state.focusSize,state.textVertical,state.textWide,state.shadeVertical,
       state.shadeWide,state.imagePalette],
+    camera:[state.photoMove,state.photoAmount],
     on:[state.customBg,state.useCustomArt,state.videoBg,state.vidRate,video.playbackRate],
     media:[size(state.customBgImage?.sourceFile),size(state.customArt?.sourceFile),size(video.sourceFile),!!video.src,!!state.art],
     background:picture(state.customBgCanvas),art:picture(state.artBgCanvas)};
@@ -260,6 +261,14 @@ class BrowserTests(unittest.TestCase):
                 driven.add(id)
                 return lambda: page.select_option('#' + id, value)
 
+            # The path arrives by itself, and the panel says so until then.
+            def camera():
+                driven.add('tMove')
+                page.locator('label:has(#tMove)').click()
+                page.wait_for_function("""async()=>{const {state}=await import('./js/core/state.js');
+                    const {analysing}=await import('./js/edit/route.js');
+                    return !!state.photoPath && !analysing()}""")
+
             def click(selector):
                 return lambda: page.click(selector)
 
@@ -296,6 +305,7 @@ class BrowserTests(unittest.TestCase):
                 ('Text position', click('#textSeg [data-place=top]')),
                 ('Shade behind text', toggle('tShade')), ('Focus point', click('#focusClear')),
                 ('Photo layout', click('#suggestBtn')),
+                ('Camera movement', camera), ('Movement amount', slider('photoAmount', 70)),
                 ('Custom background', toggle('tCustomBg')),
                 ('Cover art', upload('coverInput', 'red.png', 'image/png', red)),
                 ('Cover zoom', slider('coverZoom', 170)), ('Cover position', slider('coverX', 20)),

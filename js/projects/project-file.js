@@ -2,6 +2,7 @@ import {validateSettings,KEYS} from '../core/prefs.js';
 import {readCuts} from '../edit/looks.js';
 import {migrateEntry} from '../core/schema.js';
 import {PLACES} from '../core/format.js';
+import {validPath} from '../render/camera.js';
 
 // 4-byte signature, little-endian manifest length and CRC32, UTF-8 JSON,
 // then the original media bytes in manifest order. No base64 or full video buffers.
@@ -55,6 +56,8 @@ export function readEntry(raw,ids){
     [o.shadeVertical,o.shadeWide].every(v=>typeof v==='boolean') &&
     Array.isArray(o.imagePalette) && [0,4].includes(o.imagePalette.length) &&
     o.imagePalette.every(v=>text(v) && /^#[0-9a-f]{6}$/i.test(v)),'the composition of its photo');
+  need(typeof o.photoMove==='boolean' && finite(o.photoAmount) && o.photoAmount>=0 && o.photoAmount<=100 &&
+    (o.photoPath===null || validPath(o.photoPath)),'its camera movement');
   need(text(l?.source) && finite(l.offsetMs) && typeof l.edited==='boolean' &&
     typeof l.plain==='boolean' && Array.isArray(l.lines) &&
     l.lines.every(line=>timed(line) && (line.words==null ||

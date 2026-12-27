@@ -17,9 +17,9 @@ import {clock,mediaTime,mulberry32} from '../core/clock.js';
 import {dyn} from '../audio/beat.js';
 import {clamp} from '../core/utils.js';
 import {lyr,splitWords,sweepChars} from '../lyrics/lyrics.js';
-import {renderView,tickLive,WAVE_COLS,WAVE_HOP} from './render.js';
+import {renderView,tickLive,beatShare,WAVE_COLS,WAVE_HOP} from './render.js';
 import {resolveTransition,smooth,transitionAt} from './transitions.js';
-import {activeCut,captureCurrentStyle,cutStyle} from '../edit/looks.js';
+import {activeCut,captureCurrentStyle,cutStyle,trackCuts} from '../edit/looks.js';
 
 export {tickLive,resolveTransition};
 
@@ -147,12 +147,18 @@ export function renderTransition(canvas,kind,from,to,p,{time=0,format,crop,disp=
     resolved==='cut' ? null : {from,to,kind:resolved,p:eased,sign:1});
 }
 
-/* `style` at the current moment of the real song. Any number of canvases can
+/* `style` at the current moment of the real song, as the stage would show it in
+   the scene at the playhead, or as the base where there is none. Any number of canvases can
    share an animation frame; trails are kept per canvas. The frame loop has to
    be running, or tickLive(now) called once per frame before these. */
 export function renderLive(canvas,style){
   if(clock.offline) return false;
-  renderView(canvas,style);
+  const cuts=trackCuts(state.audioFile), time=mediaTime(), scene=activeCut(cuts,time);
+  const zoom=style.fxZoom??state.fxZoom;
+  const share=scene
+    ? beatShare(cuts.map(cut=>cut===scene?{...cut,style:{fxZoom:zoom}}:cut),state.fxZoom,time)
+    : beatShare(cuts,zoom,time);
+  renderView(canvas,style,{share});
   return true;
 }
 
@@ -181,6 +187,7 @@ export function renderDraft(canvas,draft){
     move.from={...base,...move.from};
     move.to={...base,...move.to};
   }
-  renderView(canvas,{...draftStyle(draft,time),director},{move});
+  const zoom=draft.base.style.fxZoom??state.fxZoom;
+  renderView(canvas,{...draftStyle(draft,time),director},{move,share:beatShare(cuts,zoom,time)});
   return true;
 }

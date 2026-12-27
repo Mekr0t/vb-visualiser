@@ -83,7 +83,7 @@ export async function makeMP4({from,to},fps,signal,progress){
     throw Error('H.264 unavailable at this frame rate.');
   if(state.director) await prepareDirector(state.audioFile);
   signal.throwIfAborted();
-  const take=await beginOffline({from,fps,warmup:state.mode==='wave'?9:1});
+  const take=await beginOffline({from,fps,warmup:state.mode==='wave'?9:1,signal});
   let ve,ae,worker,failure,wake;
   try{
     const source=take.audioBuffer;

@@ -18,7 +18,7 @@ import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, ope
 estimateWordTimes, countEstimated, snapWordsToOnsets } from './lyrics/lyrics.js';
 import { getOnsets, clearOnsetCache } from './audio/onsets.js';
 import { initEditor, openEditor, closeEditor, isEditorOpen, stampCursor, paintPlayhead, moveEditorCursor } from './lyrics/editor.js';
-import { initRecorder, isRecording, isExporting, stopRecording } from './export/recorder.js';
+import { initRecorder, isExporting, stopRecording } from './export/recorder.js';
 import { buildSpokeColors, startRenderLoop, setIntroStyle, applyFormat } from './render/render.js';
 import {FORMATS} from './core/format.js';
 import {prepareDirector,currentShot} from './audio/director.js';
@@ -118,6 +118,7 @@ function handleTrackFile(f){
   }
   if(state.hasTrack) saveSync();
   leaveProject();
+  state.photoPath=null;    // another song's; after the project left has kept it
   fromLibrary=false;
   restored=null;
   metaReady=false; tagsSettled=false;
@@ -729,6 +730,7 @@ for(const [id,key] of Object.entries({tFlash:'flash',tParticles:'particles',tSha
   control(()=>{ $(id).checked=state[key]; });
   $(id).addEventListener('change',e=>{ state[key]=e.target.checked; });
 }
+$('tSafe').addEventListener('change',()=>photo.hint());
 
 /* ---------------- custom assets ---------------- */
 // Library projects restore images as well as toggles. Framing is offered for
@@ -860,6 +862,7 @@ $('tVideoBg').addEventListener('change',e=>{
   }
   state.videoBg=e.target.checked;
   followAudio();
+  photo.hint();
 });
 function followAudio(){
   if(state.videoBg && video.src && !audio.paused) video.play().catch(()=>{});
@@ -918,7 +921,7 @@ document.addEventListener('vb:recording',()=>setTimeout(paintFormat));
 initRecorder({changed:queueProject});
 initSafeZones(queueSavePrefs);
 // Loading a different track mid-take would splice two songs into one file.
-audio.addEventListener('emptied',stopRecording);     // also a take still seeking
+audio.addEventListener('emptied',stopRecording);     // also a take about to roll
 
 /* ---------------- full screen player ---------------- */
 const watch=initWatch();
@@ -1309,7 +1312,7 @@ function repaint(values){
 }
 
 initSliders();
-initProjects(DEMO.enabled,isRecording);
+initProjects(DEMO.enabled,isExporting);
 audio.addEventListener('loadedmetadata',()=>{
   startProject(restored);
   restored=null;

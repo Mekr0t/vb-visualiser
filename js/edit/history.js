@@ -33,7 +33,8 @@ const APP=['openSections','panelW','recFps','studio','safe','safeZone',
 const KEYS=[...Object.keys(currentPrefs()).filter(key=>!APP.includes(key)),
   'title','artist','customBg','useCustomArt','videoBg','vidRate',
   ...['bg','cover','vid'].flatMap(p=>['Fit','Zoom','X','Y'].map(k=>p+k)),
-  'focus','focusSize','textVertical','textWide','shadeVertical','shadeWide','imagePalette'];
+  'focus','focusSize','textVertical','textWide','shadeVertical','shadeWide','imagePalette',
+  'photoMove','photoAmount'];
 
 const NAMES={
   format:'Format',
@@ -49,7 +50,8 @@ const NAMES={
   useCustomArt:'Custom cover',videoBg:'Video background',vidRate:'Video speed',offsetMs:'Sync offset',
   focus:'Focus point',focusSize:'Protected area',textVertical:'Text position',textWide:'Text position',
   shadeVertical:'Shade behind text',shadeWide:'Shade behind text',
-  imagePalette:'Background image'      // only ever changes along with the photo
+  imagePalette:'Background image',     // only ever changes along with the photo
+  photoMove:'Camera movement',photoAmount:'Movement amount'
 };
 for(const [p,what] of [['bg','Background'],['cover','Cover'],['vid','Video']])
   for(const [k,label] of [['Fit','fit'],['Zoom','zoom'],['X','position'],['Y','position']])

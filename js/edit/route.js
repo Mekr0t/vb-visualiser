@@ -1,7 +1,8 @@
 /*
   Making the camera's path (render/camera.js) for the loaded song. It belongs to
   the song and is stored with the project, so it is made only where there is
-  none: movement switched on, a project without one, another song. A path is made
+  none: movement or a photo animation switched on, whose Auto transitions go by it,
+  a project without one, another song. A path is made
   again only if it is one of this session that lacks something, see `poor`.
 */
 import {state} from '../core/state.js';
@@ -19,6 +20,8 @@ let poor=null;                  // the path to make again: once there are lyrics
 // While there is a proper path, another one is made without a word.
 export const analysing=()=>!!pending && pending.file===state.audioFile &&
   (!state.photoPath || !!state.photoPath.even);
+// Whether anything drawn goes by the path. Exports and recordings wait for it then.
+export const wantsRoute=()=>state.photoMove || state.photoMode!=='off';
 const rendering=()=>isExporting() || clock.offline;
 
 // Resolves once state.photoPath has been dealt with. `vb:route` tells of both ends.
@@ -44,7 +47,7 @@ export function prepareRoute(file){
     if(pending===job) pending=null;
     // Another song, movement switched off or another path meanwhile: not wanted.
     // An old path also stays for as long as it is being filmed.
-    if(path && file===state.audioFile && state.photoMove &&
+    if(path && file===state.audioFile && wantsRoute() &&
       (!state.photoPath || (state.photoPath===old && !rendering()))){
       state.photoPath=path;
       poor=lines.length || path.even ? null : path;
@@ -57,7 +60,7 @@ export function prepareRoute(file){
 
 // Call whenever movement may have come to need a path, or a better one.
 export function needRoute(){
-  if(!state.photoMove || !state.audioFile || !(audio.duration>0) || !Number.isFinite(audio.duration)) return;
+  if(!wantsRoute() || !state.audioFile || !(audio.duration>0) || !Number.isFinite(audio.duration)) return;
   if(!state.photoPath || (state.photoPath===poor && !rendering() && (poor.even || songLines().length)))
     prepareRoute(state.audioFile);
 }

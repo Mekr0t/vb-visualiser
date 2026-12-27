@@ -8,7 +8,7 @@
 import { LYRIC_FONTS, DEPTH_MODES } from '../core/config.js';
 import {prepareDirector} from '../audio/director.js';
 import {trackCuts,cutStyle} from '../edit/looks.js';
-import {prepareRoute} from '../edit/route.js';
+import {prepareRoute,wantsRoute} from '../edit/route.js';
 import { state } from '../core/state.js';
 import { audio, graph, ensureAudioGraph } from '../audio/audio.js';
 import { clock, mulberry32 } from '../core/clock.js';
@@ -158,7 +158,7 @@ export async function beginOffline({from=0, fps=30, seed=1, warmup=0, signal}={}
     if(state.director || DEPTH_MODES.includes(state.mode) ||
        trackCuts(state.audioFile).some(c=>DEPTH_MODES.includes(cutStyle(c).mode)))
       await prepareDirector(state.audioFile);
-    if(state.photoMove && !state.photoPath) await prepareRoute(state.audioFile);
+    if(wantsRoute() && !state.photoPath) await prepareRoute(state.audioFile);
     signal?.throwIfAborted();
     audioData=await decodeMono(state.audioFile);
     signal?.throwIfAborted();

@@ -12,6 +12,7 @@ import {library,isFavorite,toggleFavorite,addPreset,renamePreset,updatePreset,re
 import {renderScene,sampleDisplay} from '../render/preview.js';
 import {hoverable,lazyStill,refreshStills,stopPreview} from './hover.js';
 import {onPaletteChange} from '../render/palette.js';
+import {photoOnly} from '../render/photo-cuts.js';
 import {onLyricsChange} from '../lyrics/lyrics.js';
 
 // The part of the vertical frame a card shows, in either format: the visual and
@@ -165,7 +166,7 @@ export function initGallery({current,apply,repaint}){
     for(const c of all) c.pick.setAttribute('aria-pressed',String(!automatic && c===active));
     // Thumbnails also show these, none of which are part of a style.
     const {prev,active:line,next}=sampleDisplay();
-    const seen=JSON.stringify([prev,line,next,state.wm,state.artBg,state.customBg,state.safe]);
+    const seen=JSON.stringify([prev,line,next,state.wm,state.artBg,state.customBg,state.safe,photoOnly()]);
     if(signature && seen!==signature) refreshStills();
     signature=seen;
     return base?.name??'Custom';

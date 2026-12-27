@@ -196,6 +196,7 @@ js/                   The app, plain ES modules
     palette.js        Auto and Image themes, from the cover art and the photo
     photo.js          Crop around the photo's focus point, and room for lyrics
     camera.js         The camera's path over the photo, and its room in a format
+    photo-cuts.js     The photo's own transitions, and when the photo is animated
   edit/
     looks.js          Styles and the timeline's cuts
     library.js        Favourites and own presets (localStorage, all projects)
@@ -263,6 +264,17 @@ of its accent that Beat zoom takes over eases between scenes (`beatShare()`).
 Each format turns the path into its own geometry and moves less where there is
 too little room, rather than clamping, and keeps some of the room it gains for
 screen shake. Movement off draws the prerendered canvas as before.
+
+`photoMode` (off, image, both) says whether the photo is animated. It counts only
+while a photo is on, `photoDirected()`; `photoOnly()` is Animate Image, which is
+enforced where frames are drawn, so styles and scenes keep their own `visualiser`.
+A cut's `photo` is its photo transition, Auto if absent. `photoNow()` in
+`render.js` gives what is under way at a moment, for the stage and every live view
+alike. What Auto means comes from the stored path (`parts`, how strong each
+section is; older paths go by how close the camera is) and the crop, never from an
+analysis in memory. That is why the path is also made with movement off, see
+`wantsRoute()`. An effect adds nothing at either end of its window and has no
+speed there. The pulse borrows from the room at the full amount, see `pulseRoom()`.
 
 `route.js` makes the path once and a stored one is used as it is. Two paths are
 made again: one of this session made before the song had lyrics, when they

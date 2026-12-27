@@ -134,6 +134,8 @@ class PhotoTests(unittest.TestCase):
 
             # A drag, rests included, is one step and puts the sliders back.
             page.fill('#bgX', '40')
+            pad.scroll_into_view_if_needed()       # the slider may have scrolled it away
+            box = pad.bounding_box()
             at = lambda x, y: (box['x'] + box['width'] * x, box['y'] + box['height'] * y)
             page.mouse.move(*at(.2, .2))
             page.mouse.down()

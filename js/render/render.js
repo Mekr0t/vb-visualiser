@@ -1,5 +1,6 @@
 import {transitionAt,composite,smooth} from './transitions.js';
-import {poseAt,cameraRoom,cameraRect} from './camera.js';
+import {poseAt,cameraRoom,cameraRect,pulseAt,pulseRect,STILL} from './camera.js';
+import {photoDirected,photoOnly,photoCut,photoCueAt,resolvePhoto,drawSweep,defocus} from './photo-cuts.js';
 import {depthCue,depthPass} from './depth-type.js';
 import {ART_MODES} from '../core/config.js';
 import {W,H,G,OW,OH,OVERSCAN,FORMATS,setFrame,inFrame,placeKey,shadeKey} from '../core/format.js';
@@ -1409,7 +1410,54 @@ export function beatShare(cuts,base,time){
   return zoom/100;
 }
 
+/* ---------------- the photo's own transitions ---------------- */
+
+// Under way in the photo at a moment of these cuts, null for nothing.
+export function photoNow(cuts,time,base=state){
+  if(!cuts.length || state.safe || reduceMotion || !photoDirected()) return null;
+  return photoCueAt(cuts,time,base,{mode:state.photoMode,path:state.photoPath});
+}
+const travelling=()=>state.photoMove && state.photoPath && state.photoAmount>0;
+// Everything it comes to: {kind,out} from what the cut asks for and the photo allows.
+function photoKind(cue,frame,still){
+  const amount=travelling() && !still?state.photoAmount:0;
+  const {size,out}=pulseAt(frame,amount,amount?poseAt(state.photoPath,cue.time):STILL);
+  return {kind:resolvePhoto(cue,size),out,size};
+}
+/* What the photo does at cut `i`, for the panel: {kind,size,strong}. Null while
+   no photo is animated. */
+export function photoChoice(cuts,i,kind=cuts[i].photo){
+  if(!photoDirected()) return null;
+  return inFrame(state.format,()=>{
+    const cue=photoCut(cuts,i,state,{mode:state.photoMode,path:state.photoPath});
+    return {...photoKind({...cue,kind},cameraLayers(state.customBgCanvas).room),strong:cue.strong};
+  });
+}
+// The photo between the still fill and the still fade: the camera's, a transition's or both.
+function drawPhoto(cue,share=0){
+  const {fill,copy,soft,part,room}=cameraLayers(state.customBgCanvas), still=!!view?.still;
+  const amount=travelling() && !still?state.photoAmount:0;
+  const pose=amount?poseAt(state.photoPath,mediaTime()):STILL;
+  const {kind,out}=cue?photoKind(cue,room,still):{};
+  ctx.drawImage(fill,OX,OY,OW,OH);
+  const at=kind==='pulse' ? pulseRect(part,room,amount,pose,share,cue.k,out)
+    : cameraRect(part,cameraRoom(room,amount),pose,share);
+  ctx.drawImage(copy,at.x,at.y,at.w,at.h);
+  if(kind==='focus') defocus(cue.k).forEach((alpha,i)=>{
+    if(!(alpha>0)) return;
+    ctx.save();
+    ctx.globalAlpha=alpha;
+    ctx.imageSmoothingQuality='high';
+    ctx.drawImage(soft()[i],at.x,at.y,at.w,at.h);
+    ctx.restore();
+  });
+  if(kind==='sweep') drawSweep(ctx,{x:OX,y:OY,w:OW,h:OH},THEMES.image.accents[0],cue.u,cue.k);
+  ctx.fillStyle=footerFade();
+  ctx.fillRect(OX,H*0.6,OW,H*0.4+OVERSCAN);
+}
+
 let stageShare=0;            // beatShare() of the stage's frame
+let stagePhoto=null;         // photoNow() of the same
 let lastFrame=0;
 let introStyle=null;
 export function setIntroStyle(name){
@@ -1418,13 +1466,15 @@ export function setIntroStyle(name){
 
 // Draws one frame for timestamp `now` (ms). Schedules nothing.
 export function renderFrame(now){
+  stagePhoto=null;
   if(introStyle && !state.hasTrack && !clock.offline)
     return withStyle(introStyle,()=>drawFrame(now,null));
   const cuts=trackCuts(state.audioFile), time=mediaTime(), cut=activeCut(cuts,time);
-  const move=state.safe || reduceMotion || !cuts.length ? null : transitionAt(cuts,time,state);
+  const move=state.safe || reduceMotion || !cuts.length || photoOnly() ? null : transitionAt(cuts,time,state);
   // Take the base before the scene is applied over it.
   if(move) completeMove(move);
   stageShare=beatShare(cuts,state.fxZoom,time);    // from the base, as well
+  stagePhoto=photoNow(cuts,time);
   if(!cut) return drawFrame(now,move);
   const patch=cutStyle(cut);
   if(state.lyrAnim!=='depth') return withStyle(patch,()=>drawFrame(now,move));
@@ -1468,7 +1518,7 @@ function centred(c,{cy,k},draw){
 }
 
 function drawVisual(layer,L,theme,geo,camera,disp,cue,fx,push){
-  if(state.visualiser){
+  if(state.visualiser && !photoOnly()){
     if(state.mode==='bars') drawBars(L.bars, layer);
     else if(state.mode==='orbit') drawOrbit(L.orbit, layer);
     else if(state.mode==='ring') drawRing(L.ring, layer);
@@ -1600,16 +1650,10 @@ function drawFrame(now,move){
     drawImageFramed(ctx,video,OX,OY,OW,OH,vidFrame());
     ctx.fillStyle=footerFade();
     ctx.fillRect(OX,H*0.6,OW,H*0.4+OVERSCAN);
-  }else if(photo && state.photoMove && state.photoPath && state.photoAmount>0 &&
-      fx && !reduceMotion && !view?.still){
-    // The camera: the photo moves between the still fill and the still fade.
-    const {fill,copy,part,room}=cameraLayers(state.customBgCanvas);
-    ctx.drawImage(fill,OX,OY,OW,OH);
-    const at=cameraRect(part,cameraRoom(room,state.photoAmount),poseAt(state.photoPath,mediaTime()),
-      view ? view.share : stageShare);
-    ctx.drawImage(copy,at.x,at.y,at.w,at.h);
-    ctx.fillStyle=footerFade();
-    ctx.fillRect(OX,H*0.6,OW,H*0.4+OVERSCAN);
+  }else if(photo && fx && !reduceMotion && (view?.still ? view.photo : travelling() || photoDirected())){
+    // An animated photo that stands still is drawn this way as well, or it would
+    // change a little wherever a transition starts.
+    drawPhoto(view ? view.photo : stagePhoto, view ? view.share : stageShare);
   }else if(photo){
     ctx.drawImage(fitted(state.customBgCanvas),OX,OY,OW,OH);
   }else if(state.artBg && state.artBgCanvas){
@@ -1743,7 +1787,8 @@ function drawFrame(now,move){
      poses     one function per frame to draw, setting clock and dyn. All but the
                last are drawn for the sake of trails only.
      move      a transition to draw, as transitionAt() returns it
-   A live view needs `share`, the beatShare() of its moment.
+   A live view needs `share`, the beatShare() of its moment, and `photo`, its
+   photoNow(). A still may have the latter as well.
    `format` is the frame it shows, the project's unless told otherwise.
    Particles are left out: they are one shared simulation, seeded by the look
    on the stage. */
@@ -1764,6 +1809,7 @@ function drawView(canvas,patch,{crop,move=null,poses=[null],...source}){
     ctx.reset?.();
     if(move) completeMove(move);
     withStyle(patch,()=>{
+      if(photoOnly()) move=null;
       const fx=!state.safe;
       if(fx && !move && state.fxTrails>0){
         if(view.still) clearTrail(view.echo=stillTrails[G.name]??=trailLayer(halfWidth()));

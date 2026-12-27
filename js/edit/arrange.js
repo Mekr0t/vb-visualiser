@@ -1,6 +1,8 @@
-import {reduceMotion} from '../core/config.js';
+import {MODES,reduceMotion} from '../core/config.js';
 import {state} from '../core/state.js';
 import {presets,validStyle} from './looks.js';
+import {FORMATS} from '../core/format.js';
+import {visualCover} from '../render/photo.js';
 import {sungEnd} from '../audio/structure.js';
 
 /* ---------------- three directions ---------------- */
@@ -51,6 +53,60 @@ const ROLES={intro:'calm',outro:'calm',break:'calm',verse:'verse',prechorus:'lif
   chorus:'peak',drop:'peak'};
 const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
 
+/* ---------------- three directions around a photo ---------------- */
+
+/* With an animated background photo the picture is there already: a concept only
+   says how it is lit, cut and lettered, and how far its camera goes (`amount`).
+   Its looks are named for that, and the visualiser is a guest at best: `visuals`
+   lists those that suit it, `shows` the roles that have one. Everything in a list
+   takes turns by the round. All the animations do without a visualiser and can be
+   set as a block (config.js), wherever the lyrics were put. */
+const PHOTO_CONCEPTS=[
+  {id:'cinematic',name:'Cinematic',tagline:'A slow push, calm type and passing light',
+    looks:[{verse:'Slow push',lift:'Approach',peak:'Close-up'}],
+    amounts:[64,78,56], fonts:['serif','grotesk','serif'], caps:false, size:0, long:36, spread:1.1,
+    photos:[{verse:'focus',lift:'sweep',peak:'sweep',extra:'focus'},{verse:'none',lift:'focus',peak:'sweep',extra:'none'},
+      {verse:'sweep',lift:'sweep',peak:'sweep',extra:'focus'}],
+    timed:['phrase','reveal','none'], lines:['none','phrase','sweep'],
+    visuals:['silk','galaxy','eclipse','crystal','ring','wave','alloy','horizon','mercury','type'], shows:['peak'],
+    fx:{fxZoom:10,fxTrails:0,fxGlitch:0,fxVignette:46,fxGrain:18,shakeIntensity:0}},
+  {id:'dynamic',name:'Dynamic',tagline:'Beat accents and a hit on every peak',
+    looks:[{calm:'Breath',verse:'Accents',lift:'Build-up',peak:'Impact'}],
+    amounts:[46,36,58], fonts:['anton','bebas','anton'], caps:true, size:8, long:14, spread:.6,
+    photos:[{calm:'none',verse:'focus',lift:'sweep',peak:'pulse',extra:'pulse'},
+      {calm:'focus',verse:'sweep',lift:'pulse',peak:'pulse',extra:'sweep'},
+      {calm:'none',verse:'pulse',lift:'focus',peak:'pulse',extra:'focus'}],
+    timed:['oneword','pop','spotlight'], lines:['phrase','sweep','phrase'],
+    visuals:['bars','shatter','knot','orbit','tunnel','helix','press','wave','type'], shows:['lift','peak'],
+    fx:{fxZoom:62,fxTrails:20,fxGlitch:26,fxVignette:22,fxGrain:8,shakeIntensity:42}},
+  {id:'minimal',name:'Minimal',tagline:'An almost still photo and few words',
+    looks:[{verse:'Still',peak:'Deeper'}],
+    amounts:[14,8,20], fonts:['grotesk','system','bebas'], caps:false, size:-14, long:48, spread:1.3,
+    photos:[{verse:'none',peak:'none',extra:'none'},{verse:'none',peak:'focus',extra:'none'},
+      {verse:'none',peak:'none',extra:'focus'}],
+    timed:['none','spotlight','sweep'], lines:['none','sweep','phrase'],
+    // The same one throughout, or its coming and going would be the loudest thing here.
+    visuals:['wave','type','ring','bars','silk','mercury'], shows:['calm','verse','lift','peak'],
+    fx:{fxZoom:0,fxTrails:0,fxGlitch:0,fxVignette:64,fxGrain:0,shakeIntensity:0}}
+];
+
+/* A visualiser per concept that leaves the subject alone in the project's format,
+   and the lyrics as well if one can. Where none of its own does, any that does, or
+   else the one that covers least. No two concepts share one unless they have to. */
+function photoVisuals({format,lyrics,frames},round){
+  const taken=new Set();
+  const all=MODES.map(mode=>({mode,...visualCover(FORMATS[format],mode,lyrics,frames[format])}));
+  const clear=all.filter(v=>v.subject<=.03), least=[...all].sort((a,b)=>a.subject-b.subject);
+  return PHOTO_CONCEPTS.map(({visuals})=>{
+    const own=visuals.map(mode=>clear.find(v=>v.mode===mode)).filter(Boolean);
+    const from=[own.filter(v=>v.text<=.2),own,clear,least.slice(0,1)].find(list=>list.length);
+    const free=from.filter(v=>!taken.has(v.mode)), list=free.length?free:from;
+    const {mode}=list[round%list.length];
+    taken.add(mode);
+    return mode;
+  });
+}
+
 // The two bar presets are named after their palette.
 function lookName(name,theme){
   return name==='Bars' ? {ember:'Ember',studio:'Studio'}[theme]??'Pulse' : name;
@@ -87,6 +143,24 @@ function typography(concept,sung,level){
     lyrSize:clamp(size,76,134), lyrCaps:concept.caps};
 }
 
+// The same for a photo.
+function photoStyle(concept,{theme,mode,round},level,sung){
+  const hard=clamp((level-.25)/.75), of=list=>list[round%list.length], fx={};
+  for(const [key,most] of Object.entries(concept.fx)) fx[key]=Math.round(most*(key==='fxVignette'?.25+.75*level:hard));
+  if(level<.6) fx.fxGlitch=0;
+  if(concept.id==='cinematic') fx.fxGrain=Math.max(8,fx.fxGrain);
+  if(reduceMotion) fx.fxZoom=fx.fxTrails=fx.fxGlitch=fx.fxGrain=0;
+  const {long,timed,pace}=sung??{timed:false,pace:'slow'}, font=of(concept.fonts);
+  const size=100+concept.size+(pace==='slow'?6:pace==='fast'?-6:0)-(long?12:0)+Math.round(14*(level-.5)*(concept.id==='minimal'?.4:1));
+  const anim=of(timed?concept.timed:concept.lines), punch=concept.id==='dynamic';
+  return validStyle({...presets.get('Studio'),mode:mode??'bars',visualiser:!!mode,theme,card:false,...fx,
+    flash:!reduceMotion && punch && level>.35, particles:!reduceMotion && punch && level>.8,
+    shake:!reduceMotion && punch && level>.75,
+    lyrAnim:anim, lyrFont:long && font==='anton'?'bebas':font, lyrSize:clamp(size,76,134), lyrCaps:concept.caps,
+    lyrThemeColor:false, lyrOutline:50,
+    typeSource:state.typeSource, customAccents:state.customAccents, customBgColor:state.customBgColor});
+}
+
 // `level` is how hard this scene may hit, 0..1.
 function sceneStyle(concept,look,theme,level,sung){
   const preset=presets.get(look), hard=clamp((level-.25)/.75), fx={};
@@ -104,8 +178,11 @@ function sceneStyle(concept,look,theme,level,sung){
 
 /* Three edits of the same song: [{id,name,tagline,base:{name,style},
    cuts:[{time,name,transition,style}],highlight}]. The same input gives the
-   same result; another `round` gives other looks for the same three concepts. */
-export function propose({plan,structure,lines=[],round=0}){
+   same result; another `round` gives other looks for the same three concepts.
+   `photo`, if a background photo is animated, is photoBrief() in focus.js. The
+   edits are then about the photo, cuts carry its transition as `photo`, and each
+   edit its `amount` of camera movement. */
+export function propose({plan,structure,lines=[],round=0,photo=null}){
   const {duration}=plan;
   if(!(duration>0)) throw Error('No audio to analyse');
   const sections=(structure?.sections??[]).filter(s=>s.start<duration)
@@ -144,9 +221,15 @@ export function propose({plan,structure,lines=[],round=0}){
   const lastPeak=sections.findLast(s=>s.role==='peak');
   const finale=sections.filter(s=>s.role==='peak').length>1 ? lastPeak : null;
 
-  return CONCEPTS.map(concept=>{
+  const guests=photo?.mode==='both' && photoVisuals(photo,round);
+  return (photo?PHOTO_CONCEPTS:CONCEPTS).map((concept,nth)=>{
     const turn=concept.looks.length, set=concept.looks[round%turn];
-    const theme=concept.themes[(round+Math.floor(round/turn))%concept.themes.length];
+    const theme=photo ? (photo.palette?'image':'studio')
+      : concept.themes[(round+Math.floor(round/turn))%concept.themes.length];
+    // How a cut to this part comes in. The photo has the moves, so the visualiser
+    // comes and goes without one of its own.
+    const into=role=>photo ? {transition:'cut',photo:concept.photos[round%concept.photos.length][role]}
+      : {transition:concept.moves[role]};
     const gap=Math.max(4,space*concept.spread), limit=Math.min(36,Math.floor(duration/(gap*1.52)));
     const part=s=>set[s.role]?s.role:'verse';
     const levelOf=(s,role=part(s))=>{
@@ -157,6 +240,13 @@ export function propose({plan,structure,lines=[],round=0}){
     // `as` is the part whose look, level and type the section takes over.
     const scene=(s,look=set[part(s)],as=part(s))=>{
       const name=lookName(look,theme);
+      if(photo){
+        // The part this look is made for, which isn't always the section's own.
+        const role=Object.keys(set).find(role=>set[role]===look);
+        const guest=guests && concept.shows.includes(role) ? guests[nth] : null;
+        return {name,style:photoStyle(concept,{theme,mode:guest,round},
+          clamp(levelOf(s,as)+(as===role?0:role==='peak'?.3:.1)),sings[as]??sings[part(s)]??whole)};
+      }
       return {name,style:sceneStyle(concept,name,theme,levelOf(s,as),sings[as]??sings[part(s)]??whole)};
     };
     // A chorus or drop this long gets a second camera. Sections that follow one
@@ -180,7 +270,7 @@ export function propose({plan,structure,lines=[],round=0}){
     sections.forEach((s,i)=>{
       if(s.start>=edge && s.start<=duration-edge && !within.has(s)){
         const before=sections[i-1];
-        wanted.push({time:s.start,section:s,...scene(s),transition:concept.moves[part(s)],
+        wanted.push({time:s.start,section:s,...scene(s),...into(part(s)),
           weight:s.role==='peak'?3:before.role==='peak'?2:1+Math.abs(s.power-before.power)});
       }
       // A long stretch gets a second camera, on a strong hit. A song with
@@ -208,7 +298,8 @@ export function propose({plan,structure,lines=[],round=0}){
         const bar=240/structure?.bpm, count=s.start+Math.round((at-s.start)/bar)*bar;
         const time=hits.sort((a,b)=>cost(a)-cost(b) || a-b)[0]??count;
         if(!(time-s.start>=gap && end-time>=gap && time>=edge && time<=duration-edge)) continue;
-        wanted.push({time,section:s,...scene(s,k%2?other:undefined),transition:concept.moves.extra,weight:.4});
+        wanted.push({time,section:s,...scene(s,k%2?other:undefined),
+          ...into(photo && k%2 && other===set.peak?'peak':'extra'),weight:.4});
       }
     });
     wanted.sort((a,b)=>b.weight-a.weight || a.time-b.time);
@@ -233,10 +324,16 @@ export function propose({plan,structure,lines=[],round=0}){
       const returns=[base,...chosen].filter(c=>c.name!==peak).slice(1);
       if(spare.length) returns.filter((c,i)=>i%2).forEach((cut,i)=>{
         const role=spare[i%spare.length];
-        Object.assign(cut,scene(cut.section,set[role],role),{transition:concept.moves[role]});
+        Object.assign(cut,scene(cut.section,set[role],role),into(role));
       });
     }
-    const cuts=chosen.map(({time,name,transition,style})=>({time,name,transition,style}));
-    return {id:concept.id,name:concept.name,tagline:concept.tagline,base,cuts,highlight};
+    // One scene at least has the visualiser: the strongest, if none was to.
+    if(guests && ![base,...chosen].some(c=>c.style.visualiser)){
+      const one=[base,...chosen].sort((a,b)=>b.style.fxVignette-a.style.fxVignette)[0];
+      one.style=validStyle({...one.style,mode:guests[nth],visualiser:true});
+    }
+    const cuts=chosen.map(({time,name,transition,photo,style})=>({time,name,transition,...(photo && {photo}),style}));
+    return {id:concept.id,name:concept.name,tagline:concept.tagline,base,cuts,highlight,
+      ...(photo && {amount:concept.amounts[round%concept.amounts.length]})};
   });
 }

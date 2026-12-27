@@ -3,7 +3,7 @@
   means in the frame of a format.
 
   The path holds intent only: z 0..1 of the push there is room for, x and y -1..1
-  of drift, and the hits it accents. It knows nothing of the photo, the format or
+  of drift, the hits it accents, and how strong each part of the song is. It knows nothing of the photo, the format or
   the timeline's cuts, so none of them can reset it. A pose depends on the time
   alone. No imports: node tests all of it.
 */
@@ -23,6 +23,8 @@ const role=s=>ROLE[s.kind]??(s.power>.66?'lift':s.power<.3?'calm':'verse');
 const STEP=9;                    // s, the longest a section goes without a new aim
 const RATE={x:.2,y:.2,z:.12};    // per second, from one point to the next
 const APART=3, RISE=.12, FALL=.8;  // s: between accents, and the bump of one
+// How strong a part is, 0..1: what it is first, how loud it is second.
+const LEVEL={calm:[0,.29],verse:[.3,.35],lift:[.35,.33],peak:[.7,.3]};
 
 export function buildPath({duration,sections=[],hits=[]}){
   const parts=sections.length?sections:[{start:0,end:duration,kind:'verse'}];
@@ -62,7 +64,13 @@ export function buildPath({duration,sections=[],hits=[]}){
   const kept=[];
   for(const t of [...hits].sort((a,b)=>a-b))
     if(t>=0 && t<=duration-1 && !calm(t) && !(t-kept.at(-1)<APART)) kept.push(t);
-  return {version:1,duration,points,hits:kept};
+  const strength=[];
+  for(const s of parts){
+    const [least,more]=LEVEL[role(s)], t=clamp(s.start,0,duration);
+    if(strength.length && !(t>strength.at(-1).t)) continue;
+    strength.push({t,level:Math.round((least+more*clamp(s.power??.5,0,1))*100)/100});
+  }
+  return {version:1,duration,points,hits:kept,parts:strength};
 }
 // The same without the music, for when it can't be analysed. It is stored saying so.
 export const evenPath=duration=>({...buildPath({duration}),even:true});
@@ -71,14 +79,18 @@ export function validPath(path){
   const finite=Number.isFinite;
   if(path?.version!==1 || !finite(path.duration) || !(path.duration>0) ||
     ![undefined,true].includes(path.even)) return false;
-  const {duration,points,hits}=path;
+  const {duration,points,hits,parts}=path;
   const within=t=>finite(t) && t>=0 && t<=duration;
   return Array.isArray(points) && points.length>=2 && points.length<=5000 &&
     points.every((p,i)=>p && within(p.t) && (!i || p.t>points[i-1].t) &&
       finite(p.x) && Math.abs(p.x)<=1 && finite(p.y) && Math.abs(p.y)<=1 &&
       finite(p.z) && p.z>=0 && p.z<=1) &&
     Array.isArray(hits) && hits.length<=5000 &&
-    hits.every((t,i)=>within(t) && (!i || t-hits[i-1]>=RISE+FALL));
+    hits.every((t,i)=>within(t) && (!i || t-hits[i-1]>=RISE+FALL)) &&
+    // Paths made before there were photo transitions have no parts.
+    (parts===undefined || Array.isArray(parts) && parts.length>=1 && parts.length<=5000 &&
+      parts.every((p,i)=>p && within(p.t) && (!i || p.t>parts[i-1].t) &&
+        finite(p.level) && p.level>=0 && p.level<=1));
 }
 
 /* Monotone cubic Hermite (Fritsch-Carlson). Both sides of a point share its
@@ -125,6 +137,22 @@ export function poseAt(path,time){
   return pose;
 }
 
+/* How strong the song is just before and just after a moment, 0..1. Without a path
+   it is in between. An older path only says how close its camera is about to be. */
+export function levelsAt(path,time){
+  if(!path) return [.5,.5];
+  if(path.parts){
+    const at=t=>path.parts[Math.max(0,before(path.parts,t,p=>p.t))].level;
+    return [at(time-.75),at(time+.75)];
+  }
+  const near=from=>{
+    let z=0;
+    for(let i=0;i<=7;i++) z=Math.max(z,poseAt(path,from+i).z);
+    return clamp((z-.2)*.9,0,1);
+  };
+  return [near(time-8),near(time+1)];
+}
+
 /* ---------------- one format ---------------- */
 
 export const RESERVE=.08;   // of the frame's short side: how far the subject may travel beside lyrics
@@ -169,15 +197,57 @@ export function cameraRoom({W,H,rect,scale,fit,focus,radius,block},amount){
   const drift=contain ? most : DRIFT*most;
   const sway=gap.map(v=>whole ? Math.min(v*drift,v-radius*(1+most)) : v*drift);
   const k=block ? Math.min(1,(reserve-grows*most)/Math.max(1e-9,Math.hypot(...sway))) : 1;
-  return {most,at,sway:sway.map(v=>v*k),contain};
+  return {most,at,sway:sway.map(v=>v*k),contain,gap,whole:!!whole,reserve,grows};
 }
 
 /* Where `rect`, the photo as framed or a part of it, lands at a pose. `punch`
    0..1 is how much of the accent the whole frame's Beat zoom already does. */
-export function cameraRect(rect,{most,at,sway,contain},pose,punch=0){
+export function cameraRect(rect,room,pose,punch=0){
+  return land(rect,room,stand(room,pose,punch));
+}
+// The same as a scale and a shift about `at`.
+function stand({most,sway,contain},pose,punch){
   const push=1+most*(pose.z*.85+.15*pose.beat*(1-punch));
   const s=contain?push/(1+most):push;
   const share=most?Math.abs(s-1)/most:0;
-  return {x:at[0]+(rect.x-at[0])*s+pose.x*share*sway[0],
-    y:at[1]+(rect.y-at[1])*s+pose.y*share*sway[1], w:rect.w*s, h:rect.h*s};
+  return {s,dx:pose.x*share*sway[0],dy:pose.y*share*sway[1]};
+}
+const land=(rect,{at},{s,dx,dy})=>({x:at[0]+(rect.x-at[0])*s+dx,
+  y:at[1]+(rect.y-at[1])*s+dy, w:rect.w*s, h:rect.h*s});
+
+/* ---------------- the zoom pulse ---------------- */
+
+export const STILL={x:0,y:0,z:0,beat:0};      // the pose without a camera
+const PULSE=.12;                              // of the framed photo's size, at the height of one
+
+/* How far a pulse may scale the photo from where the camera has it: in and out.
+   It borrows from the room at the full amount, as the camera at a middling one
+   leaves most of that, even in a chorus. Nothing here gives up what cameraRoom()
+   promises: covered edges, a whole subject, the lyrics' reserve, the resolution. */
+function pulseRoom(frame,room,{s,dx,dy}){
+  const full=cameraRoom(frame,100), {gap,whole,reserve,grows,contain}=room;
+  const off=[dx,dy].map(Math.abs), beside=(reserve-Math.hypot(dx,dy))/grows;
+  let top=contain?1:1+full.most, floor=contain?1/(1+full.most):1;
+  gap.forEach((v,i)=>{
+    if(contain) top=Math.min(top,v>0?1-off[i]/v:1);
+    else if(whole) top=Math.min(top,(v-off[i])/frame.radius);
+  });
+  if(frame.block){ top=Math.min(top,1+beside); if(contain) floor=Math.max(floor,1-beside); }
+  return {into:Math.max(0,Math.min(PULSE,top-s)),out:Math.max(0,Math.min(PULSE,s-floor))};
+}
+/* Which way a pulse at `pose`, the camera's at the cut, goes: {size,out}. In as a
+   rule. Where the camera is as close as it gets, or the whole photo must show, it
+   pulls back instead. */
+export function pulseAt(frame,amount,pose){
+  const room=cameraRoom(frame,amount);
+  const {into,out}=pulseRoom(frame,room,stand(room,{...pose,beat:0},0));
+  return into>=PULSE*.6 || into>=out ? {size:into,out:false} : {size:out,out:true};
+}
+// cameraRect() with `k` 0..1 of a pulse that goes in or `out`.
+export function pulseRect(rect,frame,amount,pose,punch,k,out){
+  const room=cameraRoom(frame,amount), now=stand(room,pose,punch);
+  const left=pulseRoom(frame,room,now), s=now.s+k*(out?-left.out:left.into);
+  // Closer to the frame's own size a filled photo has less to drift in.
+  const keep=out && !room.contain && now.s>1?(s-1)/(now.s-1):1;
+  return land(rect,room,{s,dx:now.dx*keep,dy:now.dy*keep});
 }

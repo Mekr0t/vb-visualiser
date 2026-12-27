@@ -71,6 +71,7 @@ export const state = {
   // The camera over that photo, see render/camera.js. The path belongs to the
   // song; it is replaced, never changed in place.
   photoMove:false, photoAmount:50, photoPath:null,
+  photoMode:'off',     // off | image (no visualiser, whatever a style says) | both, see photo-cuts.js
   // Video background. Its own framing rather than sharing the image one —
   // switching between a portrait still and a landscape clip should not carry
   // the crop across. vidRate drives the slow-motion look.

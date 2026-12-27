@@ -2,9 +2,10 @@ import {$,clamp,fmtTime} from '../core/utils.js';
 import {audio} from '../audio/audio.js';
 import {state} from '../core/state.js';
 import {lyr,onLyricsChange,setLineTime,saveSync,syncKey} from '../lyrics/lyrics.js';
-import {sequence,activeCut,looks,readCuts,transitions,trackCuts,withLettering} from '../edit/looks.js';
+import {sequence,activeCut,looks,readCuts,transitions,photoMoves,trackCuts,withLettering} from '../edit/looks.js';
 import {library,getStyle,onLibraryChange} from '../edit/library.js';
 import {nearestHit} from '../audio/director.js';
+import {photoOnly} from '../render/photo-cuts.js';
 import {edit} from '../edit/history.js';
 import {createPacer} from '../core/pace.js';
 import {versionOf,migrateCuts,packCuts} from '../core/schema.js';
@@ -35,6 +36,7 @@ export function initTimeline(refreshStyle,showTool){
   onLibraryChange(listPresets);
   listPresets();
   for(const [id,label] of transitions) $('transition').add(new Option(label,id));
+  for(const [id,label] of photoMoves) $('photoTransition').add(new Option(label,id));
   const current=()=>activeCut(sequence.cuts,audio.currentTime);
   const pct=t=>clamp(t/duration,0,1)*100+'%';
   const tell=text=>{hint.textContent=text;};
@@ -51,7 +53,10 @@ export function initTimeline(refreshStyle,showTool){
       last=cut;
       $('removeCut').disabled=!cut;
       $('cutSettings').hidden=!cut;
-      if(cut) $('transition').value=cut.transition;
+      if(cut){
+        $('transition').value=cut.transition;
+        $('photoTransition').value=cut.photo??'auto';
+      }
       const position=sequence.cuts.indexOf(cut)+1;
       [...$('sceneLane').children].forEach((el,i)=>el.classList.toggle('active',i===position));
       refreshStyle(cut);
@@ -121,7 +126,7 @@ export function initTimeline(refreshStyle,showTool){
   function replace(name,style){
     const cut=current();
     if(!cut || !duration) return false;
-    const next={time:cut.time,name,transition:cut.transition,...(style && {style})};
+    const next={time:cut.time,name,transition:cut.transition,...(cut.photo && {photo:cut.photo}),...(style && {style})};
     if(JSON.stringify(next)!==JSON.stringify(cut)) editCuts('Change scene',sequence.cuts.map(c=>c===cut?next:c));
     return true;
   }
@@ -142,6 +147,12 @@ export function initTimeline(refreshStyle,showTool){
     const transition=e.target.value;
     editCuts('Transition',sequence.cuts.map(c=>c===cut?{...c,transition}:c));
     tell(transitions.get(transition)+' · '+cut.name+' at '+timeText(cut.time));
+  };
+  $('photoTransition').onchange=e=>{
+    const cut=current(), photo=e.target.value;
+    if(!cut || (cut.photo??'auto')===photo) return;
+    editCuts('Photo transition',sequence.cuts.map(c=>c===cut?{...c,photo}:c));
+    tell(photoMoves.get(photo)+' · '+cut.name+' at '+timeText(cut.time));
   };
   $('snapHit').onclick=()=>{
     const cut=current(), cuts=sequence.cuts, i=cuts.indexOf(cut);
@@ -273,7 +284,9 @@ export function initTimeline(refreshStyle,showTool){
         // By time: the cut may have new lettering since the lane was drawn.
         editCuts('Move cut',sequence.cuts.map(c=>c.time===cut.time?{...c,time}:c));
       });
-      if(cut.transition!=='cut') scenes.lastElementChild.title+=' · '+transitions.get(cut.transition);
+      // Without a visualiser the photo's transition is the only one.
+      if(photoOnly()) scenes.lastElementChild.title+=' · '+photoMoves.get(cut.photo??'auto');
+      else if(cut.transition!=='cut') scenes.lastElementChild.title+=' · '+transitions.get(cut.transition);
     });
     const offset=lyr.offsetMs/1000;
     const indices=new Map(lyr.lines.map((l,i)=>[l,i]));
@@ -310,6 +323,7 @@ export function initTimeline(refreshStyle,showTool){
     if(selectedLine && lyr.lines[selectedLine.index]?.text!==selectedLine.text) selectedLine=null;
     draw();
   });
+  document.addEventListener('vb:photo',()=>{ if(!moving) draw(); });
   $('lyrOff').addEventListener('input',draw);
   document.addEventListener('keydown',e=>{if(e.key==='['||e.key===']') draw();});
   audio.addEventListener('loadedmetadata',()=>{

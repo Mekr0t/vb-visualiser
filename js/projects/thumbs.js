@@ -12,6 +12,7 @@ import {readEntry} from './project-file.js';
 import {buildArtBg,buildCustomBg} from '../render/assets.js';
 import {extractPalette,imageTheme} from '../render/palette.js';
 import {renderScene,draftStyle} from '../render/preview.js';
+import {photoOnly} from '../render/photo-cuts.js';
 import {fontsFor} from '../ui/hover.js';
 import {fitCanvas} from '../core/format.js';
 
@@ -55,7 +56,7 @@ export function currentLook(){
     art && (file(art.sourceFile)??[art.width,art.height]),
     (state.customBg||art) && FRAMING.map(k=>state[k]),
     style.theme==='auto' && THEMES.auto.accents,
-    style.theme==='image' && [THEMES.image.bg,THEMES.image.accents]]);
+    style.theme==='image' && [THEMES.image.bg,THEMES.image.accents],...(photoOnly()?['image']:[])]);
   return {key,format,ready:()=>fontsReady(style,disp),
     draw:canvas=>renderScene(canvas,style,{format,disp,song})};
 }

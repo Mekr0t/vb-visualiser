@@ -17,6 +17,9 @@ import {prepareDirector} from '../audio/director.js';
 import {prepareStructure} from '../audio/structure.js';
 import {propose} from '../edit/arrange.js';
 import {songLines} from './sections.js';
+import {photoBrief} from './focus.js';
+import {photoDirected} from '../render/photo-cuts.js';
+import {prepareRoute} from '../edit/route.js';
 import {fitCanvas} from '../core/format.js';
 
 // How often a look repeats shows in the scene strip.
@@ -51,16 +54,19 @@ export function initIdeas({ready,apply}){
   });
 
   const refused=()=>isExporting() || clock.offline;
-  const director=()=>!reduceMotion && !state.safe;
+  // The photo has a camera of its own: a second one on top would be too much.
+  const director=()=>!reduceMotion && !state.safe && !photoDirected();
   const fonts=list=>Promise.all(list.flatMap(p=>[p.base,...p.cuts]).map(s=>fontsFor(s.style)));
   const make=data=>propose({plan:{...data.plan,duration:audio.duration},
-    structure:data.structure,lines:data.lines,round});
+    structure:data.structure,lines:data.lines,round,photo:photoBrief()});
 
   // Analyses the track and proposes from the lyrics loaded by then. Null when
   // another track took over.
   async function build(file){
     const plan=await prepareDirector(file);
     await prepareStructure(file);
+    // The camera's path, or the pictures would stand still at first.
+    if(photoDirected() && !state.photoPath) await prepareRoute(file);
     for(;;){
       const seen=version, lines=songLines();
       const structure=await prepareStructure(file,lines);

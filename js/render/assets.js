@@ -4,6 +4,7 @@ import { drawImageFramed } from '../core/utils.js';
 import { applyAutoPalette } from './palette.js';
 import { photoFrame, placed } from './photo.js';
 import { MOST, GUESS } from './camera.js';
+import { blurPixels } from './photo-cuts.js';
 
 // The cover and the video as the renderer wants them: slider units turned
 // into the -1..1 / multiplier form drawImageFramed takes.
@@ -158,7 +159,7 @@ export function buildCustomBg(img){
    the moment: the blurred fill, a copy of as much of the photo as the camera can
    ever bring into view, taken from the original so that nothing is enlarged
    twice, and what cameraRoom() takes. Made when first drawn and gone with the
-   background it belongs to. */
+   background it belongs to. So are the blurred copies a focus pull needs. */
 const movers = new WeakMap();
 export function cameraLayers(bg){
   const mover = movers.get(bg);
@@ -168,6 +169,19 @@ function canvas(width, height){
   const c = document.createElement('canvas');
   c.width = width; c.height = height;
   return c;
+}
+// Out of focus, in frame px. Small, as there is no detail in them.
+const SOFT = [{sigma:6, short:360}, {sigma:20, short:180}];
+function softCopy(copy, w, h, {sigma, short}){
+  const k = short/Math.min(W,H);
+  const soft = canvas(Math.max(1,Math.round(w*k)), Math.max(1,Math.round(h*k)));
+  const c = soft.getContext('2d', {willReadFrequently:true});
+  c.imageSmoothingQuality = 'high';
+  c.drawImage(copy, 0, 0, soft.width, soft.height);
+  const pixels = c.getImageData(0, 0, soft.width, soft.height);
+  blurPixels(pixels.data, soft.width, soft.height, sigma*k);
+  c.putImageData(pixels, 0, 0);
+  return soft;
 }
 function movingLayers(img, size, frame, {focus, focusSize}, block){
   const fill = canvas(BW, BH);
@@ -189,7 +203,8 @@ function movingLayers(img, size, frame, {focus, focusSize}, block){
   c.drawImage(img, (x-dx)/scale, (y-dy)/scale, w/scale, h/scale, 0, 0, copy.width, copy.height);
 
   const point = focus?.length ? [dx+focus[0]*dw, dy+focus[1]*dh] : null;
-  return {fill, copy, part:{x,y,w,h}, room:{W, H, rect:{x:dx,y:dy,w:dw,h:dh}, scale, fit:frame.fit,
+  let soft;
+  return {fill, copy, part:{x,y,w,h}, soft:()=>soft ??= SOFT.map(o=>softCopy(copy,w,h,o)), room:{W, H, rect:{x:dx,y:dy,w:dw,h:dh}, scale, fit:frame.fit,
     focus:point, radius:point ? focusSize/100*Math.min(dw,dh) : GUESS*Math.min(W,H), block}};
 }
 function customBackground(img, frame){

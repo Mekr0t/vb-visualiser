@@ -1,13 +1,15 @@
 /*
-  Previews of single settings: the lyric animation and transition tiles, and
-  the small floating frame beside the panel. The selects stay the source of
+  Previews of single settings: the lyric animation tiles, those of both kinds of
+  transition, and the small floating frame beside the panel. The selects stay the source of
   truth, tiles only set them.
 */
 import {$,clamp} from '../core/utils.js';
 import {LYRIC_ANIMS,THEMES,reduceMotion} from '../core/config.js';
 import {state} from '../core/state.js';
-import {sequence,cutStyle,captureCurrentStyle,transitions} from '../edit/looks.js';
-import {renderScene,renderTransition,resolveTransition,sampleDisplay} from '../render/preview.js';
+import {sequence,cutStyle,captureCurrentStyle,transitions,photoMoves} from '../edit/looks.js';
+import {renderScene,renderTransition,renderPhotoCut,resolveTransition,sampleDisplay} from '../render/preview.js';
+import {photoChoice} from '../render/render.js';
+import {photoDirected,photoOnly} from '../render/photo-cuts.js';
 import {hoverable,lazyStill} from './hover.js';
 import {lyr,onLyricsChange,wordsFullyTimed} from '../lyrics/lyrics.js';
 import {onPaletteChange} from '../render/palette.js';
@@ -117,7 +119,21 @@ export function initTiles({current,cut}){
     const p=time===null?.45:clamp((time%LOOP-HOLD)/MOVE,0,1);
     return renderTransition(canvas,kind,from,to,p,{time:time??0,crop:FULL});
   },()=>pair()[1]);
-  $('cutSettings').append(moves.box);
+  $('snapHit').after(moves.box);
+
+  /* ---- transitions of the background photo ---- */
+  // What `kind` comes to at the scene's cut, and why; null without an animated photo.
+  const choice=kind=>{
+    const i=sequence.cuts.indexOf(cut());
+    return i<0 ? null : photoChoice(sequence.cuts,i,kind);
+  };
+  // Nothing but the photo, so that what happens to it can be seen this small.
+  const bare={visualiser:false,particles:false,flash:false,shake:false,card:false,wm:false,bgDarkness:0,
+    fxTrails:0,fxZoom:0,fxGlitch:0,fxVignette:0,fxGrain:0};
+  const photos=tileGroup($('photoTransition'),'Photo transition',[180,200],(canvas,kind,time)=>
+    renderPhotoCut(canvas,choice(kind)?.kind??'none',{...pair()[1],...bare},
+      time===null?.5:clamp((time%LOOP-HOLD)/MOVE,0,1),{time:time??0,crop:FULL}),()=>pair()[1]);
+  $('cutSettings').append(photos.box);
   const note=element('p',{className:'hint',id:'transitionNote'});
   $('cutSettings').append(note);
   function paintMoves(){
@@ -128,11 +144,27 @@ export function initTiles({current,cut}){
     auto.label.textContent=auto.button.title=text;
     note.textContent=state.safe?'Safe mode is on, so every transition plays as a hard cut.'
       :reduceMotion?'Reduced motion is on, so every transition plays as a hard cut.':'';
+    paintPhotos();
     note.hidden=!note.textContent;
+  }
+  // Which of the two kinds there are.
+  function offer(){
+    const directed=photoDirected(), only=photoOnly();
+    for(const el of [$('cutSettings').querySelector('label[for=transition]'),moves.box]) el.hidden=only;
+    for(const el of [$('cutSettings').querySelector('label[for=photoTransition]'),photos.box]) el.hidden=!directed;
+  }
+  function paintPhotos(){
+    if(!photoDirected()) return;
+    const auto=choice('auto'), pulse=choice('pulse');
+    for(const {key,button,label} of photos.tiles)
+      label.textContent=button.title=key==='auto' ? 'Auto · '+photoMoves.get(auto.kind) : photoMoves.get(key);
+    if(note.textContent || pulse.kind==='pulse') return;
+    note.textContent=pulse.strong ? 'The visualiser moves at this cut as well, so Zoom pulse plays as Light sweep.'
+      : 'This photo has no room to zoom here, so Zoom pulse plays as Light sweep.';
   }
 
   /* ---- keeping up ---- */
-  let animSeen='', moveSeen='', timer=0;
+  let animSeen='', moveSeen='', photoSeen='', photo=null, timer=0;
   function update(){
     const {prev,active,next}=sampleDisplay();
     const world=JSON.stringify([prev,active,next,state.wm,state.artBg,state.customBg,state.safe,
@@ -144,17 +176,26 @@ export function initTiles({current,cut}){
     if(cut()){
       const moveNow=world+JSON.stringify(pair());
       if(moveNow!==moveSeen){ moveSeen=moveNow; moves.refresh(); }
+      if(photoDirected()){
+        const photoNow=moveNow+state.format+photos.tiles.map(t=>choice(t.key).kind);
+        // Any change of the photo or its crop makes a new background.
+        if(photoNow!==photoSeen || photo!==state.customBgCanvas) photos.refresh();
+        photoSeen=photoNow; photo=state.customBgCanvas;
+      }
       paintMoves();
     }
   }
   function refresh(){
     anims.sync();
     moves.sync();
+    photos.sync();
+    offer();
     clearTimeout(timer);
     timer=setTimeout(update,150);
   }
   onLyricsChange(()=>{ paintNeeds(); refresh(); });
   onPaletteChange(refresh);
+  for(const event of ['vb:photo','vb:route','vb:format']) document.addEventListener(event,refresh);
   paintNeeds();
   refresh();
 
@@ -196,7 +237,8 @@ function initSettingPreviews(current){
   const off=text=>state.safe?text+' · Off in Safe mode':text;
 
   for(const button of document.querySelectorAll('#modeSeg button'))
-    attach(button,()=>[{mode:button.dataset.mode,visualiser:true},button.textContent.trim()]);
+    attach(button,()=>[{mode:button.dataset.mode,visualiser:true},
+      button.textContent.trim()+(photoOnly()?' · Not drawn with Animate Image':'')]);
   for(const button of document.querySelectorAll('#themeRow button'))
     attach(button,()=>[{theme:button.dataset.theme},button.textContent.trim()+' colors']);
   for(const [id,label] of [['fxTrails','Trails'],['fxZoom','Beat zoom'],['fxGlitch','Glitch on beat'],

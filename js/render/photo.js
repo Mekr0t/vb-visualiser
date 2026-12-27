@@ -104,6 +104,48 @@ export function visibleArea(size,frame,format){
   return {x,y,w:clamp((format.W-dx)/dw,0,1)-x,h:clamp((format.H-dy)/dh,0,1)-y};
 }
 
+// What is to stay clear in this format's frame: {point,radius} in frame px. Without
+// a point of interest that is a guess, a smaller circle in the middle.
+export function subjectIn(size,settings,format,place){
+  const {W,H}=format, {focus,focusSize}=settings;
+  if(!focus?.length) return {point:[W/2,H/2],radius:GUESS*Math.min(W,H)};
+  const {dw,dh,dx,dy}=placed(size,photoFrame(size,settings,format,place),format);
+  return {point:[dx+focus[0]*dw,dy+focus[1]*dh],radius:focusSize/100*Math.min(dw,dh)};
+}
+
+/* ---------------- room for the visualiser ---------------- */
+
+/* How far the modes reach from their middle at full strength, measured from what
+   they draw: [to the side, up, down] in px of the vertical frame, scaled by `k`
+   like the scenes themselves. The five drawn at the frame's own size follow its
+   numbers instead, see reachOf(). */
+const REACH={horizon:[640,505,520],press:[420,350,350],mercury:[330,325,325],helix:[345,405,455],
+  knot:[375,365,300],alloy:[335,325,325],eclipse:[385,375,370],crystal:[375,380,380],
+  galaxy:[335,175,310],tunnel:[540,410,945],shatter:[330,325,305]};
+function reachOf(mode,v,{W}){
+  if(REACH[mode]) return REACH[mode].map(d=>d*(v.k??1));
+  const half={bars:.55*v.amp,wave:.5*v.amp,type:.5*v.band,silk:340*(v.k??1),
+    orbit:v.r0+.4*v.len,ring:v.base+.3*v.amp}[mode];
+  return [{orbit:half,ring:half,type:W*.4}[mode]??W*.42,half,half];
+}
+/* How much of a circle a mode covers in this format, 0..1, and how much of the
+   lyrics' block at `place`, which is 0 for the standard one: that and the modes
+   are laid out for each other. */
+export function visualCover(format,mode,lyrics,{point,radius,place='default'}){
+  const v=format.visual(lyrics)[mode], [side,up,down]=reachOf(mode,v,format);
+  const {W}=format, box=[W/2-side,v.cy-up,W/2+side,v.cy+down];
+  // The ring is hollow, and what lies in its middle is framed by it.
+  const on=(x,y)=>mode==='ring'
+    ? Math.abs(Math.hypot(x-W/2,y-v.cy)-v.base*.88)<v.base*.24
+    : mode==='orbit' ? Math.hypot(x-W/2,y-v.cy)<side : inside(x,y,box);
+  const subject=DISC.filter(([i,j])=>on(point[0]+i*radius,point[1]+j*radius)).length/DISC.length;
+  const block=lyrics && format.blocks[place];
+  let text=0;
+  if(block) for(let i=0;i<9;i++) for(let j=0;j<5;j++)
+    if(on(block.cx+block.w*(i/8-.5),block.y+(j-3)*32)) text+=1/45;
+  return {subject,text};
+}
+
 /* ---------------- room for the lyrics ---------------- */
 
 const PLACES=['bottom','center','top','left','right'];     // ties go to the first

@@ -21,6 +21,8 @@ export const ADDED=[
     shadeVertical:false,shadeWide:false,imagePalette:[]}},
   // The camera over that photo. Older work stands still.
   {options:{photoMove:false,photoAmount:50,photoPath:null}},
+  // Animate Image and Image + Visualizer. Older work has neither.
+  {options:{photoMode:'off'}},
 ];
 export const SCHEMA=1+ADDED.length;
 

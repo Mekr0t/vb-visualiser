@@ -72,7 +72,7 @@ function inputs(){
     planFor(state.audioFile),
     video.currentTime,video.readyState,video.seeking,video.videoWidth,
     sequence.file,sequence.cuts,
-    ...sequence.cuts.flatMap(c=>[c,c.time,c.name,c.transition,c.style])];
+    ...sequence.cuts.flatMap(c=>[c,c.time,c.name,c.transition,c.photo,c.style])];
 }
 
 const inMotion=()=>!state.hasTrack || !audio.paused || restless ||

@@ -1,15 +1,17 @@
 /*
   The panel for composing around the background photo: the point of interest,
-  where the lyrics sit, a suggestion for both, and the camera's movement.
+  where the lyrics sit, a suggestion for both, the camera's movement, and whether
+  the photo is animated with or without a visualiser.
 */
 import {$} from '../core/utils.js';
 import {state} from '../core/state.js';
 import {FORMATS,placeKey,shadeKey} from '../core/format.js';
-import {LYRIC_ANIMS,reduceMotion} from '../core/config.js';
+import {LYRIC_ANIMS,THEMES,reduceMotion} from '../core/config.js';
 import {audio} from '../audio/audio.js';
-import {needRoute,retryRoute,analysing} from '../edit/route.js';
+import {needRoute,retryRoute,analysing,wantsRoute} from '../edit/route.js';
 import {buildCustomBg} from '../render/assets.js';
-import {analyse,photoFrame,visibleArea,suggest,problem} from '../render/photo.js';
+import {analyse,photoFrame,visibleArea,subjectIn,suggest,problem} from '../render/photo.js';
+import {photoDirected,photoOnly} from '../render/photo-cuts.js';
 import {video} from '../render/videobg.js';
 import {lyr,onLyricsChange} from '../lyrics/lyrics.js';
 import {sequence,cutStyle} from '../edit/looks.js';
@@ -28,8 +30,20 @@ function layout(name){
   return {cells,size:sizeOf(img),settings:settings(),format:FORMATS[name],
     chars:Math.max(0,...lyr.lines.map(line=>line.text.trim().length))||undefined,
     lyrSize:state.lyrSize,lyrPos:state.lyrPos,darkness:state.bgDarkness,
-    visual:state.visualiser?state.mode:null,card:state.card,mark:state.wm && !!state.wmText,
+    visual:state.visualiser && !photoOnly()?state.mode:null,card:state.card,mark:state.wm && !!state.wmText,
     zone:name==='vertical' && ZONES[state.safeZone]?clearArea(ZONES[state.safeZone]):null};
+}
+/* The composition as propose() takes it: where the subject and the lyrics are in
+   each format. Null while no photo is animated. */
+export function photoBrief(){
+  if(!photoDirected()) return null;
+  const size=sizeOf(state.customBgImage);
+  return {mode:state.photoMode,palette:!!THEMES.image.ready,format:state.format,
+    lyrics:state.lyrics && lyr.loaded,
+    frames:Object.fromEntries(Object.values(FORMATS).map(format=>{
+      const place=state[placeKey(format.name)];
+      return [format.name,{place,...subjectIn(size,settings(),format,place)}];
+    }))};
 }
 function reframe(){
   if(state.customBgImage) buildCustomBg(state.customBgImage);
@@ -38,6 +52,7 @@ function reframe(){
 // `framing()` repaints the position sliders, which a new point puts back to 0.
 export function initFocus({framing}){
   const pad=$('focusPad'), buttons=[...document.querySelectorAll('#textSeg button')];
+  const modes=[...document.querySelectorAll('#photoSeg button')];
 
   function draw(){
     const img=state.customBgImage, room=pad.parentElement.clientWidth;
@@ -70,15 +85,37 @@ export function initFocus({framing}){
 
   // Why the photo stands still, or moves in a way of its own.
   function camera(){
-    if(!state.photoMove) return '';
-    if(state.safe) return 'Camera movement is off in Safe mode.';
-    if(reduceMotion) return 'Camera movement is off while reduced motion is on.';
+    if(!wantsRoute()) return '';
+    const what=state.photoMode==='off' ? 'Camera movement is' : 'Camera movement and photo transitions are';
+    if(state.safe) return what+' off in Safe mode.';
+    if(reduceMotion) return what+' off while reduced motion is on.';
     if(analysing()) return 'Analysing the song…';
-    return state.photoPath?.even?'Even movement, as the song couldn’t be analysed.':'';
+    return state.photoMove && state.photoPath?.even?'Even movement, as the song couldn’t be analysed.':'';
+  }
+
+  // What the animation does right now, and what it is waiting for.
+  function direction(){
+    if(state.photoMode==='off') return '';
+    if(!state.customBg) return 'Waits until Custom background is on. Until then the video looks as it does with Off.';
+    return (state.photoMode==='image' ? 'The photo moves by itself, without the visualiser.'
+      : 'The photo moves behind the visualiser.')+
+      (state.hasTrack ? '' : ' Add a song for movement and cuts that follow the music.');
+  }
+
+  // Whether a visualiser is drawn, and which transitions are offered, goes by this.
+  let animated='';
+  function tell(){
+    const now=photoDirected()?state.photoMode:'off';
+    if(now===animated) return;
+    animated=now;
+    document.dispatchEvent(new Event('vb:photo'));
   }
 
   function hint(){
+    tell();
     if(!state.customBgImage) return;
+    const said=direction();
+    if($('photoModeHint').textContent!==said) $('photoModeHint').textContent=said;
     const place=state[placeKey(state.format)];
     const fixed=[state.lyrAnim,...sequence.cuts.map(cut=>cutStyle(cut).lyrAnim??state.lyrAnim)]
       .find(anim=>!LYRIC_ANIMS[anim]?.block);
@@ -105,6 +142,11 @@ export function initFocus({framing}){
 
   function paint(){
     $('photoCtl').hidden=!state.customBgImage;
+    for(const b of modes){
+      const on=b.dataset.photo===state.photoMode;
+      b.classList.toggle('on',on);
+      b.setAttribute('aria-pressed',String(on));
+    }
     const [x,y]=state.focus, set=state.focus.length>0;
     $('focusSize').value=state.focusSize;
     $('focusSizeVal').textContent=state.focusSize+'%';
@@ -184,6 +226,18 @@ export function initFocus({framing}){
   $('focusClear').onclick=()=>{ state.focus=[]; changed(); };
   for(const b of buttons) b.onclick=()=>{ state[placeKey(state.format)]=b.dataset.place; changed(); };
   $('tShade').addEventListener('change',e=>{ state[shadeKey(state.format)]=e.target.checked; paint(); });
+  // Switched on it brings the camera along, which can then be switched off again.
+  for(const b of modes) b.onclick=()=>{
+    const mode=b.dataset.photo;
+    if(mode===state.photoMode) return;
+    if(state.photoMode==='off'){ state.photoMove=true; retryRoute(); }
+    state.photoMode=mode;
+    paint();
+  };
+  // The other switch for the lyrics does the work, and paints this one.
+  $('tPhotoLyrics').addEventListener('change',e=>{
+    if(e.target.checked!==state.lyrics) $('tLyrics').click();
+  });
   $('tMove').addEventListener('change',e=>{
     state.photoMove=e.target.checked;
     if(state.photoMove) retryRoute();

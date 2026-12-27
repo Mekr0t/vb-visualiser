@@ -5,7 +5,7 @@ import {planarFrame} from './video-frame.js';
 import {prepareStructure} from '../audio/structure.js';
 import {prepareDirector} from '../audio/director.js';
 import {songLines} from '../ui/sections.js';
-import {prepareRoute} from '../edit/route.js';
+import {prepareRoute,wantsRoute} from '../edit/route.js';
 import {pickHighlight} from '../audio/highlight.js';
 import {FORMATS} from '../core/format.js';
 import {OUTPUTS,planBatch,runBatch,exportTime} from './batch.js';
@@ -251,7 +251,7 @@ export function startRecording(fps){
     audio.currentTime=win.from;
   };
   // Not before the camera has its path, or the video would start standing still.
-  if(!state.photoMove || state.photoPath) return roll();
+  if(!wantsRoute() || state.photoPath) return roll();
   const take=rec;
   recStatus('Analysing the song…');
   prepareRoute(state.audioFile).then(()=>{ if(rec===take) roll(); });

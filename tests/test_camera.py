@@ -406,7 +406,9 @@ class CameraTests(unittest.TestCase):
             page.evaluate("""async()=>{
               const {clock}=await import('./js/core/clock.js');
               let offline=clock.offline;
-              Object.defineProperty(clock,'offline',{get:()=>offline,set(v){ offline=v; if(v) window.__drew=true; }});
+              Object.defineProperty(clock,'offline',{get:()=>offline,set(v){ offline=v;
+                // Small still previews borrow the clock as well.
+                if(v && Error().stack.includes('offline.js')) window.__drew=true; }});
               window.__open();
             }""")
             page.wait_for_selector('#exportDialog', state='hidden')
@@ -598,6 +600,7 @@ class CameraTests(unittest.TestCase):
         manifest = {**MANIFEST, 'current': older(MANIFEST['current']),
                     'history': [{**older(e), 'savedAt': e['savedAt']} for e in MANIFEST['history']]}
         with studio() as page:
+            schema = page.evaluate("async()=>(await import('./js/core/schema.js')).SCHEMA")
             found = page.evaluate("""async([record,bytes])=>{
               const {readEntry,unpackProject}=await import('./js/projects/project-file.js');
               const read=readEntry(record);
@@ -611,7 +614,7 @@ class CameraTests(unittest.TestCase):
             }""", [older(RECORD['current']), list(pack(manifest, MEDIA))])
             self.assertGreater(len(found['entries']), 2)
             for entry in found['entries']:
-                self.assertEqual(entry, [3, False, 50, None])
+                self.assertEqual(entry, [schema, False, 50, None])
             for message in found['bad']:
                 self.assertIn('camera movement', message)
 

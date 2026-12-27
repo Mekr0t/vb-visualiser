@@ -61,6 +61,16 @@ can't be analysed gets even movement, and the panel says so; switching movement
 off and on tries again. An export or a recording waits for the analysis, and can
 be cancelled meanwhile.
 
+**Photo animation** — makes the photo the video. **Animate Image** draws no
+visualiser at all, whatever style or scene is active, and the Visuals section
+says so; **Image + Visualizer** keeps both. Either switches Camera movement on,
+which you can switch off again, and gives the photo transitions of its own, see
+[Timeline](#timeline). It needs the photo to be on: with **Custom background**
+off, the video looks as it does with **Off**, and the panel says it is waiting.
+A photo can be composed without a song; movement and cuts follow the music once
+there is one. **Lyrics** is the same switch as Show lyrics, and hiding them keeps
+their timings.
+
 **Beat reactions** — spectral-flux detection on a dedicated unsmoothed analyser
 drives flash, particle bursts and optional screen shake, with a sensitivity
 control over how many beats count. Motion scales by the frame delta, so a
@@ -391,7 +401,16 @@ Without lyrics, or with approximately timed ones, expect fewer and more
 neutral names. Short or steady tracks may keep a single look.
 
 **Use this** replaces the current base style and cuts; the lyrics and their
-timestamps stay intact. **Undo** restores the previous style and cuts in one
+timestamps stay intact. With **Photo animation** on (see above), the three are
+edits of your photo instead, in its own colours: **Cinematic** (a slow push,
+closer in the chorus, and a passing light), **Dynamic** (beat accents and a zoom
+on every peak) and **Minimal** (almost still, a little darker at the edges at a
+peak). Each comes with its own movement amount. With **Image + Visualizer** the
+visualisers are chosen to leave the focus point clear in the project's format, as
+far as one does. Your focus point, text positions and shade stay as they are, and
+the Director is off, as the photo has a camera already.
+
+**Undo** restores the previous style and cuts in one
 step; the button in Style is there while Smart Create is the latest change. Closing the dialog changes nothing, and either way
 the playhead returns to where it was. **Edit timeline** refines individual
 scenes, and export uses the same timeline. No external generation service is
@@ -429,6 +448,17 @@ strong attack within 0.6 seconds without crossing another cut. Transitions
 are centred on the cut and shorten automatically for close edits. Very
 short scenes, Safe mode and reduced motion use hard cuts. Existing cuts
 keep their original hard cut until you change them.
+
+With an animated photo a cut also has a **Photo transition**, in place of the
+others with Animate Image and beside them with Image + Visualizer: **None**,
+**Light sweep** (a soft band of light in the photo's colour), **Focus pull** (out
+of focus and back) and **Zoom pulse** (a push towards the focus point and back;
+where the photo is already as close as it gets, or has to show whole, it pulls
+back instead). **Auto** goes by how strong the song is there, how long the scenes
+are and how much room the photo has, and leaves calm parts alone; its tile names
+what it chose. Where the visualiser moves at the same cut, or a small photo has no
+room to zoom, a Zoom pulse plays as a Light sweep. The lyrics, the darkness and
+the shade never move or blur with the photo.
 
 ## Undo
 

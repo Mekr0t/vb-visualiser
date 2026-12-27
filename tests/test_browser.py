@@ -179,7 +179,7 @@ SNAPSHOT = """async()=>{
     auto:THEMES.auto.ready&&THEMES.auto,image:THEMES.image.ready&&THEMES.image,
     photo:[state.focus,state.focusSize,state.textVertical,state.textWide,state.shadeVertical,
       state.shadeWide,state.imagePalette],
-    camera:[state.photoMove,state.photoAmount],
+    camera:[state.photoMode,state.photoMove,state.photoAmount],
     on:[state.customBg,state.useCustomArt,state.videoBg,state.vidRate,video.playbackRate],
     media:[size(state.customBgImage?.sourceFile),size(state.customArt?.sourceFile),size(video.sourceFile),!!video.src,!!state.art],
     background:picture(state.customBgCanvas),art:picture(state.artBgCanvas)};
@@ -262,9 +262,8 @@ class BrowserTests(unittest.TestCase):
                 return lambda: page.select_option('#' + id, value)
 
             # The path arrives by itself, and the panel says so until then.
-            def camera():
-                driven.add('tMove')
-                page.locator('label:has(#tMove)').click()
+            def camera(selector):
+                page.locator(selector).click()
                 page.wait_for_function("""async()=>{const {state}=await import('./js/core/state.js');
                     const {analysing}=await import('./js/edit/route.js');
                     return !!state.photoPath && !analysing()}""")
@@ -305,7 +304,10 @@ class BrowserTests(unittest.TestCase):
                 ('Text position', click('#textSeg [data-place=top]')),
                 ('Shade behind text', toggle('tShade')), ('Focus point', click('#focusClear')),
                 ('Photo layout', click('#suggestBtn')),
-                ('Camera movement', camera), ('Movement amount', slider('photoAmount', 70)),
+                ('Photo animation', lambda: camera('#photoSeg [data-photo=image]')),
+                ('Photo animation', click('#photoSeg [data-photo=both]')),
+                ('Camera movement', lambda: camera('label:has(#tMove)')), ('Camera movement', toggle('tMove')),
+                ('Movement amount', slider('photoAmount', 70)), ('Show lyrics', toggle('tPhotoLyrics')),
                 ('Custom background', toggle('tCustomBg')),
                 ('Cover art', upload('coverInput', 'red.png', 'image/png', red)),
                 ('Cover zoom', slider('coverZoom', 170)), ('Cover position', slider('coverX', 20)),
@@ -351,6 +353,7 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(set(controls) - driven, {
                 'saveName', 'styleFilter', 'tSafe',     # not part of the video
                 'transition',                           # test_undo_mixed_order
+                'photoTransition',                      # test_photo_cuts
                 'cc0', 'cc2',                           # wired like cc1
             }, 'a new control needs a line in this test')
 
@@ -1600,9 +1603,9 @@ class BrowserTests(unittest.TestCase):
             page.click('#timelineToggle')
             page.select_option('#nextLook', label='Crystal')
             page.click('#addCut')
-            move = lambda name: page.locator(f'#cutSettings [role=radio][data-value={name}]')
+            move = lambda name: page.locator(f'[aria-label="Transition"] [data-value={name}]')
             self.assertEqual(move('auto').get_attribute('aria-checked'), 'true')
-            page.wait_for_function("""document.querySelector('#cutSettings [data-value=auto]')
+            page.wait_for_function("""document.querySelector('[aria-label="Transition"] [data-value=auto]')
                 .innerText.includes('Auto · ')""")
             move('split').click()
             self.assertEqual(app_state(page)['cuts'][0]['transition'], 'split')

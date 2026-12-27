@@ -58,6 +58,7 @@ export function readEntry(raw,ids){
     o.imagePalette.every(v=>text(v) && /^#[0-9a-f]{6}$/i.test(v)),'the composition of its photo');
   need(typeof o.photoMove==='boolean' && finite(o.photoAmount) && o.photoAmount>=0 && o.photoAmount<=100 &&
     (o.photoPath===null || validPath(o.photoPath)),'its camera movement');
+  need(['off','image','both'].includes(o.photoMode),'its photo animation');
   need(text(l?.source) && finite(l.offsetMs) && typeof l.edited==='boolean' &&
     typeof l.plain==='boolean' && Array.isArray(l.lines) &&
     l.lines.every(line=>timed(line) && (line.words==null ||

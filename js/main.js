@@ -14,6 +14,7 @@ import { audio, graph, ensureAudioGraph, loadFile, setStatus, syncMetaInputs } f
 import { buildCustomBg, refreshArt, reframeBackgrounds } from './render/assets.js';
 import { onPaletteChange, applyImagePalette } from './render/palette.js';
 import { initFocus } from './ui/focus.js';
+import { photoOnly } from './render/photo-cuts.js';
 import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, openLyricsModal, closeLyricsModal, runModalSearch, lyrStatus, lyricsRevision, restoreSync, saveSync, onLyricsChange, wordsFullyTimed,
 estimateWordTimes, countEstimated, snapWordsToOnsets } from './lyrics/lyrics.js';
 import { getOnsets, clearOnsetCache } from './audio/onsets.js';
@@ -359,10 +360,12 @@ control(paintMode);
 
 // Mode stays clickable while the visualiser is off — you may well be setting
 // it up before switching back on — but it's dimmed to show it isn't doing
-// anything right now.
+// anything right now. Animate Image keeps it off whatever this switch says.
 function paintVisualiser(){
   $('tVisualiser').checked=state.visualiser;
-  $('modeSeg').classList.toggle('inert',!state.visualiser);
+  $('modeSeg').classList.toggle('inert',!state.visualiser || photoOnly());
+  $('visualHint').textContent=photoOnly()
+    ? 'Not drawn: the background photo is set to Animate Image. Image + Visualizer brings it back.' : '';
   paintSectionSummaries();
 }
 $('tVisualiser').addEventListener('change',e=>{
@@ -370,6 +373,7 @@ $('tVisualiser').addEventListener('change',e=>{
   paintVisualiser();
 });
 control(paintVisualiser);
+document.addEventListener('vb:photo',paintVisualiser);
 
 const themeRow=$('themeRow');
 Object.entries(THEMES).forEach(([key,t])=>{
@@ -454,8 +458,10 @@ control(syncCustomToTheme);
 control(()=>applyImagePalette(state.customBgImage));
 
 /* ---------------- lyrics controls ---------------- */
-control(()=>{ $('tLyrics').checked=state.lyrics; });
-$('tLyrics').addEventListener('change',e=>state.lyrics=e.target.checked);
+// The photo panel has the same switch again.
+function paintLyricSwitches(){ $('tLyrics').checked=$('tPhotoLyrics').checked=state.lyrics; }
+control(paintLyricSwitches);
+$('tLyrics').addEventListener('change',e=>{ state.lyrics=e.target.checked; paintLyricSwitches(); });
 function firstLyric(){
   return lyr.timed.find(line=>line.text.trim() && line.time-lyr.offsetMs/1000<audio.duration);
 }
@@ -1017,7 +1023,7 @@ document.addEventListener('keydown',e=>{
   }
   else if(e.key==='l'||e.key==='L'){
     state.lyrics=!state.lyrics;
-    $('tLyrics').checked=state.lyrics;
+    paintLyricSwitches();
     paintLyricJump();
     queueSavePrefs();
   }
@@ -1053,7 +1059,7 @@ sections.forEach(d=>{
 function paintSectionSummaries(){
   const t=THEMES[state.theme];
   const mode=state.mode==='eclipse'?'Black Hole':state.mode.charAt(0).toUpperCase()+state.mode.slice(1);
-  $('sumVisuals').textContent=`${state.visualiser?mode:'Off'} · ${t?t.label:''}`;
+  $('sumVisuals').textContent=`${state.visualiser && !photoOnly()?mode:'Off'} · ${t?t.label:''}`;
   $('sumBg').textContent = state.videoBg ? 'Video'
     : state.customBg ? 'Image'
     : state.artBg ? 'Album art'
@@ -1157,6 +1163,11 @@ function applyIdea(file,idea,director){
   const applied=timeline.applyDraft(file,idea.cuts,()=>{
     applyPreset(idea.base.style);
     setDirector(director);
+    // Made for an animated photo it comes with a movement of its own.
+    if(idea.amount!==undefined){
+      Object.assign(state,{photoMove:true,photoAmount:idea.amount});
+      photo.paint();
+    }
     drafted.set(JSON.stringify(captureCurrentStyle()),idea.name);
   },idea.name);
   if(!applied) return setStatus('Finish moving the block and try again.',true);

@@ -12,15 +12,22 @@ export function resolveTransition(kind,from,to){
 }
 
 // The edit point is the centre of the move. Neighbouring moves never overlap.
-// All poses come from track time, including on a seek or a partial export.
-export function transitionAt(cuts,t,base){
+// `i` is the cut, `half` half the length of its window, `dt` how far from the cut.
+export function cutWindow(cuts,t){
   const prev=cuts.findLastIndex(c=>c.time<=t);
   const i=prev<0 || (cuts[prev+1] && cuts[prev+1].time-t<t-cuts[prev].time) ? prev+1 : prev;
   const cut=cuts[i];
-  if(!cut || !cut.transition || cut.transition==='cut') return null;
+  if(!cut) return null;
   const half=Math.min(.52,(cut.time-(cuts[i-1]?.time??0))*.5,((cuts[i+1]?.time??Infinity)-cut.time)*.5);
   const dt=t-cut.time;
-  if(half<.1 || Math.abs(dt)>=half) return null;
+  return half<.1 || Math.abs(dt)>=half ? null : {i,half,dt};
+}
+// All poses come from track time, including on a seek or a partial export.
+export function transitionAt(cuts,t,base){
+  const at=cutWindow(cuts,t);
+  if(!at) return null;
+  const {i,half,dt}=at, cut=cuts[i];
+  if(!cut.transition || cut.transition==='cut') return null;
   const from=i?cutStyle(cuts[i-1]):base, to=cutStyle(cut);
   const kind=resolveTransition(cut.transition,from,to);
   return {from,to,kind,p:smooth(.5+.5*dt/half),sign:i%2?-1:1};

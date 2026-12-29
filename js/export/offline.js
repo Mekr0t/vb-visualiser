@@ -13,7 +13,7 @@ import { state } from '../core/state.js';
 import { audio, graph, ensureAudioGraph } from '../audio/audio.js';
 import { clock, mulberry32 } from '../core/clock.js';
 import { renderFrame, resetRenderState, startRenderLoop, stopRenderLoop } from '../render/render.js';
-import { video, videoReady } from '../render/videobg.js';
+import { video, videoReady, holdFrame } from '../render/videobg.js';
 import { lyr } from '../lyrics/lyrics.js';
 import { fft } from '../audio/fft.js';
 
@@ -196,7 +196,7 @@ export async function beginOffline({from=0, fps=30, seed=1, warmup=0, signal}={}
       renderFrame(clock.wall);
     },
     end(){
-      if(backgroundTime!==null && videoReady()) video.currentTime=backgroundTime;
+      if(backgroundTime!==null && videoReady()){ holdFrame(); video.currentTime=backgroundTime; }
       clock.offline=false;
       clock.analyser=clock.beatAnalyser=clock.random=null;
       resetRenderState();      // no virtual timestamps left behind for live

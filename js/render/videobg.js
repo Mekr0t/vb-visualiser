@@ -1,6 +1,7 @@
 import { state } from '../core/state.js';
 import { audio } from '../audio/audio.js';
 import { whenFree } from '../core/take.js';
+import { clock } from '../core/clock.js';
 
 /*
   Video background.
@@ -32,6 +33,31 @@ export function onVideoStatus(fn){ statusFn = fn; }
 // blank rectangle over whatever background was already working.
 export function videoReady(){
   return !!(state.videoBg && state.videoShown && video.readyState >= 2 && video.videoWidth > 0);
+}
+
+/* A seek takes the frame away until the new one is decoded, and whatever is
+   underneath would flash through. So the frame there is gets copied first. */
+let held = null;
+export function holdFrame(){
+  if(video.readyState < 2 || !video.videoWidth) return;   // the copy there is stays
+  held ??= document.createElement('canvas');
+  if(held.width !== video.videoWidth || held.height !== video.videoHeight){
+    held.width = video.videoWidth;
+    held.height = video.videoHeight;
+  }
+  held.getContext('2d').drawImage(video,0,0);
+}
+
+// What to draw of the video: itself, the copy while it seeks, or null. An export
+// awaits its seeks and gets no copy.
+export function videoFrame(){
+  if(videoReady()){
+    // Looping round is a seek too, and one nothing announces.
+    if(!video.paused && !clock.offline &&
+       video.duration - video.currentTime < 0.1*video.playbackRate) holdFrame();
+    return video;
+  }
+  return !clock.offline && state.videoBg && state.videoShown ? held : null;
 }
 
 // Tells whoever goes by state.videoShown, see photoShown() in photo-cuts.js.
@@ -75,6 +101,7 @@ export function loadVideo(file, take, quiet){
     if(!quiet) statusFn(`${video.videoWidth}×${video.videoHeight} · ${fmt(video.duration)}`);
   };
   video.onerror = () => {
+    held = null;
     URL.revokeObjectURL(next);
     if(loading === next) loading = null;
     arrived();
@@ -84,6 +111,7 @@ export function loadVideo(file, take, quiet){
   };
   video.src = next;
   video.load();
+  held = null;                                   // it was of the video before
 }
 
 function fmt(s){
@@ -109,6 +137,7 @@ function clearVideo(){
   video.pause();
   video.removeAttribute('src');
   video.load();
+  held = null;
   if(url){ URL.revokeObjectURL(url); url = null; }
   statusFn('');
 }
@@ -126,7 +155,7 @@ function syncToAudio(){
   // onloadeddata comes back here. A seek under way lowers readyState too.
   if(video.readyState < 2 && !video.seeking) return;
   const t = (audio.currentTime || 0) % video.duration;
-  if(Math.abs(video.currentTime - t) > 0.35) video.currentTime = t;
+  if(Math.abs(video.currentTime - t) > 0.35){ holdFrame(); video.currentTime = t; }
   if(state.videoBg && !audio.paused) video.play().catch(()=>{});
 }
 

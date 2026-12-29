@@ -14,7 +14,7 @@ import {depthScene} from './depth.js';
 import { currentShot, depthMotion } from '../audio/director.js';
 import { $, hexToRgb, mixHex, withAlpha, rr, ellip, wrapFit, wrapReadable, inkReach, squeeze, fmtTime, easeOut, clamp, drawImageFramed } from '../core/utils.js';
 import { coverFrame, vidFrame, fitted, cameraLayers, lendLayers } from './assets.js';
-import { video, videoReady } from './videobg.js';
+import { videoFrame } from './videobg.js';
 import { audio, graph } from '../audio/audio.js';
 import { isRecording, isExporting } from '../export/recorder.js';
 import { dyn, detectBeat, resetBeat } from '../audio/beat.js';
@@ -1664,7 +1664,7 @@ function drawFrame(now,move){
   ctx.fillStyle=move ? mixHex(palette(move.from).bg,palette(move.to).bg,move.p) : theme.bg;
   ctx.fillRect(OX,OY,OW,OH);
   // A still shows the same thing whatever the video is doing right now.
-  const vidOn = !view?.still && videoReady();
+  const clip = view?.still ? null : videoFrame(), vidOn = !!clip;
   const photo = !vidOn && state.customBg && state.customBgCanvas;
   const bgActive = vidOn || photo || (state.artBg && state.artBgCanvas);
   // Small pictures of a style, cropped ones, keep the stack where it always is.
@@ -1678,7 +1678,7 @@ function drawFrame(now,move){
     // Framed against the overscan rect so screen shake can't expose an edge.
     // The still backgrounds bake this in when they prerender; a live video
     // has to be framed and faded every frame instead.
-    drawImageFramed(ctx,video,OX,OY,OW,OH,vidFrame());
+    drawImageFramed(ctx,clip,OX,OY,OW,OH,vidFrame());
     ctx.fillStyle=footerFade();
     ctx.fillRect(OX,H*0.6,OW,H*0.4+OVERSCAN);
   }else if(photo && (view?.still ? view.photo && fx && !reduceMotion : alive)){

@@ -485,6 +485,48 @@ class SamePictureTests(unittest.TestCase):
             with page.expect_download():
                 page.click('#recBtn')
 
+    def test_a_seeking_video_keeps_its_frame(self):
+        """Not the photo under it, which would flash through. Off or removed, no frame stays."""
+        with scene() as page:
+            add_video(page)
+            found = page.evaluate("""async()=>{
+              const {renderFrame}=await import('./js/render/render.js');
+              const {video,videoReady,restoreVideo}=await import('./js/render/videobg.js');
+              const draw=name=>{ renderFrame(performance.now()); T.keep(name); };
+              // Draws right after the video was told to seek, before it has the frame.
+              const seeking=(t,name,first)=>new Promise(resolve=>{
+                T.audio.addEventListener('seeked',()=>{
+                  first?.(); const lost=video.readyState<2; draw(name); resolve(lost);
+                },{once:true});
+                T.audio.currentTime=t;
+              });
+              T.state.videoBg=false; await T.seek(12); draw('photo');
+              T.state.videoBg=true; await T.seek(12.5); draw('video');
+              const out={apart:T.differs('photo','video'),lost:0,worst:0};
+              // Half the clip apart, and the next one before the last has landed.
+              for(let i=0;i<12;i++){
+                if(await seeking(13+i*.5,'now')) out.lost++;
+                out.worst=Math.max(out.worst,T.differs('now','video'));
+              }
+              while(!videoReady()) await T.wait(20);
+              draw('now'); out.landed=T.differs('now','video');
+              out.offLost=await seeking(12,'off',()=>{ T.state.videoBg=false; });
+              out.off=T.differs('off','photo');
+              // The same file anew: no frame of the one before while it loads.
+              T.state.videoBg=true; await T.seek(12.5);
+              await seeking(13,'new',()=>restoreVideo(video.sourceFile));
+              out.new=T.differs('new','photo');
+              while(!videoReady()) await T.wait(20);
+              await T.seek(12);
+              await seeking(12.5,'gone',()=>restoreVideo(null));
+              out.gone=T.differs('gone','photo');
+              return out;
+            }""")
+            self.assertGreater(found['apart'], 5, found)
+            self.assertEqual((found['lost'], found['offLost']), (12, True), 'drawn without a frame')
+            self.assertLess(max(found['worst'], found['landed']), .6, found)
+            self.assertLess(max(found['off'], found['new'], found['gone']), .6, found)
+
     def test_a_video_on_top_puts_the_photo_off(self):
         with scene('image', quiet=False) as page:
             page.evaluate("()=>{ T.state.visualiser=true; T.state.card=false; }")

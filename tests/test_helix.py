@@ -9,7 +9,7 @@ from tests.test_browser import studio
 SETUP = """async()=>{
   const {artScene}=await import('./js/render/art.js');
   const P=CanvasRenderingContext2D.prototype, {fillText,drawImage}=P;
-  let seen;
+  let seen={texts:0,images:0,used:new Set()};     // the app may draw before draw() does
   P.fillText=function(...a){ seen.texts++; return fillText.apply(this,a); };
   P.drawImage=function(...a){ seen.used.add(a[0]); seen.images++; return drawImage.apply(this,a); };
   window.draw=(text='Příšerně žluťoučký',scale=.5,colors=['#00e7ff','#ff2ed2','#ffffff'])=>{

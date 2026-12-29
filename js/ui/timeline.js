@@ -187,6 +187,12 @@ export function initTimeline(refreshStyle,showTool){
     tell('Removed '+cut.name+' at '+timeText(cut.time));
     editCuts('Remove cut',sequence.cuts.filter(c=>c!==cut));
   };
+  $('clearCuts').onclick=()=>{
+    const count=sequence.cuts.length;
+    if(!count || moving) return;
+    tell(count===1?'Removed 1 scene · Undo brings it back':'Removed '+count+' scenes · Undo brings them back');
+    editCuts('Remove all scenes',[]);
+  };
 
   let selectedLine=null;       // {index,text}, the line objects don't outlive an undo
   function block(lane,label,start,end,limits,move,line=null){
@@ -276,6 +282,7 @@ export function initTimeline(refreshStyle,showTool){
       ruler.append(tick);
     }
     const cuts=sequence.cuts;
+    $('clearCuts').disabled=!cuts.length;
     block(scenes,'Base style',0,cuts[0]?.time??duration);
     cuts.forEach((cut,i)=>{
       const end=cuts[i+1]?.time??duration;

@@ -188,8 +188,10 @@ class DeviceTests(unittest.TestCase):
     def test_desktop_audio_is_untouched(self):
         with studio() as page:
             load_sample(page, 2)
+            # The iPhone workaround is off: nothing held back, the position is the element's own.
             self.assertEqual(page.evaluate("""async()=>{const {audio}=await import('./js/audio/audio.js');
-                return [Object.hasOwn(audio,'currentTime'),audio.preload]}"""), [False, 'auto'])
+                const own=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'currentTime');
+                return [own.get.call(audio),audio.currentTime,audio.preload]}"""), [2, 2, 'auto'])
 
     def test_iphone_can_pick_every_file(self):
         """Its Safari greys out songs when asked for audio, so it isn't asked."""
@@ -218,7 +220,8 @@ class DeviceTests(unittest.TestCase):
                 page.wait_for_function("document.querySelector('#otherWays').open")
                 self.assertTrue(page.is_disabled('#mp4Btn'))
                 self.assertEqual(page.inner_text('#exportSummary'),
-                                 'MP4 encoding is unavailable here. Use real-time recording below.')
+                                 "MP4 needs AAC sound, which this browser can't encode. "
+                                 'Try Edge or Chrome on Windows or Mac, or record in real time below.')
                 self.assertTrue(page.is_visible('#recBtn'))
                 self.assertTrue(page.is_enabled('#recBtn'))
                 page.click('label:has(#tMulti)')
@@ -369,6 +372,9 @@ class DeviceTests(unittest.TestCase):
         with altered(NO_CODECS) as page:
             page.wait_for_function("document.querySelector('#otherWays').open")
             self.assertTrue(page.is_disabled('#mp4Btn'))
+            self.assertEqual(page.inner_text('#exportSummary'),
+                             "This browser can't encode MP4 video. "
+                             'Try Edge or Chrome on Windows or Mac, or record in real time below.')
             page.set_input_files('#bgInput', {'name': 'photo.png', 'mimeType': 'image/png', 'buffer': detail(page, 900, 1200)})
             page.wait_for_selector('#photoCtl', state='attached')
             page.evaluate("document.querySelector('#photoSeg [data-photo=image]').click()")

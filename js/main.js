@@ -1212,7 +1212,7 @@ function paintLook(event){
   $('activeLook').textContent=automatic?'Automatic selection':cut?'Scene · '+cut.name:'Base · '+(idea||name);
   $('baseNotice').hidden=!cut;
   $('baseNotice').textContent=!cut?'':cut.name+' is active. '+(activeTool==='lyrics'
-    ?'Changes here apply to all scenes.':'Manual style controls affect the base only.');
+    ?'Changes here apply to all scenes.':'Manual style controls affect the base only. To see them, remove the scene in the timeline.');
   $('styleHelp').textContent=cut?'Choosing a style replaces this scene.':'';
   paintLettering(false,event?.type==='click' && event.target);
   photo?.hint();

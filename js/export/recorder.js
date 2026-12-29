@@ -94,7 +94,7 @@ async function probeMP4(){
     };
     const [aac,at30,at60]=await Promise.all([can(AudioEncoder,audioConfig(48000,2)),
       can(VideoEncoder,videoConfig(30,W,H)),can(VideoEncoder,videoConfig(60,W,H))]);
-    return {30:aac && at30, 60:aac && at60};
+    return {30:aac && at30, 60:aac && at60, aac};
   }catch{ return {30:false,60:false}; }
 }
 
@@ -325,9 +325,14 @@ export function initRecorder({changed=()=>{}}={}){
     $('bestSeg').setAttribute('aria-busy',String(!!finding));
     $('exportPick').hidden=ready || !document.body.classList.contains('starting');
     const lacks=encodes && !encodes[state.recFps];
+    const insecure=!globalThis.isSecureContext;
+    const reason=insecure?'MP4 export needs HTTPS or localhost.'
+      :encodes?.aac===false?'MP4 needs AAC sound, which this browser can\'t encode.'
+      :'This browser can\'t encode MP4 video.';
+    const way=(insecure?' Open the app that way':' Try Edge or Chrome on Windows or Mac')+(canRecord?', or record in real time below.':'.');
     const unavailable=encodes?.[30]
       ? `MP4 at ${state.recFps} fps is unavailable here. Choose 30 fps.`
-      : 'MP4 encoding is unavailable here. '+(canRecord?'Use real-time recording below.':'Try a browser with WebCodecs.');
+      : reason+way;
     $('exportSummary').textContent=!ready?'Add a playable song to export your video.'
       :multi?(lacks?unavailable:planned(plan))
       :!valid?'Choose an end time after the start.'

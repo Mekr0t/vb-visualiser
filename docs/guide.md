@@ -447,6 +447,7 @@ other settings alone.
 Click a block to jump to its start. Drag a cut or lyric line to retime it.
 Word timestamps move with their line. Focus a block and press left or right
 to nudge it by 50 ms, or hold Shift for 500 ms. Zoom with the timeline buttons.
+**− Cut** removes the current scene, **Remove all** every scene in one Undo step.
 Cuts are
 stored locally for each track in this browser.
 

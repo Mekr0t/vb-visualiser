@@ -225,6 +225,29 @@ def image(page, color):
     }""", color))
 
 
+# Firefox dies on a seek to certain MP3 frames; Chromium doesn't, so the failure
+# is acted out. `seen` is what listeners added after the app's own are told.
+DECODE_ERROR = """async()=>{
+  const {audio}=await import('./js/audio/audio.js');
+  window.audio=audio; window.seen=[];
+  for(const type of ['error','abort','emptied','loadstart','durationchange','loadedmetadata','play','pause'])
+    audio.addEventListener(type,()=>seen.push(type));
+  window.fail=(code=3,meanwhile)=>{
+    Object.defineProperty(audio,'error',{configurable:true,get:()=>({code})});
+    meanwhile?.();
+    audio.dispatchEvent(new Event('error'));
+    delete audio.error;
+  };
+  // A wait for what never comes must fail the test, not hang it.
+  window.next=type=>new Promise((resolve,reject)=>{
+    const late=setTimeout(()=>reject(Error('no '+type)),5000);
+    audio.addEventListener(type,()=>{ clearTimeout(late); resolve(); },{once:true});
+  });
+  window.seek=async t=>{ const done=next('seeked'); audio.currentTime=t; await done; };
+}"""
+REFUSED = 'Cannot play this file. Try another MP3 or WAV.'
+
+
 class BrowserTests(unittest.TestCase):
     def assert_shows(self, page, expected, message=''):
         """The snapshot, once the panel's own short timers have run."""
@@ -551,6 +574,34 @@ class BrowserTests(unittest.TestCase):
                 page.evaluate("async()=>(await import('./js/edit/history.js')).undo()")
                 count += 1
             self.assertEqual(count, 100)
+
+    def test_remove_all_scenes(self):
+        with studio() as page:
+            load_sample(page, 2)
+            page.click('#timelineToggle')
+            button = page.locator('#clearCuts')
+            self.assertTrue(button.is_disabled())
+            for time, name in ((6, 'Crystal'), (12, 'Silk'), (18, 'Pulse')):
+                page.evaluate("async t=>{(await import('./js/audio/audio.js')).audio.currentTime=t}", time)
+                page.select_option('#nextLook', label=name)
+                page.click('#addCut')
+            cuts = app_state(page)['cuts']
+            self.assertEqual(len(cuts), 3)
+            # Before the first scene there is nothing for − Cut, all of them are still there.
+            page.evaluate("async()=>{(await import('./js/audio/audio.js')).audio.currentTime=2}")
+            page.wait_for_selector('#removeCut[disabled]')
+            self.assertTrue(button.is_enabled())
+            button.click()
+            self.assertEqual(app_state(page)['cuts'], [])
+            self.assertEqual(page.inner_text('#editHint'), 'Removed 3 scenes · Undo brings them back')
+            self.assertTrue(button.is_disabled())
+            self.assertEqual(names(page), ('Remove all scenes', None))
+            page.click('#undoBtn')
+            self.assertEqual(app_state(page)['cuts'], cuts)
+            self.assertTrue(button.is_enabled())
+            page.click('#redoBtn')
+            self.assertEqual(app_state(page)['cuts'], [])
+            self.assertTrue(button.is_disabled())
 
     def test_undo_lyrics(self):
         lines = lambda page: page.evaluate("async()=>(await import('./js/lyrics/lyrics.js')).lyr.lines")
@@ -2491,6 +2542,116 @@ class BrowserTests(unittest.TestCase):
             page.reload()
             page.wait_for_selector('#otherWays', state='attached')
             page.wait_for_function("document.querySelector('#otherWays').open")
+
+    def test_decode_error_on_a_seek_is_recovered(self):
+        with studio() as page:
+            load_sample(page, 5)
+            page.click('#timelineToggle')
+            page.click('#addCut')
+            page.evaluate(DECODE_ERROR)
+            kept = lambda: (app_state(page), names(page), page.inner_text('#status'),
+                            page.get_attribute('#player', 'class'), page.input_value('#titleInput'))
+            before = kept()
+            self.assertEqual(before[1][0], 'Add cut')
+
+            # Paused. What the app asks meanwhile is answered as if nothing happened.
+            during = page.evaluate("""async()=>{
+              await seek(12); audio.playbackRate=.75;
+              const duration=audio.duration, done=next('seeked');
+              fail();
+              const during=[audio.currentTime,audio.duration===duration,audio.paused];
+              await done;
+              return during;
+            }""")
+            self.assertEqual(during, [11.8, True, True])
+            now = lambda: page.evaluate('[audio.currentTime,audio.paused,audio.playbackRate,audio.error]')
+            self.assertEqual(now(), [11.8, True, .75, None])
+            self.assertEqual(page.evaluate('seen'), [])
+            self.assertEqual(kept(), before)
+            self.assertEqual(page.get_attribute('#playBtn', 'aria-label'), 'Play')
+
+            # Back onto the spot, from either side, goes to just before it.
+            for target in (12, 11.9, 12.15):
+                page.evaluate('t=>seek(t)', target)
+                self.assertAlmostEqual(page.evaluate('audio.currentTime'), 11.8, 3, target)
+            page.evaluate('seek(12.3)')
+            self.assertAlmostEqual(page.evaluate('audio.currentTime'), 12.3, 3)
+            self.assertIn('TypeError', page.evaluate("(()=>{try{audio.currentTime=NaN}catch(e){return e.name}})()"))
+
+            # Playing goes on. A seek made before the event doesn't move the spot.
+            page.evaluate("""async()=>{
+              await seek(20); await audio.play(); seen.length=0;
+              const done=next('playing');
+              fail(3,()=>{ window.spot=audio.currentTime; audio.currentTime=30; });
+              await done;
+            }""")
+            at, paused, rate, _ = now()
+            self.assertTrue(30 <= at < 35 and not paused and rate == .75, (at, paused, rate))
+            page.wait_for_function('t=>audio.currentTime>t+.2', arg=at)
+            self.assertEqual(page.evaluate('seen'), ['play'])
+            self.assertEqual(page.get_attribute('#playBtn', 'aria-label'), 'Pause')
+            page.evaluate('audio.pause()')
+            spot = page.evaluate('spot')
+            page.evaluate('seek(spot+.1)')
+            self.assertAlmostEqual(page.evaluate('audio.currentTime'), spot - .2, 3)
+
+            # Pausing while it loads again is respected, and the button says so.
+            page.evaluate("""async()=>{
+              await seek(40); await audio.play();
+              const done=next('seeked'); fail(); audio.pause(); await done;
+            }""")
+            page.wait_for_function("document.querySelector('#playBtn').ariaLabel==='Play'")
+            self.assertTrue(page.evaluate('audio.paused'))
+            self.assertEqual(kept(), before)
+            page.click('#undoBtn')
+            self.assertEqual(app_state(page)['cuts'], [])
+
+    def test_decode_errors_that_are_not_recovered(self):
+        with studio() as page:
+            load_sample(page, 5)
+            page.evaluate(DECODE_ERROR)
+            refused = lambda: (page.inner_text('#status'), 'loaded' in page.get_attribute('#player', 'class'))
+            again = "async()=>{const done=next('seeked'); fail(); await done}"
+
+            # Three in a row with no seek between them, and a seek starts over.
+            for _ in range(2):
+                page.evaluate('seek(20)')
+                for _ in range(3):
+                    page.evaluate(again)
+                    self.assertEqual(refused(), ('', True))
+            page.evaluate('fail()')
+            self.assertEqual(refused(), (REFUSED, False))
+            self.assertEqual(page.evaluate('seen'), ['error'])
+
+            # A new song gets everything through, also one chosen halfway, with no old spots.
+            reopen = """async(code)=>{
+              const {loadFile}=await import('./js/audio/audio.js'), {state}=await import('./js/core/state.js');
+              const done=next('loadedmetadata');
+              if(code) fail(code);
+              seen.length=0; loadFile(state.audioFile,{autoplay:false});
+              await done;
+            }"""
+            for halfway in (None, 3):
+                page.evaluate(reopen, halfway)
+                page.wait_for_selector('#player.loaded')
+                self.assertIn('loadedmetadata', page.evaluate('seen'))
+                page.evaluate('seek(19.9)')
+                self.assertAlmostEqual(page.evaluate('audio.currentTime'), 19.9, 3)
+
+            # Any other error is reported at once.
+            page.evaluate('fail(2)')
+            self.assertEqual(refused(), (REFUSED, False))
+
+            # So is one while loading again.
+            page.evaluate(reopen)
+            page.wait_for_selector('#player.loaded')
+            # Read at once: only acted out, the load underneath still succeeds.
+            self.assertEqual(page.evaluate("""()=>{
+              seen.length=0; fail(); fail();
+              return [document.querySelector('#status').textContent,
+                      document.querySelector('#player').classList.contains('loaded')];
+            }"""), [REFUSED, False])
+            self.assertEqual(page.evaluate("seen.filter(t=>t==='error')"), ['error'])
 
     def test_existing_suite(self):
         with server({'/tests/test.html': ROOT / 'tests/test.html'}) as origin, sync_playwright() as pw:

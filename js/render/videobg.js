@@ -2,6 +2,7 @@ import { state } from '../core/state.js';
 import { audio } from '../audio/audio.js';
 import { whenFree } from '../core/take.js';
 import { clock } from '../core/clock.js';
+import { isExporting, recWindow } from '../export/recorder.js';
 
 /*
   Video background.
@@ -147,15 +148,28 @@ export function setVideoRate(r){
   if(video.src) video.playbackRate = r;
 }
 
-// Mirrors the audio's position onto the video. Modulo its own duration, since
-// a 6-second loop behind a 3-minute song has wrapped many times over.
+/* Mirrors the audio's position onto the video. Modulo its own duration, since
+   a 6-second loop behind a 3-minute song has wrapped many times over.
+   A seek cancels the one under way, and a drag along the timeline asks faster
+   than they land. So the next waits for the last, though not for good: one may
+   never land. A recording begins as soon as the audio is at its start, so that
+   seek of the video doesn't wait. */
+let again = false, since = 0;      // the audio moved on meanwhile, and when it first did
+let start = null;                  // of the recording that is about to begin
 function syncToAudio(){
+  // An export seeks what it shows. The seek that puts that back comes here.
+  if(clock.offline && state.videoBg && state.videoShown){ again = true; return; }
   if(!video.src || !isFinite(video.duration) || video.duration <= 0) return;
   // A seek before there is data gets stuck on iPhone (see audio.js), and
   // onloadeddata comes back here. A seek under way lowers readyState too.
   if(video.readyState < 2 && !video.seeking) return;
   const t = (audio.currentTime || 0) % video.duration;
-  if(Math.abs(video.currentTime - t) > 0.35){ holdFrame(); video.currentTime = t; }
+  // While it seeks, currentTime is where it is heading.
+  const off = Math.abs(video.currentTime - t) > 0.35;
+  if(!again) since = performance.now();
+  again = off && video.seeking && performance.now()-since < 3000 &&
+    !(start !== null && Math.abs(audio.currentTime-start) <= 0.01);
+  if(off && !again){ holdFrame(); video.currentTime = t; }
   if(state.videoBg && !audio.paused) video.play().catch(()=>{});
 }
 
@@ -165,5 +179,12 @@ export function initVideoBg(){
   // Seeking is where drift would otherwise show, and it's also how a recording
   // starts — so this is what makes two takes of the same range identical.
   audio.addEventListener('seeked', syncToAudio);
+  // Firefox may finish few of the audio's seeks during a drag.
+  audio.addEventListener('seeking', syncToAudio);
+  video.addEventListener('seeked', ()=>{ if(again && !clock.offline){ again = false; syncToAudio(); } });
+  document.addEventListener('vb:recording', ()=>{      // told of its end too
+    start = isExporting() ? recWindow().from : null;
+    if(video.seeking) syncToAudio();
+  });
   audio.addEventListener('emptied', ()=>video.pause());
 }

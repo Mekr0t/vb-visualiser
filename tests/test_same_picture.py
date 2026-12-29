@@ -527,6 +527,114 @@ class SamePictureTests(unittest.TestCase):
             self.assertLess(max(found['worst'], found['landed']), .6, found)
             self.assertLess(max(found['off'], found['new'], found['gone']), .6, found)
 
+    def test_a_video_is_not_sought_while_it_seeks(self):
+        """Or a drag along the timeline shows nothing new. It ends where the audio is."""
+        with scene() as page:
+            add_video(page)
+            found = page.evaluate("""async()=>{
+              const {video}=await import('./js/render/videobg.js');
+              const own=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'currentTime');
+              let started=0, over=0;
+              Object.defineProperty(video,'currentTime',{configurable:true,get:()=>own.get.call(video),
+                set:t=>{ started++; if(video.seeking) over++; own.set.call(video,t); }});
+              await T.seek(10);
+              while(video.seeking) await T.wait(20);
+              started=over=0;
+              // All in one go, so no seek of the video can land in between.
+              for(let i=1;i<=20;i++){ T.audio.currentTime=10+i*.45; T.audio.dispatchEvent(new Event('seeked')); }
+              const first=started;
+              do await T.wait(50); while(T.audio.seeking || video.seeking);
+              await T.wait(200);
+              delete video.currentTime;
+              return {first,started,over,off:Math.abs(video.currentTime-T.audio.currentTime%video.duration)};
+            }""")
+            self.assertEqual((found['first'], found['over']), (1, 0), found)
+            self.assertLessEqual(found['started'], 2, found)
+            self.assertLessEqual(found['off'], .35, found)
+
+    def test_a_seek_that_never_lands_is_given_up(self):
+        with scene() as page:
+            add_video(page)
+            found = page.evaluate("""async()=>{
+              const {video}=await import('./js/render/videobg.js'), now=performance.now.bind(performance), sets=[];
+              await T.seek(10);
+              while(video.seeking) await T.wait(20);
+              let at=0, late=0;
+              Object.defineProperties(video,{seeking:{configurable:true,get:()=>true},
+                currentTime:{configurable:true,get:()=>at,set:t=>{ at=t; sets.push(t); }}});
+              performance.now=()=>now()+late;
+              const ask=()=>T.audio.dispatchEvent(new Event('seeked'));
+              const own=Object.getOwnPropertyDescriptor(T.audio,'currentTime');
+              Object.defineProperty(T.audio,'currentTime',{configurable:true,get:()=>10.5,set(){}});
+              ask(); ask(); const waited=sets.length;
+              late=5000; ask(); ask();
+              own ? Object.defineProperty(T.audio,'currentTime',own) : delete T.audio.currentTime;
+              delete video.seeking; delete video.currentTime; delete performance.now;
+              return [waited,sets];
+            }""")
+            self.assertEqual(found, [0, [.5]])
+
+    def test_a_recording_aims_a_seeking_video_at_its_start(self):
+        """Also after the user has moved along the song while it waited."""
+        with studio() as page:
+            page.evaluate(HELD)
+            load_sample(page, 10)
+            panel(page)
+            upload(page, detail(page))
+            page.evaluate(SETUP)
+            add_video(page)
+            page.evaluate("Object.assign(T.state,{mode:'galaxy',visualiser:true})")
+            page.click('[data-tool=export]')
+            other_ways(page)
+            page.click('#recBtn')
+            page.evaluate("""async()=>{
+              const {video}=await import('./js/render/videobg.js'), start=MediaRecorder.prototype.start;
+              await T.seek(12.5);
+              while(video.seeking) await T.wait(20);
+              const own=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'currentTime');
+              const sets=[own.get.call(video)];
+              Object.defineProperties(video,{seeking:{configurable:true,get:()=>true},
+                currentTime:{configurable:true,get:()=>sets.at(-1),set:t=>{ sets.push(t); own.set.call(video,t); }}});
+              MediaRecorder.prototype.start=function(...args){
+                window.__sets=[...sets]; delete video.seeking; delete video.currentTime;
+                return start.apply(this,args);
+              };
+              __open();
+            }""")
+            page.wait_for_function(ROLLED)
+            before, *sets = page.evaluate('__sets')
+            self.assertAlmostEqual(before, .5, delta=.05)
+            self.assertEqual(sets, [0])
+            with page.expect_download():
+                page.click('#recBtn')
+
+    def test_an_export_waits_for_a_video_that_seeks(self):
+        with scene() as page:
+            add_video(page)
+            found = page.evaluate("""async()=>{
+              const {beginOffline}=await import('./js/export/offline.js');
+              const {video,videoReady}=await import('./js/render/videobg.js'), out=[];
+              T.state.videoBg=false; await T.offline('photo',20.3,30,0);
+              T.state.videoBg=true; await T.offline('video',20.3,30,0);
+              const take=await beginOffline({from:20.3,fps:30});
+              try{
+                for(const stale of [false,true]){
+                  video.currentTime=.8;
+                  const lost=!videoReady(), done=take.frame(0);
+                  // The end of the seek before, and of one of the song's.
+                  if(stale) video.dispatchEvent(new Event('seeked'));
+                  T.audio.dispatchEvent(new Event('seeked'));
+                  await done; T.keep('now');
+                  out.push({lost,seeking:video.seeking,off:Math.abs(video.currentTime-.3),differs:T.differs('now','video')});
+                }
+              }finally{ take.end(); }
+              return {apart:T.differs('photo','video'),out};
+            }""")
+            self.assertGreater(found['apart'], 5, found)
+            for each in found['out']:
+                self.assertEqual((each['lost'], each['seeking']), (True, False), found)
+                self.assertLess(max(each['off'], each['differs']), .05, found)
+
     def test_a_video_on_top_puts_the_photo_off(self):
         with scene('image', quiet=False) as page:
             page.evaluate("()=>{ T.state.visualiser=true; T.state.card=false; }")

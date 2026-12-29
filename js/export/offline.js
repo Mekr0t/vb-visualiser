@@ -122,15 +122,23 @@ async function loadFonts(){
   return {family, loaded:!missing.size, missing:[...missing]};
 }
 
+// Also while it seeks, as after a drag along the timeline: it has no frame then.
+const videoThere=()=>videoReady() || !!(state.videoBg && state.videoShown && video.seeking);
+
 function seekVideo(t){
   if(Math.abs(video.currentTime-t)<1e-4 && !video.seeking) return;
   return new Promise((resolve,reject)=>{
-    const done=()=>{ clearTimeout(timer); resolve(); };
+    const done=()=>{
+      if(video.seeking) return;      // that was the seek before this one
+      clearTimeout(timer);
+      video.removeEventListener('seeked',done);
+      resolve();
+    };
     const timer=setTimeout(()=>{
       video.removeEventListener('seeked',done);
       reject(new Error('Video background seek timed out'));
     },10000);
-    video.addEventListener('seeked',done,{once:true});
+    video.addEventListener('seeked',done);
     video.currentTime=t;
   });
 }
@@ -164,7 +172,7 @@ export async function beginOffline({from=0, fps=30, seed=1, warmup=0, signal}={}
   }catch(error){ busy=false; release?.(); throw error; }
 
   const wasRunning=stopRenderLoop();
-  const backgroundTime=videoReady()?video.currentTime:null;
+  const backgroundTime=videoThere()?video.currentTime:null;
   audio.pause();
   if(state.videoBg) video.pause();
 
@@ -187,7 +195,7 @@ export async function beginOffline({from=0, fps=30, seed=1, warmup=0, signal}={}
     async frame(i){
       clock.media=from+i/fps;
       clock.wall=(i+warmFrames)*1000/fps;
-      if(videoReady() && video.duration>0){
+      if(videoThere() && video.duration>0){
         // Where a live take would be: seeked to the in point, then playing at
         // the chosen rate. At rate 1 this is media time mod duration.
         const at=(from+(clock.media-from)*state.vidRate)%video.duration;
@@ -196,7 +204,7 @@ export async function beginOffline({from=0, fps=30, seed=1, warmup=0, signal}={}
       renderFrame(clock.wall);
     },
     end(){
-      if(backgroundTime!==null && videoReady()){ holdFrame(); video.currentTime=backgroundTime; }
+      if(backgroundTime!==null && videoThere()){ holdFrame(); video.currentTime=backgroundTime; }
       clock.offline=false;
       clock.analyser=clock.beatAnalyser=clock.random=null;
       resetRenderState();      // no virtual timestamps left behind for live

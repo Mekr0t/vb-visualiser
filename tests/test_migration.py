@@ -8,7 +8,6 @@ these tests stay as they are when a setting is added.
 import base64
 import copy
 import json
-import os
 import re
 import unittest
 import zlib
@@ -18,6 +17,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 from pipeline.run import ROOT, server
+from tests.browser import launch
 from tests.test_browser import project_action
 
 FIXTURES = ROOT / 'tests/fixtures/v1'
@@ -163,8 +163,7 @@ class App:
 @contextmanager
 def app():
     with server({'/': ROOT / 'index.html'}) as origin, sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                     executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+        browser = launch(pw)
         try:
             studio = App(origin, browser)
             yield studio

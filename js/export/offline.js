@@ -5,14 +5,15 @@
   emulated over those samples, and the caller asks for frame i. See clock.js
   for what the renderer reads while this is active.
 */
-import { LYRIC_FONTS, DEPTH_MODES } from '../core/config.js';
-import {prepareDirector} from '../audio/director.js';
+import { LYRIC_FONTS } from '../core/config.js';
+import {hold} from '../core/take.js';
 import {trackCuts,cutStyle} from '../edit/looks.js';
+import {prepareTake,orAborted} from '../edit/prepare.js';
 import { state } from '../core/state.js';
 import { audio, graph, ensureAudioGraph } from '../audio/audio.js';
 import { clock, mulberry32 } from '../core/clock.js';
 import { renderFrame, resetRenderState, startRenderLoop, stopRenderLoop } from '../render/render.js';
-import { video, videoReady } from '../render/videobg.js';
+import { video, videoReady, holdFrame } from '../render/videobg.js';
 import { lyr } from '../lyrics/lyrics.js';
 import { fft } from '../audio/fft.js';
 
@@ -121,15 +122,23 @@ async function loadFonts(){
   return {family, loaded:!missing.size, missing:[...missing]};
 }
 
+// Also while it seeks, as after a drag along the timeline: it has no frame then.
+const videoThere=()=>videoReady() || !!(state.videoBg && state.videoShown && video.seeking);
+
 function seekVideo(t){
   if(Math.abs(video.currentTime-t)<1e-4 && !video.seeking) return;
   return new Promise((resolve,reject)=>{
-    const done=()=>{ clearTimeout(timer); resolve(); };
+    const done=()=>{
+      if(video.seeking) return;      // that was the seek before this one
+      clearTimeout(timer);
+      video.removeEventListener('seeked',done);
+      resolve();
+    };
     const timer=setTimeout(()=>{
       video.removeEventListener('seeked',done);
       reject(new Error('Video background seek timed out'));
     },10000);
-    video.addEventListener('seeked',done,{once:true});
+    video.addEventListener('seeked',done);
     video.currentTime=t;
   });
 }
@@ -142,25 +151,28 @@ let busy=false;
 
    `warmup` seconds (as far as the track start allows) lead up to `from`, so
    history such as the scrolling waveform and trails is not empty there. The
-   caller draws them as frame(-warmFrames) .. frame(-1), in order. */
-export async function beginOffline({from=0, fps=30, seed=1, warmup=0}={}){
+   caller draws them as frame(-warmFrames) .. frame(-1), in order.
+
+   An aborted `signal` ends the preparations. What the frames are drawn from is
+   ready by then and stays as it is until end(), see take.js. */
+export async function beginOffline({from=0, fps=30, seed=1, warmup=0, signal}={}){
   if(busy) throw new Error('An offline render is already running');
   if(!state.hasTrack || !state.audioFile) throw new Error('Load a track first');
   if(!(warmup>=0)) throw new Error('warmup must be zero or more seconds');
   const warmFrames=Math.floor(Math.min(warmup,from)*fps+1e-6);
   busy=true;
-  let audioData, font;
+  let audioData, font, release;
   try{
     ensureAudioGraph();
-    if(state.director || DEPTH_MODES.includes(state.mode) ||
-       trackCuts(state.audioFile).some(c=>DEPTH_MODES.includes(cutStyle(c).mode)))
-      await prepareDirector(state.audioFile);
-    audioData=await decodeMono(state.audioFile);
-    font=await loadFonts();
-  }catch(error){ busy=false; throw error; }
+    await prepareTake({signal});
+    signal?.throwIfAborted();
+    release=hold('export');
+    audioData=await orAborted(decodeMono(state.audioFile),signal);
+    font=await orAborted(loadFonts(),signal);
+  }catch(error){ busy=false; release?.(); throw error; }
 
   const wasRunning=stopRenderLoop();
-  const backgroundTime=videoReady()?video.currentTime:null;
+  const backgroundTime=videoThere()?video.currentTime:null;
   audio.pause();
   if(state.videoBg) video.pause();
 
@@ -183,7 +195,7 @@ export async function beginOffline({from=0, fps=30, seed=1, warmup=0}={}){
     async frame(i){
       clock.media=from+i/fps;
       clock.wall=(i+warmFrames)*1000/fps;
-      if(videoReady() && video.duration>0){
+      if(videoThere() && video.duration>0){
         // Where a live take would be: seeked to the in point, then playing at
         // the chosen rate. At rate 1 this is media time mod duration.
         const at=(from+(clock.media-from)*state.vidRate)%video.duration;
@@ -192,11 +204,12 @@ export async function beginOffline({from=0, fps=30, seed=1, warmup=0}={}){
       renderFrame(clock.wall);
     },
     end(){
-      if(backgroundTime!==null && videoReady()) video.currentTime=backgroundTime;
+      if(backgroundTime!==null && videoThere()){ holdFrame(); video.currentTime=backgroundTime; }
       clock.offline=false;
       clock.analyser=clock.beatAnalyser=clock.random=null;
       resetRenderState();      // no virtual timestamps left behind for live
       busy=false;
+      release();
       if(wasRunning) startRenderLoop();
     }
   };

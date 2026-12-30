@@ -75,8 +75,15 @@ back to another record, races with edits and track changes, and the search list.
 
 `python -m unittest tests.test_performance` checks when the live app draws
 and when it rests, `tests.test_export` the exported file itself, and
-`tests.test_devices` phone layouts and browsers that can't encode MP4. Set
-`PIPELINE_BROWSER_CHANNEL=msedge` (or `chrome`) to use an installed browser.
+`tests.test_devices` phone layouts and browsers that can't encode MP4.
+`tests.test_same_picture` compares previews, exports and recordings.
+
+`.venv/Scripts/python -m tests` runs everything, JavaScript tests included, four
+processes at a time (`--jobs N`) at below-normal priority. Words select the tests
+whose id contains any of them: `.venv/Scripts/python -m tests photo migration`.
+A skipped test fails the run. The browser tests draw on the GPU: they use
+Playwright's full Chromium (`playwright install chromium`) in headless mode.
+`PIPELINE_BROWSER_CHANNEL=msedge` (or `chrome`) picks an installed browser instead.
 
 **GitHub Actions** (`.github/workflows/tests.yml`) runs everything for each pull
 request and each push to `main`, on Windows with Edge: exports need an H.264 and
@@ -85,6 +92,13 @@ tests by itself and spreads those that need a browser over five machines. A test
 that is skipped or missing fails the run.
 
 Not covered, deliberately: the real LRCLIB, and the DOM wiring in `main.js`.
+
+[manual-test.md](manual-test.md) is the checklist (in Slovak) a person goes through
+before a release, real phones included. It ends with what was verified automatically.
+
+`tools/measure_export.py` measures an MP4 export with the photo animation and without
+it: time, and the memory of that browser's processes. Windows only. Run it with nothing
+else running, and compare only runs made one after the other.
 
 ## Stored data
 
@@ -134,6 +148,8 @@ no valid styles to offer:
 
 A project's other choices, `extras` in `projects.js`, go into `options:{…}` of
 the entry instead, with a default in `state.js` and a check in `readEntry()`.
+An array among them, `focus` say, is replaced by a new one and never changed in
+place: `pace.js` notices a change by the reference, or a paused picture stays.
 
 The migration tests need no change for any of this. `test_undo_every_control`
 does ask for a line for every new control.
@@ -160,6 +176,7 @@ js/                   The app, plain ES modules
     format.js         The two formats: frame size and the layout of each
     clock.js          Time, randomness and analysers the frame loop reads
     pace.js           When a frame loop draws: even frame rate, rest while paused
+    take.js           Keeps late arrivals out of a running export or recording
     utils.js          Canvas + color + misc helpers
   audio/
     audio.js          <audio> element, Web Audio graph, file/tag loading
@@ -185,12 +202,17 @@ js/                   The app, plain ES modules
     transitions.js    Transitions between scenes
     videobg.js        Looping muted video background, slaved to the audio
     assets.js         Prerendered backgrounds, effective-cover-art logic
-    palette.js        Auto theme extracted from the cover art
+    palette.js        Auto and Image themes, from the cover art and the photo
+    photo.js          Crop around the photo's focus point, and room for lyrics
+    camera.js         The camera's path over the photo, and its room in a format
+    photo-cuts.js     The photo's own transitions, and when the photo is animated
   edit/
     looks.js          Styles and the timeline's cuts
     library.js        Favourites and own presets (localStorage, all projects)
     arrange.js        Smart Create planner: looks and cuts for the sections
     history.js        Undo and redo for the whole edit
+    route.js          Makes the camera's path for the loaded song
+    prepare.js        What has to be analysed before the project can be drawn
   export/
     recorder.js       Canvas + audio capture to MP4/WebM (MediaRecorder)
     mp4.js            MP4 encoding and muxing (WebCodecs)
@@ -213,14 +235,15 @@ js/                   The app, plain ES modules
     ideas.js          Smart Create dialog: three edits side by side
     watch.js          Full screen player
     safezones.js      Platform safe zones: margins and the preview overlay
+    focus.js          Focus point and text position over the background photo
     demo.js           Demo mode and the sample song
   vendor/             js-yaml 4.1.0 (MIT), loaded only to read LRCLIB word timings; mp4-muxer for MP4
 assets/               Bundled fonts with their licences, and the link preview image
 demo/                 The placeholder track and sample lyrics
 pipeline/             Optional Python pipeline
-tools/                make_og.py, make_track.py and make_fixture.py, run from the repo root
+tools/                make_og.py, make_track.py, make_fixture.py and measure_export.py, run from the repo root
 tests/                Browser suite (test.html), Python and Node tests, stored-data fixtures
-docs/                 The user guide and development notes
+docs/                 The user guide, development notes and the manual test
 ```
 
 Module dependency rule of thumb: everything may import `config`, `state`,
@@ -243,6 +266,53 @@ format; `W`, `H` and `G` are those of the frame being drawn. A preview draws in
 another with `renderView(…,{format})`, and `withFormat(name,work)` in `render.js`
 lends the stage one for the length of an export without touching the project.
 Whatever is derived from the frame's size and kept has to be kept per format.
+
+The camera over the background photo (`camera.js`) is one path per song, stored
+with the project: a pose depends on the track time alone, so seeking, previews
+and exports agree. Nothing about it may change at a cut, which is why the share
+of its accent that Beat zoom takes over eases between scenes (`beatShare()`).
+Each format turns the path into its own geometry and moves less where there is
+too little room, rather than clamping, and keeps some of the room it gains for
+screen shake. Movement off draws the prerendered canvas as before.
+
+`photoMode` (off, image, both) says whether the photo is animated. It counts only
+while a photo shows, `photoDirected()`: not without one, and not under a video that has
+a frame, `state.videoShown`; `photoOnly()` is Animate Image, which is
+enforced where frames are drawn, so styles and scenes keep their own `visualiser`.
+A cut's `photo` is its photo transition, Auto if absent. `photoNow()` in
+`render.js` gives what is under way at a moment, for the stage and every live view
+alike. What Auto means comes from the stored path (`parts`, how strong each
+section is; older paths go by how close the camera is) and the crop, never from an
+analysis in memory. That is why the path is also made with movement off, see
+`wantsRoute()`. An effect adds nothing at either end of its window and has no
+speed there. The pulse borrows from the room at the full amount, see `pulseRoom()`.
+
+`route.js` makes the path once and a stored one is used as it is. Two paths are
+made again: one of this session made before the song had lyrics, when they
+arrive, and an even one (`even:true`, the song couldn't be analysed), when
+movement is switched on by hand. Neither happens during a recording or an export.
+
+`prepare.js` alone decides what a picture goes by. `needs()` counts only what is
+drawn, and `prepareTake()` waits for it before the first frame of an MP4, each of
+several files, a recording and the pipeline's previews. A new effect that reads an
+analysis belongs in `needs()`. When the song can't be analysed the wait ends all
+the same: the photo has the even path, stored, and without a plan
+`currentShot()` and `depthMotion()` give nothing, in previews and exports alike.
+`shortfall()` says so to the user. From the first frame on `hold()` in `take.js`
+keeps the inputs as they are. Code that changes the project after an `await` goes
+through `whenFree()` or `free()`.
+
+Random elements that move the photo, screen shake that is, go by the track time
+(`jolt()`). How strong a shake, Beat zoom or a flash is still comes from the beat
+detector, frame by frame; an excerpt draws a second before its start for that.
+The blurred copies for a focus pull are made in idle slices once an animated photo
+is drawn. `withFormat()` lets go of what was made for the lent format alone.
+
+A take reads every frame of the stage back, so browsers draw it in memory, and there
+a canvas used as a source is copied each time it is drawn. That made exports of an
+animated photo three quarters slower. From the first frame of a take on, the photo's
+layers are therefore bitmaps, see `inMemory()` in `assets.js`, and what the photo hides
+isn't drawn. A new layer drawn in every frame should go the same way.
 
 Two arrays, deliberately: `lyr.lines` is authoring order (what you read,
 possibly with untimed rows mid-sync) and `lyr.timed` is the sorted, timed-only

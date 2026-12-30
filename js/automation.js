@@ -1,8 +1,8 @@
 // Loaded only by the loopback pipeline server, in place of main.js.
 import {planarFrame} from './export/video-frame.js';
 import { state } from './core/state.js';
-import { THEMES, DEPTH_MODES } from './core/config.js';
-import {prepareDirector} from './audio/director.js';
+import { THEMES } from './core/config.js';
+import {prepareTake,leadIn} from './edit/prepare.js';
 import { audio, loadFile } from './audio/audio.js';
 import { applySettings, validateSettings, currentPrefs, directorSchema } from './core/prefs.js';
 import { refreshArt } from './render/assets.js';
@@ -184,11 +184,11 @@ window.pipeline={
       cover:coverData};
   },
   settings,
-  async preview(time,warmup=state.mode==='wave'?9:1.5){
+  async preview(time,warmup=Math.max(1.5,leadIn())){
     if(!Number.isFinite(time) || time<0 || time>=audio.duration ||
        !Number.isFinite(warmup) || warmup<0) throw new Error('Invalid preview time or warmup');
     audio.pause();
-    if(DEPTH_MODES.includes(state.mode)) await prepareDirector(state.audioFile);
+    await prepareTake();
     await seek(Math.max(0,time-warmup));
     // Neither trails nor particles from another candidate belong to this still.
     resetRenderState();
@@ -207,7 +207,8 @@ window.pipeline={
     return audio.currentTime;
   },
   async record({from=0,to=audio.duration,fps=30}){
-    if(DEPTH_MODES.includes(state.mode)) await prepareDirector(state.audioFile);
+    // Here rather than in startRecording(): the wait for the file begins after this.
+    await prepareTake();
     state.recRange=true; state.recFrom=from; state.recTo=to;
     startRecording(fps);
   },

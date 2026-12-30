@@ -1,10 +1,10 @@
 """Focused phase 2/3 browser checks, using existing local demo material."""
-import os
 import unittest
 
 from playwright.sync_api import sync_playwright
 
 from pipeline.run import ROOT, load_track, server
+from tests.browser import launch
 
 
 class PreviewBrowserTests(unittest.TestCase):
@@ -12,8 +12,7 @@ class PreviewBrowserTests(unittest.TestCase):
         inputs = {'/input/song.wav': ROOT / 'demo/track.wav',
                   '/input/lyrics.lrc': ROOT / 'demo/track.lrc'}
         with server(inputs) as origin, sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                         args=['--autoplay-policy=no-user-gesture-required'])
+            browser = launch(pw, args=['--autoplay-policy=no-user-gesture-required'])
             try:
                 page = browser.new_page()
                 errors = []
@@ -41,6 +40,13 @@ class PreviewBrowserTests(unittest.TestCase):
                     actual = page.evaluate('t => pipeline.preview(t,0.2)', target)
                     self.assertLess(abs(actual-target), 0.2)
                     self.assertTrue(page.evaluate("async()=> (await import('./js/audio/audio.js')).audio.paused"))
+                # Nothing but the preview itself has the song analysed here.
+                planned = "async()=>{const {planFor}=await import('./js/audio/director.js'); " \
+                    "return !!planFor((await import('./js/core/state.js')).state.audioFile)}"
+                self.assertFalse(page.evaluate(planned))
+                page.evaluate("pipeline.settings({director:true},{replace:true})")
+                page.evaluate('pipeline.preview(.4,.2)')
+                self.assertTrue(page.evaluate(planned), 'the camera of the Director is in the picture')
                 self.assertTrue(page.evaluate('''async () => {
                     try{ await pipeline.preview(Infinity); return false; }catch(_){ return true; }
                 }'''))

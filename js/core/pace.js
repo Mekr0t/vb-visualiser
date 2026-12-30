@@ -62,16 +62,17 @@ export function moving(){ restless=true; }
 document.fonts.addEventListener('loadingdone',redraw);
 
 function inputs(){
-  const {custom,auto}=THEMES;
+  const {custom,auto,image}=THEMES;
   return [asked, ...Object.values(state), state.customAccents.join(),
     custom.bg,custom.accents.join(), auto.bg,auto.accents.join(),
+    image.bg,image.accents.join(),
     audio.currentTime,audio.duration,audio.paused,audio.seeking,audio.readyState,
     // Every edit of the lines makes a new `timed`.
     lyr.timed,lyr.loaded,lyr.plain,lyr.offsetMs,
     planFor(state.audioFile),
     video.currentTime,video.readyState,video.seeking,video.videoWidth,
     sequence.file,sequence.cuts,
-    ...sequence.cuts.flatMap(c=>[c,c.time,c.name,c.transition,c.style])];
+    ...sequence.cuts.flatMap(c=>[c,c.time,c.name,c.transition,c.photo,c.style])];
 }
 
 const inMotion=()=>!state.hasTrack || !audio.paused || restless ||

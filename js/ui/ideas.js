@@ -7,7 +7,7 @@ import {audio,ensureAudioGraph,graph,setStatus} from '../audio/audio.js';
 import {state} from '../core/state.js';
 import {THEMES,reduceMotion} from '../core/config.js';
 import {clock} from '../core/clock.js';
-import {isRecording} from '../export/recorder.js';
+import {isExporting} from '../export/recorder.js';
 import {startRenderLoop,stopRenderLoop} from '../render/render.js';
 import {renderDraft,tickLive} from '../render/preview.js';
 import {fontsFor,stopPreview} from './hover.js';
@@ -17,6 +17,9 @@ import {prepareDirector} from '../audio/director.js';
 import {prepareStructure} from '../audio/structure.js';
 import {propose} from '../edit/arrange.js';
 import {songLines} from './sections.js';
+import {photoBrief} from './focus.js';
+import {photoDirected} from '../render/photo-cuts.js';
+import {prepareTake} from '../edit/prepare.js';
 import {fitCanvas} from '../core/format.js';
 
 // How often a look repeats shows in the scene strip.
@@ -50,17 +53,20 @@ export function initIdeas({ready,apply}){
     return {canvas,name,tagline,strip,use};
   });
 
-  const refused=()=>isRecording() || clock.offline || $('exportDialog').open;
-  const director=()=>!reduceMotion && !state.safe;
+  const refused=()=>isExporting() || clock.offline;
+  // The photo has a camera of its own: a second one on top would be too much.
+  const director=()=>!reduceMotion && !state.safe && !photoDirected();
   const fonts=list=>Promise.all(list.flatMap(p=>[p.base,...p.cuts]).map(s=>fontsFor(s.style)));
   const make=data=>propose({plan:{...data.plan,duration:audio.duration},
-    structure:data.structure,lines:data.lines,round});
+    structure:data.structure,lines:data.lines,round,photo:photoBrief()});
 
   // Analyses the track and proposes from the lyrics loaded by then. Null when
   // another track took over.
   async function build(file){
     const plan=await prepareDirector(file);
     await prepareStructure(file);
+    // The camera's path as well, or the pictures would stand still at first.
+    await prepareTake();
     for(;;){
       const seen=version, lines=songLines();
       const structure=await prepareStructure(file,lines);

@@ -1,6 +1,8 @@
 import {validateSettings,KEYS} from '../core/prefs.js';
 import {readCuts} from '../edit/looks.js';
 import {migrateEntry} from '../core/schema.js';
+import {PLACES} from '../core/format.js';
+import {validPath} from '../render/camera.js';
 
 // 4-byte signature, little-endian manifest length and CRC32, UTF-8 JSON,
 // then the original media bytes in manifest order. No base64 or full video buffers.
@@ -47,6 +49,16 @@ export function readEntry(raw,ids){
       o[p+'Zoom']>=100 && o[p+'Zoom']<=400 &&
       ['X','Y'].every(k=>finite(o[p+k]) && Math.abs(o[p+k])<=100),'the framing of a picture');
   }
+  need(Array.isArray(o.focus) && [0,2].includes(o.focus.length) &&
+    o.focus.every(v=>finite(v) && v>=0 && v<=1) &&
+    finite(o.focusSize) && o.focusSize>=5 && o.focusSize<=50 &&
+    [o.textVertical,o.textWide].every(v=>PLACES.includes(v)) &&
+    [o.shadeVertical,o.shadeWide].every(v=>typeof v==='boolean') &&
+    Array.isArray(o.imagePalette) && [0,4].includes(o.imagePalette.length) &&
+    o.imagePalette.every(v=>text(v) && /^#[0-9a-f]{6}$/i.test(v)),'the composition of its photo');
+  need(typeof o.photoMove==='boolean' && finite(o.photoAmount) && o.photoAmount>=0 && o.photoAmount<=100 &&
+    (o.photoPath===null || validPath(o.photoPath)),'its camera movement');
+  need(['off','image','both'].includes(o.photoMode),'its photo animation');
   need(text(l?.source) && finite(l.offsetMs) && typeof l.edited==='boolean' &&
     typeof l.plain==='boolean' && Array.isArray(l.lines) &&
     l.lines.every(line=>timed(line) && (line.words==null ||

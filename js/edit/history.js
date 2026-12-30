@@ -32,7 +32,9 @@ const APP=['openSections','panelW','recFps','studio','safe','safeZone',
   'multiExport','exportVertical','exportWide'];
 const KEYS=[...Object.keys(currentPrefs()).filter(key=>!APP.includes(key)),
   'title','artist','customBg','useCustomArt','videoBg','vidRate',
-  ...['bg','cover','vid'].flatMap(p=>['Fit','Zoom','X','Y'].map(k=>p+k))];
+  ...['bg','cover','vid'].flatMap(p=>['Fit','Zoom','X','Y'].map(k=>p+k)),
+  'focus','focusSize','textVertical','textWide','shadeVertical','shadeWide','imagePalette',
+  'photoMode','photoMove','photoAmount'];
 
 const NAMES={
   format:'Format',
@@ -45,7 +47,11 @@ const NAMES={
   lyrThemeColor:'Match theme accent',lyrCaps:'All caps',lyrAnim:'Lyric animation',
   customAccents:'Custom colours',customBgColor:'Custom colours',estimateMode:'Word timing method',
   director:'Director',title:'Title',artist:'Artist',customBg:'Custom background',
-  useCustomArt:'Custom cover',videoBg:'Video background',vidRate:'Video speed',offsetMs:'Sync offset'
+  useCustomArt:'Custom cover',videoBg:'Video background',vidRate:'Video speed',offsetMs:'Sync offset',
+  focus:'Focus point',focusSize:'Protected area',textVertical:'Text position',textWide:'Text position',
+  shadeVertical:'Shade behind text',shadeWide:'Shade behind text',
+  imagePalette:'Background image',     // only ever changes along with the photo
+  photoMode:'Photo animation',photoMove:'Camera movement',photoAmount:'Movement amount'
 };
 for(const [p,what] of [['bg','Background'],['cover','Cover'],['vid','Video']])
   for(const [k,label] of [['Fit','fit'],['Zoom','zoom'],['X','position'],['Y','position']])
@@ -248,13 +254,15 @@ function observe(e){
     // A lettering control changes the base and the cuts, one of which may
     // already have the value it is passing: its drag is still one step.
     const look=LYRIC_KEYS.find(key=>lyricControl(key)===e.target.id);
-    const id=(typed?'key':'')+(look??keys);
+    // A new focus point may also reset the position sliders, on any move of a drag.
+    const focus=keys.includes('focus') && 'focus';
+    const id=(typed?'key':'')+(look||focus||keys);
     if(burst?.id===id && burst.target===(typed?null:e.target)){
       for(const key of keys) if(!(key in burst.step.before)) burst.step.before[key]=seen[key];
       Object.assign(burst.step.after,pick(now,keys));
     }else{
       close();
-      const step={name:NAMES[look??keys[0]]??'Edit',before:pick(seen,keys),after:pick(now,keys),status:[status(),status()]};
+      const step={name:NAMES[look||focus||keys[0]]??'Edit',before:pick(seen,keys),after:pick(now,keys),status:[status(),status()]};
       push(step);
       burst={step,id,target:typed?null:e.target,timer:0};
     }
@@ -263,8 +271,8 @@ function observe(e){
   }else if(!burst || typed || burst.target!==e.target) return;
   if(typed) linger(REPEAT);
   else if(e.type==='input'){
-    // A held slider may rest as long as it likes.
-    if(held && e.target.type==='range') clearTimeout(burst.timer);
+    // A held slider may rest as long as it likes, and so may the focus pad.
+    if(held && (e.target.type==='range' || e.target.tagName==='CANVAS')) clearTimeout(burst.timer);
     else linger(PAUSE);
   }
   // Arrow keys change a slider or a list one notch at a time.

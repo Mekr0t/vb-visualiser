@@ -2,6 +2,7 @@ import { state } from '../core/state.js';
 import { $, fmtTime, clamp } from '../core/utils.js';
 import { audio } from '../audio/audio.js';
 import { mediaTime, wallMs } from '../core/clock.js';
+import { free, whenFree } from '../core/take.js';
 import { parseLyricsfile, wordStarts, buildLines, gate, noveltyFor, sameSong, tidy, breathe,
   MIN_WORDS, DURATION_TOLERANCE } from './wordsync.js';
 
@@ -787,6 +788,7 @@ export async function fetchFromLRCLIB(){
     if(audio.duration>0) u.searchParams.set('duration',Math.round(audio.duration));
     const r=await fetch(u);
     const rec=r.ok?await r.json():null;
+    await free();                     // not into the middle of a take
     if(mine!==revision) return;       // another track or a manual choice since
     if(rec){ await applyRecord(rec,true); return; }
     if(r.status===404){ await searchFallback(title,artist,mine); return; }
@@ -812,6 +814,7 @@ async function searchFallback(title,artist,mine){
       r=await fetch(u2);
       arr=r.ok?await r.json():[];
     }
+    await free();
     if(mine!==revision) return;
     openLyricsModal(query);
     if(!arr.length){
@@ -866,6 +869,7 @@ export async function applyRecord(rec, auto=false){
     try{
       const r=await fetch('https://lrclib.net/api/get/'+rec.id);
       const full=r.ok?await r.json():null;
+      await free({asked:!auto});
       if(mine!==revision) return;
       if(full && (full.syncedLyrics||full.plainLyrics)) return applyRecord(full,auto);
     }catch(_){/* fall through */}
@@ -883,6 +887,7 @@ export async function applyRecord(rec, auto=false){
   const checking=`${base} — checking word timings…`;
   lyrStatus(checking,warn);
   const found=await findWords(rec, auto, ()=>mine!==revision);
+  await free({asked:!auto});
   if(mine!==revision){
     // An edit keeps its lines; just don't leave "checking…" behind.
     if($('lyrStatus').textContent===checking) lyrStatus(base,warn);
@@ -1130,7 +1135,7 @@ export function ingestLyricsText(text, source){
 export function ingestLrcFile(file){
   if(!file) return;
   const reader=new FileReader();
-  reader.onload=()=>userEdit('Load lyrics',()=>ingestLyricsText(String(reader.result),'.lrc file'));
+  reader.onload=()=>whenFree(()=>userEdit('Load lyrics',()=>ingestLyricsText(String(reader.result),'.lrc file')),{asked:true});
   reader.onerror=()=>lyrStatus('Could not read file',true);
   reader.readAsText(file);
 }

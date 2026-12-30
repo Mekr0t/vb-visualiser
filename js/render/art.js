@@ -82,6 +82,32 @@ function press(c,t,bass,air,ink){
   c.restore();
 }
 
+// The helix's letters as small pictures: rasterised anew under a changing skew,
+// 108 of them took most of a frame. `s` is picture pixels per unit of the font.
+const sprites=new Map(); let spritePixels=0;
+function dropSprites(){ sprites.clear(); spritePixels=0; }
+document.fonts.addEventListener('loadingdone',dropSprites);
+// Null while the glyph's web font is still on its way: nothing drawn then is kept.
+function sprite(font,glyph,color,s){
+  const key=s+'|'+color+'|'+glyph;
+  let made=sprites.get(key);
+  if(made) return made;
+  if(!document.fonts.check(font,glyph)){ document.fonts.load(font,glyph).catch(()=>{}); return null; }
+  const canvas=document.createElement('canvas'), x=canvas.getContext('2d',{willReadFrequently:true});
+  const style=()=>{ x.font=font; x.textAlign='center'; x.textBaseline='middle'; x.fillStyle=color; };
+  style();
+  const m=x.measureText(glyph), narrow=Math.min(1,62/m.width||1);      // as fillText's max width does
+  const reach=v=>Math.ceil(Math.max(0,v)*s)+2;
+  const left=reach(m.actualBoundingBoxLeft*narrow), top=reach(m.actualBoundingBoxAscent);
+  canvas.width=left+reach(m.actualBoundingBoxRight*narrow);
+  canvas.height=top+reach(m.actualBoundingBoxDescent);
+  style(); x.setTransform(s,0,0,s,left,top);                            // resizing reset it
+  x.fillText(glyph,0,0,62);
+  if((spritePixels+=canvas.width*canvas.height)>12e6){ dropSprites(); spritePixels=canvas.width*canvas.height; }
+  sprites.set(key,made={canvas,x:-left/s,y:-top/s,w:canvas.width/s,h:canvas.height/s});
+  return made;
+}
+
 // Project a cylindrical ribbon in depth order. The back faces show through
 // the gaps in the helix, with the lettering reversed on their inside.
 function helix(c,t,bass,air,colors,text){
@@ -95,15 +121,27 @@ function helix(c,t,bass,air,colors,text){
     const k=1280/(1430-z);
     items.push({i,u,a,z,k,x:r*Math.sin(a)*k,y:(u*925+z*.18)*k});
   }
+  const font='700 91px '+LYRIC_FONTS.grotesk.stack;
+  // Enough for the nearest letters at this canvas's scale, in steps, so that a
+  // slight zoom reuses what there is.
+  const m=c.getTransform(), s=2**(Math.ceil(4*Math.log2(1.35*Math.hypot(m.a,m.b)))/4);
   c.rotate(-.23+.065*Math.sin(t*.62));
-  c.font='700 91px '+LYRIC_FONTS.grotesk.stack;
+  c.font=font;
   c.textAlign='center'; c.textBaseline='middle';
   for(const {i,a,z,k,x,y} of items.sort((a,b)=>a.z-b.z)){
     c.save(); c.translate(x,y);
     c.transform(k*Math.cos(a),k*(.21-.18*Math.sin(a)),0,k,0,0);
-    c.fillStyle=z>0?mixHex(colors[0],'#ffffff',.65*k):withAlpha(colors[1],.46);
-    if(glyphs.length) c.fillText(glyphs[i%glyphs.length],0,0,62);
-    else c.fillRect(-19,-38,38,76+air*26*Math.sin(i+t));
+    // Whiter the nearer, in steps too small to see, so that pictures can be shared.
+    c.fillStyle=z>0?mixHex(colors[0],'#ffffff',Math.round(.65*k*32)/32):withAlpha(colors[1],.46);
+    if(glyphs.length){
+      const glyph=glyphs[i%glyphs.length], p=sprite(font,glyph,c.fillStyle,s);
+      // A letter seen nearly edge-on is squeezed into slivers, which need the
+      // smaller copies of the picture; those would soften the ones seen from the front.
+      c.imageSmoothingEnabled=true;
+      c.imageSmoothingQuality=Math.abs(Math.cos(a))<.4?'medium':'low';
+      if(p) c.drawImage(p.canvas,p.x,p.y,p.w,p.h);
+      else c.fillText(glyph,0,0,62);
+    }else c.fillRect(-19,-38,38,76+air*26*Math.sin(i+t));
     c.restore();
   }
 }

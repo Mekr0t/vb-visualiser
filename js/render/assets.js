@@ -1,12 +1,13 @@
-import { W, H, OW as BW, OH as BH, OVERSCAN } from '../core/format.js';
+import { G, W, H, OW as BW, OH as BH, OVERSCAN, placeKey } from '../core/format.js';
 import { state } from '../core/state.js';
-import { drawImageFramed } from '../core/utils.js';
+import { drawImageFramed, idle } from '../core/utils.js';
 import { applyAutoPalette } from './palette.js';
+import { photoFrame, placed } from './photo.js';
+import { MOST, GUESS } from './camera.js';
+import { blurring } from './photo-cuts.js';
 
-// The two uploaded layers as the renderer wants them: slider units turned
+// The cover and the video as the renderer wants them: slider units turned
 // into the -1..1 / multiplier form drawImageFramed takes.
-export const bgFrame    = ()=>({fit:state.bgFit,    zoom:state.bgZoom/100,
-                                ox:state.bgX/100,   oy:state.bgY/100});
 export const coverFrame = ()=>({fit:state.coverFit, zoom:state.coverZoom/100,
                                 ox:state.coverX/100,oy:state.coverY/100});
 export const vidFrame    = ()=>({fit:state.vidFit,   zoom:state.vidZoom/100,
@@ -48,6 +49,18 @@ export function fitted(bg){
   if(bg.width===BW && bg.height===BH) return bg;
   if(!copies.has(bg)) copies.set(bg,remake.get(bg)());
   return copies.get(bg);
+}
+/* For a stage about to show the format `name` for the length of an export: call
+   the result afterwards, and what was made for that format alone is let go of. */
+export function lendLayers(name){
+  const undo = [state.customBgCanvas,state.artBgCanvas].filter(Boolean).map(bg=>{
+    const copy = copies.has(bg), made = movers.get(bg)?.made, had = made && name in made;
+    return ()=>{
+      if(!copy) copies.delete(bg);
+      if(made && !had){ made[name]?.close(); delete made[name]; }
+    };
+  });
+  return ()=>undo.forEach(run=>run());
 }
 
 // Fades the lower part of a prerendered background so the song card has
@@ -143,8 +156,106 @@ function blurredUnderlay(b, img, frame){
 // card. Same live-dimming rule as buildArtBg.
 export function buildCustomBg(img){
   state.customBgImage = img;      // kept so the framing sliders can re-render
-  const frame = bgFrame();
-  state.customBgCanvas = prerender(()=>customBackground(img,frame));
+  // As composed now. The crop itself waits for the format it is drawn in.
+  const settings = {fit:state.bgFit, zoom:state.bgZoom, x:state.bgX, y:state.bgY,
+    focus:state.focus, focusSize:state.focusSize};
+  const places = {vertical:state[placeKey('vertical')], wide:state[placeKey('wide')]};
+  const size = {width:img.naturalWidth||img.width, height:img.naturalHeight||img.height};
+  const compose = ()=>photoFrame(size,settings,G,places[G.name]);
+  state.customBgCanvas = prerender(()=>customBackground(img, compose()));
+  movers.set(state.customBgCanvas, {made:{}, make:()=>
+    movingLayers(img, size, compose(), settings, places[G.name]!=='default')});
+}
+
+/* What a moving camera draws instead of the finished canvas, for the format of
+   the moment: the blurred fill, a copy of as much of the photo as the camera can
+   ever bring into view, taken from the original so that nothing is enlarged
+   twice, and what cameraRoom() takes. Made when first drawn and gone with the
+   background it belongs to. So are the blurred copies a focus pull needs. */
+const movers = new WeakMap();
+export function cameraLayers(bg){
+  const mover = movers.get(bg);
+  return mover.made[G.name] ??= mover.make();
+}
+function canvas(width, height){
+  const c = document.createElement('canvas');
+  c.width = width; c.height = height;
+  return c;
+}
+// Out of focus, in frame px. Small, as there is no detail in them.
+const SOFT = [{sigma:6, short:360}, {sigma:20, short:180}];
+// In steps of a few ms each, as together they would hold up a frame or more.
+function* softCopy(copy, w, h, {sigma, short}){
+  const k = short/Math.min(W,H);
+  const soft = canvas(Math.max(1,Math.round(w*k)), Math.max(1,Math.round(h*k)));
+  const c = soft.getContext('2d',{willReadFrequently:true});
+  c.imageSmoothingQuality = 'high';
+  c.drawImage(copy, 0, 0, soft.width, soft.height);
+  const pixels = c.getImageData(0, 0, soft.width, soft.height);
+  yield* blurring(pixels.data, soft.width, soft.height, sigma*k);
+  c.putImageData(pixels, 0, 0);
+  return soft;
+}
+/* The blurred copies of `copy`. warm() makes them when the page has time to spare,
+   for a focus pull still to come; soft() finishes whatever is left of that. */
+function softCopies(copy, w, h){
+  let soft, warming;
+  const work = (function*(){
+    const all = [];
+    for(const kind of SOFT) all.push(yield* softCopy(copy, w, h, kind));
+    return all;
+  })();
+  const step = ()=>{ const {done,value} = work.next(); if(done) soft = value; };
+  const slice = ()=>{ if(!soft) step(); if(!soft) idle(slice); };
+  return {
+    soft(){ while(!soft) step(); return soft; },
+    warm(){ if(!warming){ warming = true; idle(slice); } }
+  };
+}
+/* A finished layer for a take, and whether no pixel of it lets anything through. A
+   take reads every frame of the stage back, which makes browsers draw that in memory.
+   There a canvas is copied, or fetched from the graphics card, each time it is drawn,
+   as it might have changed. A bitmap can't. */
+function inMemory(layer){
+  const {width,height} = layer, off = globalThis.OffscreenCanvas && new OffscreenCanvas(width,height);
+  const copy = off || canvas(width,height), c = copy.getContext('2d',{willReadFrequently:true});
+  c.drawImage(layer,0,0);
+  const {data} = c.getImageData(0,0,width,height);
+  let opaque = true;
+  for(let i=3;i<data.length && opaque;i+=4) opaque = data[i]===255;
+  return {copy:off?off.transferToImageBitmap():copy, opaque};
+}
+function movingLayers(img, size, frame, {focus, focusSize}, block){
+  const fill = canvas(BW, BH);
+  blurredUnderlay(fill.getContext('2d'), img, frame);
+
+  const {dw,dh,dx,dy} = placed(size, frame, G);
+  const scale = dw/size.width, contain = frame.fit==='contain';
+  // Pushing in only narrows what is seen; a photo shrunk to fit shows more.
+  const reach = contain ? MOST : 1;
+  const span = (from, length, side)=>{
+    const half = (side/2+OVERSCAN)*reach, lo = Math.max(from, side/2-half);
+    return [lo, Math.min(from+length, side/2+half)-lo];
+  };
+  const [x,w] = span(dx,dw,W), [y,h] = span(dy,dh,H);
+  const k = Math.min(1, scale*(contain ? 1 : MOST));     // copy px per photo px
+  const copy = canvas(Math.ceil(w/scale*k), Math.ceil(h/scale*k));
+  const c = copy.getContext('2d');
+  c.imageSmoothingQuality = 'high';
+  c.drawImage(img, (x-dx)/scale, (y-dy)/scale, w/scale, h/scale, 0, 0, copy.width, copy.height);
+
+  const point = focus?.length ? [dx+focus[0]*dw, dy+focus[1]*dh] : null;
+  return {fill, copy, part:{x,y,w,h}, ...softCopies(copy,w,h),
+    // For a take, on its first frame. `solid` then says that nothing shows through the photo.
+    readied:false, solid:false, ready(){
+      if(this.readied) return;
+      this.readied = true;
+      this.fill = inMemory(this.fill).copy;
+      ({copy:this.copy,opaque:this.solid} = inMemory(this.copy));
+    },
+    // The bitmaps would otherwise wait for the garbage collector. Not to be drawn again.
+    close(){ for(const layer of [this.fill,this.copy]) layer.close?.(); }, room:{W, H, rect:{x:dx,y:dy,w:dw,h:dh}, scale, fit:frame.fit,
+    focus:point, radius:point ? focusSize/100*Math.min(dw,dh) : GUESS*Math.min(W,H), block}};
 }
 function customBackground(img, frame){
   const c = document.createElement('canvas');

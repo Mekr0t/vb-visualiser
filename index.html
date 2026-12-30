@@ -138,6 +138,8 @@
         <label for="transition">Transition</label>
         <select id="transition" autocomplete="off"></select>
         <button id="snapHit" class="mini-btn" title="Move this cut to the nearest strong hit within 0.6 seconds">Snap to hit</button>
+        <label for="photoTransition" hidden>Photo transition</label>
+        <select id="photoTransition" autocomplete="off"></select>
       </div>
       <div id="styleHeading">
         <div>
@@ -256,6 +258,7 @@
       <label class="toggle">Show visualiser
         <input type="checkbox" id="tVisualiser" checked autocomplete="off"><span class="sw2"></span>
       </label>
+      <div class="hint" id="visualHint" role="status"></div>
       <div class="seg" id="modeSeg" role="group" aria-label="Visual mode">
         <button data-mode="bars" class="on">Bars</button>
         <button data-mode="orbit">Orbit</button>
@@ -407,6 +410,56 @@
           <input type="range" id="bgY" min="-100" max="100" value="0" aria-label="Background vertical position" autocomplete="off">
         </div>
         <button class="mini-btn" id="bgFrameReset">Reset framing</button>
+      </div>
+      <div class="framing" id="photoCtl" hidden>
+        <div class="slider-row">
+          <div class="lbl"><span>Photo animation</span></div>
+          <div class="seg fit-seg mode-seg" id="photoSeg" role="group" aria-label="Photo animation">
+            <button data-photo="off">Off</button>
+            <button data-photo="image">Animate Image</button>
+            <button data-photo="both">Image + Visualizer</button>
+          </div>
+          <div class="hint" id="photoModeHint" role="status"></div>
+        </div>
+        <label class="toggle">Lyrics
+          <input type="checkbox" id="tPhotoLyrics" checked autocomplete="off"><span class="sw2"></span>
+        </label>
+        <div class="slider-row">
+          <div class="lbl"><span>Focus point</span></div>
+          <div class="focus-pad"><canvas id="focusPad" tabindex="0" role="application" aria-label="Focus point on the photo" aria-describedby="focusHelp focusStatus"></canvas></div>
+          <div class="hint" id="focusHelp">Click, tap or drag on what should stay clear. Arrow keys move it, Shift for bigger steps, Delete removes it.</div>
+          <div class="sr-only" id="focusStatus" role="status" aria-live="polite"></div>
+        </div>
+        <div class="slider-row">
+          <div class="lbl"><span>Protected area</span><span id="focusSizeVal">20%</span></div>
+          <input type="range" id="focusSize" min="5" max="50" value="20" aria-label="Protected area" autocomplete="off">
+        </div>
+        <button class="mini-btn" id="focusClear">Clear point</button>
+        <div class="slider-row">
+          <div class="lbl"><span>Text position</span><span id="textFormat">9:16</span></div>
+          <div class="seg fit-seg place-seg" id="textSeg" role="group" aria-label="Text position">
+            <button data-place="default">Standard</button>
+            <button data-place="bottom">Lower</button>
+            <button data-place="center">Centre</button>
+            <button data-place="top">Upper</button>
+            <button data-place="left">Left</button>
+            <button data-place="right">Right</button>
+          </div>
+        </div>
+        <label class="toggle">Shade behind text
+          <input type="checkbox" id="tShade" autocomplete="off"><span class="sw2"></span>
+        </label>
+        <label class="toggle">Camera movement
+          <input type="checkbox" id="tMove" autocomplete="off"><span class="sw2"></span>
+        </label>
+        <div class="slider-row">
+          <div class="lbl"><span>Movement amount</span><span id="photoAmountVal">50%</span></div>
+          <input type="range" id="photoAmount" min="0" max="100" value="50" aria-label="Movement amount" autocomplete="off" disabled>
+        </div>
+        <button class="mini-btn" id="suggestBtn">Suggest from photo</button>
+        <div class="hint" id="photoHint" role="status"></div>
+        <button class="mini-btn" id="showPhoto" hidden>Show the photo instead</button>
+        <button class="mini-btn" id="usePhrase" hidden>Use Phrase focus</button>
       </div>
       <label class="toggle">Video background
         <input type="checkbox" id="tVideoBg" autocomplete="off"><span class="sw2"></span>
@@ -646,6 +699,7 @@
             <select id="nextLook" aria-label="Style for new cut"></select>
             <button id="addCut" title="Start a new scene at the playhead">+ Cut</button>
             <button id="removeCut" title="Remove current cut" aria-label="Remove current cut">− Cut</button>
+            <button id="clearCuts" title="Remove all scenes" aria-label="Remove all scenes" disabled>Remove all</button>
             <button id="zoomOut" aria-label="Zoom out">−</button>
             <button id="zoomIn" aria-label="Zoom in">+</button>
           </div>

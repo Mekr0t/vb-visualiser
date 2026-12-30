@@ -10,7 +10,7 @@ import {library,getStyle} from '../edit/library.js';
 import {renderScene,renderLive,tickLive} from '../render/preview.js';
 import {startRenderLoop,stopRenderLoop} from '../render/render.js';
 import {reduceMotion} from '../core/config.js';
-import {isRecording} from '../export/recorder.js';
+import {isExporting} from '../export/recorder.js';
 import {clock} from '../core/clock.js';
 import {fontsFor,stopPreview} from './hover.js';
 import {createGate} from '../core/pace.js';
@@ -75,7 +75,7 @@ export function initCompare({current,scene,apply}){
   }
 
   function open(){
-    if(isRecording() || clock.offline) return setStatus('Finish recording before comparing styles.',true);
+    if(isExporting() || clock.offline) return setStatus('Finish recording before comparing styles.',true);
     stopPreview();
     frozen=current();
     // Something other than what A shows: a favourite, or else another built-in.

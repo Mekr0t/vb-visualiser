@@ -105,6 +105,8 @@
 #cutSettings .tile canvas{aspect-ratio:9/10}
 #cutSettings .tileName{white-space:normal;min-height:39px;display:grid;place-items:center;line-height:1.2}
 #cutSettings>label{margin-right:auto}
+/* The only heading there is, when the visualiser has no transitions. */
+#cutSettings>label[hidden]~label{order:-1}
 #transitionNote{width:100%}
 #transitionNote[hidden]{display:none}
 

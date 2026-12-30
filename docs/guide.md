@@ -8,7 +8,8 @@ How to use the app. See also the [README](../README.md) and the [development not
 anywhere or file picker. ID3 tags fill title, artist and cover art, all
 editable. Dropping routes by what the file actually is: audio becomes the track,
 video and images become backgrounds, `.lrc`/`.txt` files and dragged text become
-lyrics.
+lyrics. A picture the browser can't read, such as a HEIC outside Safari, is named and
+leaves the one there was.
 
 **Thirteen visual modes** — Particle Galaxy projects 6,500 stars along
 three spiral arms. Infinity Tunnel accelerates through neon rings on strong
@@ -31,12 +32,50 @@ visual would have been. Pausing holds the last frame drawn rather than
 collapsing to a flat line. A few seconds later the app stops drawing
 altogether, film grain included, until something changes.
 
-**Six themes** — Studio, Neon, Ember, Soda, plus **Auto**, which extracts a
+**Seven themes** — Studio, Neon, Ember, Soda, plus **Auto**, which extracts a
 palette from the cover art — discarding the near-black, near-white and near-grey
 pixels album art is mostly made of, and placing the winners by *perceived*
 brightness so a saturated red isn't bleached to match a yellow — and **Custom**,
 three accents and a background, seedable from Auto. A monochrome cover gets a
-grey ramp rather than invented colour.
+grey ramp rather than invented colour. **Image** takes its colours from your
+background photo, in the same way.
+
+**Composing around a photo** — with a background image loaded, *Background*
+offers a **Focus point**: click or tap what matters in the photo, or move the
+point with the arrow keys. Both formats are then cropped to keep it in view, and
+**Protected area** says how much room it needs. **Text position** puts the lyrics
+below, above, beside or across the middle, separately for 9:16 and 16:9, with an
+optional shade behind them. **Suggest from photo** picks a position and shade for
+both; nothing changes until you press it. Only some animations can move (Simple
+lines, Phrase focus and the word effects). The position sliders still correct the
+crop; placing the point anew with a click or tap sets them back to 0.
+
+**Camera movement** — the photo slowly pushes in and drifts along one path for
+the whole song: calm in the verses, closest in the chorus or drop, with a small
+punch on a few strong hits. Cuts and style changes don't restart it, and
+**Movement amount** sets how far it goes. The photo never shows a bare edge, the
+focus point stays in view, and where there isn't room it simply moves less; with
+*Fit whole* the photo stays whole, starting a little smaller. It stands still in
+Safe mode and while your system asks for reduced motion. A video background
+covers the photo; **Show the photo instead** switches the video off. A song that
+can't be analysed gets even movement, and the panel says so; switching movement
+off and on tries again. An export or a recording waits for whatever analysis its
+picture goes by, the Director's and that of the scenes with depth included, says
+so, and can be cancelled meanwhile. If the song can't be analysed the video is
+made all the same: the photo moves evenly, the Director's camera stands still and
+Particle Galaxy, Infinity Tunnel and Shatter move without their bursts, just as in
+the preview. The message about the saved file mentions it.
+
+**Photo animation** — makes the photo the video. **Animate Image** draws no
+visualiser at all, whatever style or scene is active, and the Visuals section
+says so; **Image + Visualizer** keeps both. Either switches Camera movement on,
+which you can switch off again, and gives the photo transitions of its own, see
+[Timeline](#timeline). It needs the photo to be on: with **Custom background**
+off or a video background on top, the video looks as it does with **Off**, and
+the panel says what it is waiting for.
+A photo can be composed without a song; movement and cuts follow the music once
+there is one. **Lyrics** is the same switch as Show lyrics, and hiding them keeps
+their timings.
 
 **Beat reactions** — spectral-flux detection on a dedicated unsmoothed analyser
 drives flash, particle bursts and optional screen shake, with a sensitivity
@@ -154,8 +193,9 @@ left corner, and full-width bars, waves and landscapes. Lyrics stay clear of the
 card at every size and height. Uploaded backgrounds are cropped anew for each
 format, so check their framing after switching. A word too wide for the picture
 shrinks to fit, and a very long line takes more rows rather than tiny letters. Style cards and the animation
-and transition tiles always show the vertical picture; Smart Create, Compare,
-hover previews and project pictures show the project's own. The format can't
+and transition tiles always show the vertical picture; the photo's transition
+tiles, Smart Create, Compare, hover previews and project pictures show the
+project's own. The format can't
 change during a recording or an export, and the Python pipeline makes vertical
 video only.
 
@@ -166,9 +206,11 @@ or HTTPS and a browser with both encoders; the panel says so where one is missin
 Where only 60 fps can't be encoded, choose 30 fps.
 The dialog shows how far it is and about how long is left. You can switch to
 another tab meanwhile, but keep the browser open and the computer awake. A full
-song is fine: five minutes at 60 fps made a 414 MB file in under eight minutes on
-a laptop-class GPU (Radeon 780M), with about 1.1 GB in all browser processes at
-the end. Heavy WebGL styles take up to about 1.6 GB for the first minute or two.
+song is fine: five minutes at 60 fps of a photo with a visualiser and lyrics made a
+file of about 440 MB in under six minutes on a laptop-class GPU (Radeon 780M). All
+browser processes together took 1.5 GB at most and 1.1 GB at the end. Both formats
+took nine to ten and a half minutes and 2.1 GB at most. Animating the photo costs no
+time in 9:16 alone and about a minute and a half for such a song with both files.
 Memory for the finished file is freed once it is saved, or after several files
 with the next export or song.
 
@@ -368,7 +410,16 @@ Without lyrics, or with approximately timed ones, expect fewer and more
 neutral names. Short or steady tracks may keep a single look.
 
 **Use this** replaces the current base style and cuts; the lyrics and their
-timestamps stay intact. **Undo** restores the previous style and cuts in one
+timestamps stay intact. With **Photo animation** on (see above), the three are
+edits of your photo instead, in its own colours: **Cinematic** (a slow push,
+closer in the chorus, and a passing light), **Dynamic** (beat accents and a zoom
+on every peak) and **Minimal** (almost still, a little darker at the edges at a
+peak). Each comes with its own movement amount. With **Image + Visualizer** the
+visualisers are chosen to leave the focus point clear in the project's format, as
+far as one does. Your focus point, text positions and shade stay as they are, and
+the Director is off, as the photo has a camera already.
+
+**Undo** restores the previous style and cuts in one
 step; the button in Style is there while Smart Create is the latest change. Closing the dialog changes nothing, and either way
 the playhead returns to where it was. **Edit timeline** refines individual
 scenes, and export uses the same timeline. No external generation service is
@@ -396,6 +447,7 @@ other settings alone.
 Click a block to jump to its start. Drag a cut or lyric line to retime it.
 Word timestamps move with their line. Focus a block and press left or right
 to nudge it by 50 ms, or hold Shift for 500 ms. Zoom with the timeline buttons.
+**− Cut** removes the current scene, **Remove all** every scene in one Undo step.
 Cuts are
 stored locally for each track in this browser.
 
@@ -406,6 +458,17 @@ strong attack within 0.6 seconds without crossing another cut. Transitions
 are centred on the cut and shorten automatically for close edits. Very
 short scenes, Safe mode and reduced motion use hard cuts. Existing cuts
 keep their original hard cut until you change them.
+
+With an animated photo a cut also has a **Photo transition**, in place of the
+others with Animate Image and beside them with Image + Visualizer: **None**,
+**Light sweep** (a soft band of light in the photo's colour), **Focus pull** (out
+of focus and back) and **Zoom pulse** (a push towards the focus point and back;
+where the photo is already as close as it gets, or has to show whole, it pulls
+back instead). **Auto** goes by how strong the song is there, how long the scenes
+are and how much room the photo has, and leaves calm parts alone; its tile names
+what it chose. Where the visualiser moves at the same cut, or a small photo has no
+room to zoom, a Zoom pulse plays as a Light sweep. The lyrics, the darkness and
+the shade never move or blur with the photo.
 
 ## Undo
 

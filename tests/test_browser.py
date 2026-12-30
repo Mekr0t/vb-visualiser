@@ -2,7 +2,6 @@
 import json
 import tempfile
 import unittest
-import os
 import zlib
 from contextlib import contextmanager
 from pathlib import Path
@@ -11,6 +10,7 @@ from playwright.sync_api import sync_playwright
 
 from pipeline import styles
 from pipeline.run import ROOT, load_track, server
+from tests.browser import launch
 
 
 @contextmanager
@@ -19,8 +19,7 @@ def studio():
     routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
               '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
     with server(routes) as origin, sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                     executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+        browser = launch(pw)
         try:
             context = browser.new_context(viewport={'width': 1280, 'height': 900})
             context.route('https://**/*', lambda route: route.abort())
@@ -177,7 +176,10 @@ SNAPSHOT = """async()=>{
   const size=f=>f&&f.name+f.size;
   return {prefs,framing,ui,title:state.title,artist:state.artist,offset:lyr.offsetMs,
     lyrics:[lyr.plain,lyr.source,lyr.lines],cuts:sequence.cuts,custom:THEMES.custom,
-    auto:THEMES.auto.ready&&THEMES.auto,
+    auto:THEMES.auto.ready&&THEMES.auto,image:THEMES.image.ready&&THEMES.image,
+    photo:[state.focus,state.focusSize,state.textVertical,state.textWide,state.shadeVertical,
+      state.shadeWide,state.imagePalette],
+    camera:[state.photoMode,state.photoMove,state.photoAmount],
     on:[state.customBg,state.useCustomArt,state.videoBg,state.vidRate,video.playbackRate],
     media:[size(state.customBgImage?.sourceFile),size(state.customArt?.sourceFile),size(video.sourceFile),!!video.src,!!state.art],
     background:picture(state.customBgCanvas),art:picture(state.artBgCanvas)};
@@ -223,6 +225,29 @@ def image(page, color):
     }""", color))
 
 
+# Firefox dies on a seek to certain MP3 frames; Chromium doesn't, so the failure
+# is acted out. `seen` is what listeners added after the app's own are told.
+DECODE_ERROR = """async()=>{
+  const {audio}=await import('./js/audio/audio.js');
+  window.audio=audio; window.seen=[];
+  for(const type of ['error','abort','emptied','loadstart','durationchange','loadedmetadata','play','pause'])
+    audio.addEventListener(type,()=>seen.push(type));
+  window.fail=(code=3,meanwhile)=>{
+    Object.defineProperty(audio,'error',{configurable:true,get:()=>({code})});
+    meanwhile?.();
+    audio.dispatchEvent(new Event('error'));
+    delete audio.error;
+  };
+  // A wait for what never comes must fail the test, not hang it.
+  window.next=type=>new Promise((resolve,reject)=>{
+    const late=setTimeout(()=>reject(Error('no '+type)),5000);
+    audio.addEventListener(type,()=>{ clearTimeout(late); resolve(); },{once:true});
+  });
+  window.seek=async t=>{ const done=next('seeked'); audio.currentTime=t; await done; };
+}"""
+REFUSED = 'Cannot play this file. Try another MP3 or WAV.'
+
+
 class BrowserTests(unittest.TestCase):
     def assert_shows(self, page, expected, message=''):
         """The snapshot, once the panel's own short timers have run."""
@@ -259,6 +284,13 @@ class BrowserTests(unittest.TestCase):
                 driven.add(id)
                 return lambda: page.select_option('#' + id, value)
 
+            # The path arrives by itself, and the panel says so until then.
+            def camera(selector):
+                page.locator(selector).click()
+                page.wait_for_function("""async()=>{const {state}=await import('./js/core/state.js');
+                    const {analysing}=await import('./js/edit/route.js');
+                    return !!state.photoPath && !analysing()}""")
+
             def click(selector):
                 return lambda: page.click(selector)
 
@@ -290,6 +322,15 @@ class BrowserTests(unittest.TestCase):
                 ('Background position', slider('bgY', -30)), ('Background fit', click('#bgFitSeg [data-fit=contain]')),
                 ('Reset framing', click('#bgFrameReset')), ('Background zoom', slider('bgZoom', 150)),
                 ('Background image', upload('bgInput', 'blue.png', 'image/png', blue)),
+                ('Theme', click('[data-theme=image]')), ('Focus point', click('#focusPad')),
+                ('Protected area', slider('focusSize', 35)),
+                ('Text position', click('#textSeg [data-place=top]')),
+                ('Shade behind text', toggle('tShade')), ('Focus point', click('#focusClear')),
+                ('Photo layout', click('#suggestBtn')),
+                ('Photo animation', lambda: camera('#photoSeg [data-photo=image]')),
+                ('Photo animation', click('#photoSeg [data-photo=both]')),
+                ('Camera movement', lambda: camera('label:has(#tMove)')), ('Camera movement', toggle('tMove')),
+                ('Movement amount', slider('photoAmount', 70)), ('Show lyrics', toggle('tPhotoLyrics')),
                 ('Custom background', toggle('tCustomBg')),
                 ('Cover art', upload('coverInput', 'red.png', 'image/png', red)),
                 ('Cover zoom', slider('coverZoom', 170)), ('Cover position', slider('coverX', 20)),
@@ -335,6 +376,7 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(set(controls) - driven, {
                 'saveName', 'styleFilter', 'tSafe',     # not part of the video
                 'transition',                           # test_undo_mixed_order
+                'photoTransition',                      # test_photo_cuts
                 'cc0', 'cc2',                           # wired like cc1
             }, 'a new control needs a line in this test')
 
@@ -507,7 +549,7 @@ class BrowserTests(unittest.TestCase):
                 page.click('#undoBtn' if i else '#smartUndo')
                 self.assertEqual(difference(strip(page.evaluate(SNAPSHOT)), strip(shots[-2 - i])), [], name)
             stored = "Object.entries(localStorage).filter(([k])=>k.startsWith('vb.cuts')).map(([,v])=>v)"
-            self.assertEqual(page.evaluate(stored), ['[]'])
+            self.assertEqual([json.loads(v)['cuts'] for v in page.evaluate(stored)], [[]])
             self.assertEqual(page.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('vb.sync'))"), [],
                              'an undone edit is not kept for the next load')
             for i in range(len(order)):
@@ -532,6 +574,34 @@ class BrowserTests(unittest.TestCase):
                 page.evaluate("async()=>(await import('./js/edit/history.js')).undo()")
                 count += 1
             self.assertEqual(count, 100)
+
+    def test_remove_all_scenes(self):
+        with studio() as page:
+            load_sample(page, 2)
+            page.click('#timelineToggle')
+            button = page.locator('#clearCuts')
+            self.assertTrue(button.is_disabled())
+            for time, name in ((6, 'Crystal'), (12, 'Silk'), (18, 'Pulse')):
+                page.evaluate("async t=>{(await import('./js/audio/audio.js')).audio.currentTime=t}", time)
+                page.select_option('#nextLook', label=name)
+                page.click('#addCut')
+            cuts = app_state(page)['cuts']
+            self.assertEqual(len(cuts), 3)
+            # Before the first scene there is nothing for − Cut, all of them are still there.
+            page.evaluate("async()=>{(await import('./js/audio/audio.js')).audio.currentTime=2}")
+            page.wait_for_selector('#removeCut[disabled]')
+            self.assertTrue(button.is_enabled())
+            button.click()
+            self.assertEqual(app_state(page)['cuts'], [])
+            self.assertEqual(page.inner_text('#editHint'), 'Removed 3 scenes · Undo brings them back')
+            self.assertTrue(button.is_disabled())
+            self.assertEqual(names(page), ('Remove all scenes', None))
+            page.click('#undoBtn')
+            self.assertEqual(app_state(page)['cuts'], cuts)
+            self.assertTrue(button.is_enabled())
+            page.click('#redoBtn')
+            self.assertEqual(app_state(page)['cuts'], [])
+            self.assertTrue(button.is_disabled())
 
     def test_undo_lyrics(self):
         lines = lambda page: page.evaluate("async()=>(await import('./js/lyrics/lyrics.js')).lyr.lines")
@@ -828,8 +898,7 @@ class BrowserTests(unittest.TestCase):
         routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
                   '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
         with server(routes) as origin, sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                         executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+            browser = launch(pw)
             try:
                 page = browser.new_page()
                 page.route('https://**/*', lambda route: route.abort())
@@ -882,8 +951,7 @@ class BrowserTests(unittest.TestCase):
         routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
                   '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
         with server(routes) as origin, sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                         executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+            browser = launch(pw)
             try:
                 context = browser.new_context()
                 context.route('https://**/*', lambda route: route.abort())
@@ -930,8 +998,7 @@ class BrowserTests(unittest.TestCase):
         routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
                   '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
         with server(routes) as origin, sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                         executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+            browser = launch(pw)
             try:
                 page = browser.new_page(viewport={'width': 1280, 'height': 820})
                 errors = []
@@ -968,8 +1035,7 @@ class BrowserTests(unittest.TestCase):
         routes = {'/': ROOT / 'index.html', '/demo/track.wav': ROOT / 'demo/track.wav',
                   '/demo/sample.lrc': ROOT / 'demo/sample.lrc'}
         with server(routes) as origin, sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                         executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+            browser = launch(pw)
             try:
                 page = browser.new_page(viewport={'width': 375, 'height': 800})
                 errors = []
@@ -1008,8 +1074,7 @@ class BrowserTests(unittest.TestCase):
         """A module left over from before an update stops the app: it fetches new ones, once."""
         for broken, loads in ((1, 2), (99, 2)):
             with self.subTest(broken=broken), server({'/': ROOT / 'index.html'}) as origin, sync_playwright() as pw:
-                browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                             executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+                browser = launch(pw)
                 try:
                     page = browser.new_page()
                     page.route('https://**/*', lambda route: route.abort())
@@ -1045,8 +1110,7 @@ class BrowserTests(unittest.TestCase):
                     index = Path(temp) / 'index.html'
                     index.write_bytes((ROOT / 'index.html').read_bytes().replace(b'<body>', media, 1))
                 with server({'/': index}) as origin, sync_playwright() as pw:
-                    browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                                 executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+                    browser = launch(pw)
                     try:
                         page = browser.new_page()
                         page.route('https://**/*', lambda route: route.abort())
@@ -1070,8 +1134,7 @@ class BrowserTests(unittest.TestCase):
 
     def test_workspace_controls(self):
         with server({'/': ROOT / 'index.html'}) as origin, sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                         executable_path=os.getenv('PIPELINE_BROWSER_PATH'))
+            browser = launch(pw)
             try:
                 page = browser.new_page()
                 errors = []
@@ -1591,9 +1654,9 @@ class BrowserTests(unittest.TestCase):
             page.click('#timelineToggle')
             page.select_option('#nextLook', label='Crystal')
             page.click('#addCut')
-            move = lambda name: page.locator(f'#cutSettings [role=radio][data-value={name}]')
+            move = lambda name: page.locator(f'[aria-label="Transition"] [data-value={name}]')
             self.assertEqual(move('auto').get_attribute('aria-checked'), 'true')
-            page.wait_for_function("""document.querySelector('#cutSettings [data-value=auto]')
+            page.wait_for_function("""document.querySelector('[aria-label="Transition"] [data-value=auto]')
                 .innerText.includes('Auto · ')""")
             move('split').click()
             self.assertEqual(app_state(page)['cuts'][0]['transition'], 'split')
@@ -2480,9 +2543,119 @@ class BrowserTests(unittest.TestCase):
             page.wait_for_selector('#otherWays', state='attached')
             page.wait_for_function("document.querySelector('#otherWays').open")
 
+    def test_decode_error_on_a_seek_is_recovered(self):
+        with studio() as page:
+            load_sample(page, 5)
+            page.click('#timelineToggle')
+            page.click('#addCut')
+            page.evaluate(DECODE_ERROR)
+            kept = lambda: (app_state(page), names(page), page.inner_text('#status'),
+                            page.get_attribute('#player', 'class'), page.input_value('#titleInput'))
+            before = kept()
+            self.assertEqual(before[1][0], 'Add cut')
+
+            # Paused. What the app asks meanwhile is answered as if nothing happened.
+            during = page.evaluate("""async()=>{
+              await seek(12); audio.playbackRate=.75;
+              const duration=audio.duration, done=next('seeked');
+              fail();
+              const during=[audio.currentTime,audio.duration===duration,audio.paused];
+              await done;
+              return during;
+            }""")
+            self.assertEqual(during, [11.8, True, True])
+            now = lambda: page.evaluate('[audio.currentTime,audio.paused,audio.playbackRate,audio.error]')
+            self.assertEqual(now(), [11.8, True, .75, None])
+            self.assertEqual(page.evaluate('seen'), [])
+            self.assertEqual(kept(), before)
+            self.assertEqual(page.get_attribute('#playBtn', 'aria-label'), 'Play')
+
+            # Back onto the spot, from either side, goes to just before it.
+            for target in (12, 11.9, 12.15):
+                page.evaluate('t=>seek(t)', target)
+                self.assertAlmostEqual(page.evaluate('audio.currentTime'), 11.8, 3, target)
+            page.evaluate('seek(12.3)')
+            self.assertAlmostEqual(page.evaluate('audio.currentTime'), 12.3, 3)
+            self.assertIn('TypeError', page.evaluate("(()=>{try{audio.currentTime=NaN}catch(e){return e.name}})()"))
+
+            # Playing goes on. A seek made before the event doesn't move the spot.
+            page.evaluate("""async()=>{
+              await seek(20); await audio.play(); seen.length=0;
+              const done=next('playing');
+              fail(3,()=>{ window.spot=audio.currentTime; audio.currentTime=30; });
+              await done;
+            }""")
+            at, paused, rate, _ = now()
+            self.assertTrue(30 <= at < 35 and not paused and rate == .75, (at, paused, rate))
+            page.wait_for_function('t=>audio.currentTime>t+.2', arg=at)
+            self.assertEqual(page.evaluate('seen'), ['play'])
+            self.assertEqual(page.get_attribute('#playBtn', 'aria-label'), 'Pause')
+            page.evaluate('audio.pause()')
+            spot = page.evaluate('spot')
+            page.evaluate('seek(spot+.1)')
+            self.assertAlmostEqual(page.evaluate('audio.currentTime'), spot - .2, 3)
+
+            # Pausing while it loads again is respected, and the button says so.
+            page.evaluate("""async()=>{
+              await seek(40); await audio.play();
+              const done=next('seeked'); fail(); audio.pause(); await done;
+            }""")
+            page.wait_for_function("document.querySelector('#playBtn').ariaLabel==='Play'")
+            self.assertTrue(page.evaluate('audio.paused'))
+            self.assertEqual(kept(), before)
+            page.click('#undoBtn')
+            self.assertEqual(app_state(page)['cuts'], [])
+
+    def test_decode_errors_that_are_not_recovered(self):
+        with studio() as page:
+            load_sample(page, 5)
+            page.evaluate(DECODE_ERROR)
+            refused = lambda: (page.inner_text('#status'), 'loaded' in page.get_attribute('#player', 'class'))
+            again = "async()=>{const done=next('seeked'); fail(); await done}"
+
+            # Three in a row with no seek between them, and a seek starts over.
+            for _ in range(2):
+                page.evaluate('seek(20)')
+                for _ in range(3):
+                    page.evaluate(again)
+                    self.assertEqual(refused(), ('', True))
+            page.evaluate('fail()')
+            self.assertEqual(refused(), (REFUSED, False))
+            self.assertEqual(page.evaluate('seen'), ['error'])
+
+            # A new song gets everything through, also one chosen halfway, with no old spots.
+            reopen = """async(code)=>{
+              const {loadFile}=await import('./js/audio/audio.js'), {state}=await import('./js/core/state.js');
+              const done=next('loadedmetadata');
+              if(code) fail(code);
+              seen.length=0; loadFile(state.audioFile,{autoplay:false});
+              await done;
+            }"""
+            for halfway in (None, 3):
+                page.evaluate(reopen, halfway)
+                page.wait_for_selector('#player.loaded')
+                self.assertIn('loadedmetadata', page.evaluate('seen'))
+                page.evaluate('seek(19.9)')
+                self.assertAlmostEqual(page.evaluate('audio.currentTime'), 19.9, 3)
+
+            # Any other error is reported at once.
+            page.evaluate('fail(2)')
+            self.assertEqual(refused(), (REFUSED, False))
+
+            # So is one while loading again.
+            page.evaluate(reopen)
+            page.wait_for_selector('#player.loaded')
+            # Read at once: only acted out, the load underneath still succeeds.
+            self.assertEqual(page.evaluate("""()=>{
+              seen.length=0; fail(); fail();
+              return [document.querySelector('#status').textContent,
+                      document.querySelector('#player').classList.contains('loaded')];
+            }"""), [REFUSED, False])
+            self.assertEqual(page.evaluate("seen.filter(t=>t==='error')"), ['error'])
+
     def test_existing_suite(self):
         with server({'/tests/test.html': ROOT / 'tests/test.html'}) as origin, sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'))
+            browser = launch(pw)
             try:
                 page = browser.new_page()
                 page.route('https://**/*', lambda route: route.abort())
@@ -2783,8 +2956,7 @@ class BrowserTests(unittest.TestCase):
         with server(inputs) as origin, sync_playwright() as pw:
             # Some graphics drivers round the same drawing differently from run to
             # run. This is about the app, so the drawing is left to the processor.
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                         args=['--disable-gpu'])
+            browser = launch(pw, args=['--disable-gpu'])
             try:
                 page = browser.new_page()
                 page.route('https://**/*', lambda route: route.abort())
@@ -2828,8 +3000,7 @@ class BrowserTests(unittest.TestCase):
                  'cover': '/input/cover.png', 'title': 'Ľúčť'}
         with server(inputs) as origin, sync_playwright() as pw:
             # The GPU canvas differs by a byte or so between identical takes.
-            browser = pw.chromium.launch(headless=True, channel=os.getenv('PIPELINE_BROWSER_CHANNEL'),
-                                         args=['--disable-accelerated-2d-canvas'])
+            browser = launch(pw, args=['--disable-accelerated-2d-canvas'])
             try:
                 page = browser.new_page()
                 page.route('https://**/*', lambda route: route.abort())

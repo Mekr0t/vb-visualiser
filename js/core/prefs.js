@@ -103,7 +103,7 @@ export function directorSchema(){
     'fxGlitch','fxVignette','fxGrain','lyrSize','lyrPos','lyrOutline','lyrColor',
     'lyrThemeColor','lyrCaps'];
   const properties=Object.fromEntries(keys.map(key=>[key,
-    enums[key] ? {type:'string',enum:enums[key].filter(v=>v!=='custom')} :
+    enums[key] ? {type:'string',enum:enums[key].filter(v=>v!=='custom' && v!=='image')} :
     VALID[key]?.schema || (key==='lyrColor' ? {type:'string',pattern:'^#[0-9a-fA-F]{6}$'} :
     {type:typeof state[key]})]));
   return {type:'object',properties,required:keys,additionalProperties:false};

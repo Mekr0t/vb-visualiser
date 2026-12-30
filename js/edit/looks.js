@@ -80,6 +80,10 @@ export const sequence={file:null,cuts:[]};
 export const transitions=new Map([
   ['auto','Auto'],['dive','Fly through'],['split','Fracture'],['roll','Camera roll'],['cut','Hard cut']
 ]);
+// What a cut does to the background photo, beside its transition.
+export const photoMoves=new Map([
+  ['auto','Auto'],['none','None'],['sweep','Light sweep'],['focus','Focus pull'],['pulse','Zoom pulse']
+]);
 export function activeCut(cuts,time){
   return cuts.findLast(c=>c.time<=time);
 }
@@ -97,7 +101,9 @@ export function validCuts(raw,duration){
     if(own ? !style||typeof name!=='string'||!name.trim()||name.length>40 : !presets.has(name)) continue;
     const transition=transitions.has(cut.transition)?cut.transition:'cut';
     const lyr=own?null:validLettering(cut.lyr);
-    cuts.push({time,name,transition,...(own && {style}),...(lyr && {lyr})});
+    // Left out it means Auto.
+    const photo=photoMoves.has(cut.photo) && {photo:cut.photo};
+    cuts.push({time,name,transition,...photo,...(own && {style}),...(lyr && {lyr})});
   }
   return cuts;
 }
@@ -105,6 +111,7 @@ export function validCuts(raw,duration){
 export function readCuts(raw,duration){
   const cuts=validCuts(raw,duration);
   const whole=cut=>(cut.transition===undefined || transitions.has(cut.transition)) &&
+    (cut.photo===undefined || photoMoves.has(cut.photo)) &&
     (cut.style!=null || cut.lyr==null || typeof cut.lyr==='object' &&
       Object.keys(cut.lyr).length===Object.keys(validLettering(cut.lyr)??{}).length);
   return {cuts,complete:Array.isArray(raw) && cuts.length===raw.length && raw.every(whole)};

@@ -12,7 +12,9 @@ import {initProjectGallery} from './project-gallery.js';
 import {packProject,unpackProject,readEntry} from './project-file.js';
 
 export const extras=['title','artist','recRange','recFrom','recTo','customBg','useCustomArt','videoBg','vidRate',
-  ...['bg','cover','vid'].flatMap(p=>['Fit','Zoom','X','Y'].map(k=>p+k))];
+  ...['bg','cover','vid'].flatMap(p=>['Fit','Zoom','X','Y'].map(k=>p+k)),
+  'focus','focusSize','textVertical','textWide','shadeVertical','shadeWide','imagePalette',
+  'photoMode','photoMove','photoAmount','photoPath'];
 const fileIds=new WeakMap();
 const uid=()=>crypto.getRandomValues(new Uint32Array(4)).join('-');
 const request=req=>new Promise((resolve,reject)=>{
@@ -106,7 +108,7 @@ function write(session,snap,manual){
 }
 
 let active=null, timer, tail=Promise.resolve(), enabled=false;
-let recording=()=>false, library=null;
+let exporting=()=>false, library=null;
 const report=(text,bad=false)=>{
   $('saveState').textContent=text;
   $('saveState').classList.toggle('failed',bad);
@@ -118,7 +120,7 @@ function failure(err){
    fail one. */
 let thumbTimer=0, thumbAt=0;
 const idle=fn=>window.requestIdleCallback ? requestIdleCallback(fn,{timeout:2000}) : setTimeout(fn,100);
-const canDraw=()=>enabled && !recording() && !clock.offline && !$('exportDialog').open;
+const canDraw=()=>enabled && !exporting() && !clock.offline;
 function keepThumb(id,thumb,onlyMissing){
   return transaction('readwrite',async docs=>{
     const doc=await request(docs.get(id));
@@ -415,10 +417,10 @@ async function recent(){
     button.prepend(img);
   }catch{ $('storageHint').textContent='Browser storage unavailable. Changes will not be saved.'; }
 }
-export function initProjects(demo,isRecording){
+export function initProjects(demo,isExporting){
   if(demo){$('projectsBtn').hidden=true;return;}
   enabled=true;
-  recording=isRecording;
+  exporting=isExporting;
   const dialog=$('projectsDialog');
   library=initProjectGallery({
     perform,rename,remove,exportFile:exportProject,
@@ -448,7 +450,7 @@ export function initProjects(demo,isRecording){
     if(file) perform(()=>importProject(file));
   };
   $('projectsBtn').onclick=()=>perform(async()=>{
-    if(recording()){
+    if(exporting()){
       $('status').textContent='Finish recording before switching projects.';
       return;
     }
@@ -486,6 +488,7 @@ export function initProjects(demo,isRecording){
       queueProject();
     },true);
   onLyricsChange(queueProject);
+  document.addEventListener('vb:route',queueProject);     // the camera's path arrives by itself
   for(const event of ['pause','seeked','vb:tagsdone','vb:artdone']) audio.addEventListener(event,queueProject);
   document.addEventListener('visibilitychange',()=>{ if(document.hidden) save(); });
   addEventListener('pagehide',()=>save());

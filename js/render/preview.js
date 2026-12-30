@@ -17,9 +17,10 @@ import {clock,mediaTime,mulberry32} from '../core/clock.js';
 import {dyn} from '../audio/beat.js';
 import {clamp} from '../core/utils.js';
 import {lyr,splitWords,sweepChars} from '../lyrics/lyrics.js';
-import {renderView,tickLive,WAVE_COLS,WAVE_HOP} from './render.js';
+import {renderView,tickLive,beatShare,photoNow,WAVE_COLS,WAVE_HOP} from './render.js';
+import {swell} from './photo-cuts.js';
 import {resolveTransition,smooth,transitionAt} from './transitions.js';
-import {activeCut,captureCurrentStyle,cutStyle} from '../edit/looks.js';
+import {activeCut,captureCurrentStyle,cutStyle,trackCuts} from '../edit/looks.js';
 
 export {tickLive,resolveTransition};
 
@@ -106,13 +107,13 @@ export function sampleDisplay(time=0){
 
 /* ---------------- drawing ---------------- */
 
-function drawStill(canvas,style,time,format,crop,disp,move,song={at:42+time,length:187}){
+function drawStill(canvas,style,time,format,crop,disp,move,song={at:42+time,length:187},photo){
   const t=time+START;
   Object.assign(clock,{offline:true,step:1,analyser:null,beatAnalyser:null,
     random:mulberry32(Math.round(time*1000)+1)});
   // Trails are the only thing here with a past. Give them a short one.
   const poses=[7,6,5,4,3,2,1,0].map(i=>()=>pose(t-i/24));
-  renderView(canvas,style,{still:true,format:crop?'vertical':format,crop,disp,move,poses,
+  renderView(canvas,style,{still:true,format:format??(crop?'vertical':undefined),crop,disp,move,photo,poses,
     spectrum:n=>spectrum(clock.media,n), wave:n=>wave(clock.media,n),
     history:waveHistory(t), song});
 }
@@ -127,8 +128,8 @@ function still(...args){
 
 // One frame of `style`, a patch of state keys, at loop time `time` in seconds.
 // `crop` is {x,y,w,h} in the coordinates of the vertical frame, and shows that
-// one whatever the project's format: a small picture of a style or a setting is
-// about its look. Without it the whole frame is drawn, in the project's `format`. `disp` null leaves the lyrics out.
+// one unless a `format` is given: a small picture of a style or a setting is
+// about its look, whatever the project's format. Without it the whole frame is drawn, in the project's `format`. `disp` null leaves the lyrics out.
 // `song` is what the song card shows, {at,length} in seconds.
 export function renderScene(canvas,style,{time=0,format,crop,disp=sampleDisplay(time),song}={}){
   if(clock.offline) return false;
@@ -147,12 +148,28 @@ export function renderTransition(canvas,kind,from,to,p,{time=0,format,crop,disp=
     resolved==='cut' ? null : {from,to,kind:resolved,p:eased,sign:1});
 }
 
-/* `style` at the current moment of the real song. Any number of canvases can
+/* One frame of a transition of the background photo, `p` as above. `choice` is
+   what it comes to at a cut, from photoChoice(): the same way and as far as there. */
+export function renderPhotoCut(canvas,choice,style,p,{time=0,format,crop,disp=null}={}){
+  if(clock.offline) return false;
+  const {kind,force=1,time:at,share}=choice;
+  const cue=!state.safe && !reduceMotion ? {kind,time:at,share,u:p,k:force*swell(p)} : null;
+  return still(canvas,style,time,format,crop,disp,null,undefined,cue);
+}
+
+/* `style` at the current moment of the real song, as the stage would show it in
+   the scene at the playhead, or as the base where there is none. Any number of canvases can
    share an animation frame; trails are kept per canvas. The frame loop has to
    be running, or tickLive(now) called once per frame before these. */
 export function renderLive(canvas,style){
   if(clock.offline) return false;
-  renderView(canvas,style);
+  const cuts=trackCuts(state.audioFile), time=mediaTime(), scene=activeCut(cuts,time);
+  const zoom=style.fxZoom??state.fxZoom;
+  // As if the style were in its place already: its visualiser counts for what the
+  // photo may do at a cut.
+  const edited=cuts.map(cut=>cut===scene?{...cut,style:{...cutStyle(cut),...style,fxZoom:zoom}}:cut);
+  renderView(canvas,style,{share:beatShare(edited,scene?state.fxZoom:zoom,time),
+    photo:photoNow(edited,time,scene?state:{...state,...style})});
   return true;
 }
 
@@ -171,16 +188,19 @@ export function draftStyle({base,cuts=[]},time){
 
 /* renderLive() for a draft: the scene at the playhead, transitions included.
    Pass `director` to show the camera it will be applied with, instead of the
-   current setting. */
+   current setting, and `amount` the movement of the photo that comes with it. */
 export function renderDraft(canvas,draft){
   if(clock.offline) return false;
-  const {cuts=[],director=state.director}=draft, time=mediaTime();
+  const {cuts=[],director=state.director,amount}=draft, time=mediaTime();
   const move=state.safe || reduceMotion ? null : transitionAt(cuts,time,draft.base.style);
   if(move){
     const base={...captureCurrentStyle(),...draft.base.style};
     move.from={...base,...move.from};
     move.to={...base,...move.to};
   }
-  renderView(canvas,{...draftStyle(draft,time),director},{move});
+  const zoom=draft.base.style.fxZoom??state.fxZoom;
+  const moving=amount===undefined ? {} : {photoMove:true,photoAmount:amount};
+  renderView(canvas,{...draftStyle(draft,time),director,...moving},
+    {move,share:beatShare(cuts,zoom,time),photo:photoNow(cuts,time,draft.base.style)});
   return true;
 }

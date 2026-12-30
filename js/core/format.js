@@ -32,7 +32,13 @@ export const OVERSCAN=80;
    `display`           the lettering of the big animations, drawn around
                        (540,1370) of the vertical frame and mapped by lettering()
                        in render.js. All its numbers are in those coordinates.
+   `blocks`            the lyric stack composed around a photo, see PLACES: middle
+                       and widest line, baseline at lyrPos 50, and where in the
+                       frame (0..1) the photo's point of interest goes.
    `depth`             Depth type: the word orbiting the visual and its line. */
+// The places of the lyrics over a photo. `default` is the format's own `text`.
+export const PLACES=['default','bottom','center','top','left','right'];
+
 const vertical={
   name:'vertical', label:'9:16', W:1080, H:1920,
   visual:lyricsOn=>lyricsOn ? {
@@ -63,6 +69,12 @@ const vertical={
   flash:1200, zoom:.14, shake:1, edge:32,
   text:{base:1370, step:7, maxW:880, readable:40, floor:()=>Infinity, slide:46, lift:1, word:150,
     phrase:{size:108, max:154, rows:3, floor:card=>card?1570:1840}},
+  blocks:{
+    bottom:{cx:540, w:880, y:1370, subject:[.5,.38]},
+    center:{cx:540, w:880, y:960,  subject:[.5,.5]},
+    top   :{cx:540, w:880, y:430,  subject:[.5,.62]},
+    left  :{cx:324, w:520, y:960,  subject:[.72,.5]},
+    right :{cx:756, w:520, y:960,  subject:[.28,.5]}},
   display:{k:1, maxW:880, solo:834, pair:772,
     kinetic:card=>card?1310:1580, spatial:card=>card?1390:1630,
     artMin:1060, artMax:()=>1530,
@@ -112,6 +124,12 @@ const wide={
   flash:1400, zoom:.075, shake:.6, edge:32,
   text:{base:770, step:5, maxW:1440, readable:30, floor:FLOOR, slide:24, lift:.5, word:118,
     phrase:{size:84, max:120, rows:2, floor:FLOOR}},
+  blocks:{
+    bottom:{cx:960,  w:1440, y:770, subject:[.5,.4]},
+    center:{cx:960,  w:1200, y:540, subject:[.5,.5]},
+    top   :{cx:960,  w:1440, y:270, subject:[.5,.62]},
+    left  :{cx:456,  w:720,  y:520, subject:[.7,.5]},
+    right :{cx:1464, w:720,  y:520, subject:[.3,.5]}},
   display:{k:K, maxW:1440/K, solo:1300/K, pair:1040/K,
     kinetic:card=>floor(card)-205, spatial:card=>floor(card)-185,
     artMin:1060, artMax:(card,half)=>floor(card)-half,
@@ -124,6 +142,9 @@ const wide={
 };
 
 export const FORMATS={vertical,wide};
+// The keys of state that hold a format's own composition.
+export const placeKey=name=>name==='wide'?'textWide':'textVertical';
+export const shadeKey=name=>name==='wide'?'shadeWide':'shadeVertical';
 
 export let W, H, G;
 // The rectangle the backgrounds are painted into, at (-OVERSCAN,-OVERSCAN).

@@ -8,20 +8,24 @@ import {initCompare} from './ui/compare.js';
 import {initTimeline} from './ui/timeline.js';
 import { THEMES, MODES, LYRIC_FONTS, LYRIC_ANIMS, reduceMotion } from './core/config.js';
 import { state } from './core/state.js';
+import {free,whenFree} from './core/take.js';
 import { $, loadImageFile, fmtTime, isAudioFile, isVideoFile, appleTouch } from './core/utils.js';
 import { video, videoReady, loadVideo, restoreVideo, setVideoRate, initVideoBg, onVideoStatus } from './render/videobg.js';
 import { audio, graph, ensureAudioGraph, loadFile, setStatus, syncMetaInputs } from './audio/audio.js';
 import { buildCustomBg, refreshArt, reframeBackgrounds } from './render/assets.js';
-import { onPaletteChange } from './render/palette.js';
+import { onPaletteChange, applyImagePalette } from './render/palette.js';
+import { initFocus } from './ui/focus.js';
+import { photoOnly } from './render/photo-cuts.js';
 import { lyr, fetchFromLRCLIB, clearLyrics, ingestLrcFile, ingestLyricsText, openLyricsModal, closeLyricsModal, runModalSearch, lyrStatus, lyricsRevision, restoreSync, saveSync, onLyricsChange, wordsFullyTimed,
 estimateWordTimes, countEstimated, snapWordsToOnsets } from './lyrics/lyrics.js';
 import { getOnsets, clearOnsetCache } from './audio/onsets.js';
 import { initEditor, openEditor, closeEditor, isEditorOpen, stampCursor, paintPlayhead, moveEditorCursor } from './lyrics/editor.js';
-import { initRecorder, isRecording, isExporting, stopRecording } from './export/recorder.js';
+import { initRecorder, isExporting, stopRecording } from './export/recorder.js';
 import { buildSpokeColors, startRenderLoop, setIntroStyle, applyFormat } from './render/render.js';
 import {FORMATS} from './core/format.js';
-import {prepareDirector,currentShot} from './audio/director.js';
+import {prepareDirector,planFor,currentShot} from './audio/director.js';
 import {initHistory,edit,amendLyrics} from './edit/history.js';
+import {needs,shortfall} from './edit/prepare.js';
 import { loadPrefs, savePrefs, queueSavePrefs, clearPrefs } from './core/prefs.js';
 import { DEMO, demoBlocks, demoRefuse, initDemo, sampleTrack } from './ui/demo.js';
 import {readProject,initProjects,startProject,leaveProject,queueProject} from './projects/projects.js';
@@ -45,7 +49,7 @@ buildSpokeColors();
    an event, can't leave the two apart, and again after every undo and redo. */
 const painters=[];
 const control=paint=>{ painters.push(paint); paint(); };
-let timeline, gallery, tiles, activeTool='style', estimating=false;
+let timeline, gallery, tiles, photo, activeTool='style', estimating=false;
 
 /* ---------------- file picking ---------------- */
 const dz=$('dropzone'), fi=$('fileInput');
@@ -117,6 +121,7 @@ function handleTrackFile(f){
   }
   if(state.hasTrack) saveSync();
   leaveProject();
+  state.photoPath=null;    // another song's; after the project left has kept it
   fromLibrary=false;
   restored=null;
   metaReady=false; tagsSettled=false;
@@ -138,11 +143,12 @@ function handleTrackFile(f){
 // used to skip the framing reset and leave its controls hidden, so it silently
 // inherited the previous picture's crop with no way to see or undo it.
 function useAsBackground(f){
-  loadImageFile(f, img=>{
+  loadImageFile(f, 'background', img=>{
     applyBackgroundImage(img);
     setStatus('Background set from '+f.name);
-  });
+  }, unreadable);
 }
+const unreadable=name=>setStatus(`Can’t read "${name}" as a picture here. Try a JPEG or PNG.`,true);
 
 dz.addEventListener('click',()=>fi.click());
 dz.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fi.click();}});
@@ -236,7 +242,18 @@ audio.addEventListener('ended',()=>setPlayIcon(false));
 
 const seek=$('seek'); let seeking=false;
 const energy=$('energy'), direction=$('direction');
+let unread=null;             // the song whose analysis failed
 function paintDirection(){
+  // An export or a recording tried again, and it worked.
+  if(unread && planFor(unread)) return void updateDirector();
+  const failed=unread && unread===state.audioFile;
+  direction.hidden=!state.director && !(failed && needs().plan);
+  if(failed){
+    // Safe mode and the like: nothing would have moved anyway.
+    const told=shortfall() || 'The song couldn’t be analysed.';
+    if(direction.textContent!==told) direction.textContent=told;
+    return;
+  }
   const scene=state.director && currentShot(state.audioFile,audio.currentTime);
   if(scene && !energy.hidden)
     direction.textContent=state.safe||reduceMotion?'Camera paused for reduced motion':scene.label+' · Markers show energy jumps';
@@ -244,6 +261,7 @@ function paintDirection(){
 async function updateDirector(){
   const file=state.audioFile;
   energy.hidden=true;
+  unread=null;
   direction.hidden=!state.director;
   direction.textContent=file?'Analysing track…':'Load a track for automatic camera moves';
   if(!file) return;
@@ -267,13 +285,16 @@ async function updateDirector(){
     energy.hidden=false;
     paintDirection();
   }catch{
-    if(file===state.audioFile) direction.textContent='Audio analysis failed. Turn off Director to export.';
+    if(file!==state.audioFile) return;
+    unread=file;
+    paintDirection();
   }
 }
 control(()=>{ $('director').checked=state.director; });
 $('director').addEventListener('change',e=>{state.director=e.target.checked;updateDirector();});
 audio.addEventListener('loadedmetadata',updateDirector);
 $('tSafe').addEventListener('change',()=>queueMicrotask(paintDirection));
+$('exportDialog').addEventListener('close',paintDirection);
 updateDirector();
 seek.addEventListener('input',()=>{
   seeking=true;
@@ -289,7 +310,9 @@ audio.addEventListener('timeupdate',()=>{
   paintDirection();
   paintPlayhead();
 });
-function tryAutoFetchLyrics(){
+// The tags may take seconds to read, and an export may have begun by then.
+const tryAutoFetchLyrics=()=>whenFree(autoFetchLyrics);
+function autoFetchLyrics(){
   // The demo ships its own lyrics. Relying on `lyr.loaded` alone would be a race
   // against the tag read, so it's stated outright.
   if(DEMO.enabled || fromLibrary || state.audioFile===sampleFile) return;
@@ -357,10 +380,12 @@ control(paintMode);
 
 // Mode stays clickable while the visualiser is off — you may well be setting
 // it up before switching back on — but it's dimmed to show it isn't doing
-// anything right now.
+// anything right now. Animate Image keeps it off whatever this switch says.
 function paintVisualiser(){
   $('tVisualiser').checked=state.visualiser;
-  $('modeSeg').classList.toggle('inert',!state.visualiser);
+  $('modeSeg').classList.toggle('inert',!state.visualiser || photoOnly());
+  $('visualHint').textContent=photoOnly()
+    ? 'Not drawn: the background photo is set to Animate Image. Image + Visualizer brings it back.' : '';
   paintSectionSummaries();
 }
 $('tVisualiser').addEventListener('change',e=>{
@@ -368,6 +393,7 @@ $('tVisualiser').addEventListener('change',e=>{
   paintVisualiser();
 });
 control(paintVisualiser);
+document.addEventListener('vb:photo',paintVisualiser);
 
 const themeRow=$('themeRow');
 Object.entries(THEMES).forEach(([key,t])=>{
@@ -385,7 +411,7 @@ function paintThemes(){
   document.querySelectorAll('.theme-btn').forEach(b=>{
     const t=THEMES[b.dataset.theme];
     b.classList.toggle('on',b.dataset.theme===state.theme);
-    b.classList.toggle('pending',t.dynamic==='auto'&&!t.ready);
+    b.classList.toggle('pending',t.ready===false);      // Auto and Image without a picture
     b.querySelector('.sw').style.background=
       `linear-gradient(135deg,${t.accents[0]},${t.accents[1]})`;
   });
@@ -395,12 +421,18 @@ function paintThemes(){
       ? (t.ready ? (t.mono?'Taken from the cover art — it reads as monochrome.'
                          :'Taken from the cover art.')
                  : 'Load a track with cover art, or upload one, and this follows it.')
+      : t.dynamic==='image'
+      ? (t.from==='photo' ? (t.mono?'Taken from the background photo — it reads as monochrome.'
+                                   :'Taken from the background photo.')
+        : t.from==='saved' ? 'Saved colours, because the photo isn’t available.'
+        : 'Neutral colours until a background photo is added.')
       : t.dynamic==='custom' ? 'Your colours. Accents run brightest to darkest.' : '';
   $('customColors').hidden = t.dynamic!=='custom';
 }
 
 function setTheme(k){
   state.theme=k;
+  if(k==='image') applyImagePalette(state.customBgImage);
   buildSpokeColors();
   paintThemes();
   queueSavePrefs();
@@ -437,16 +469,19 @@ $('ccFromArt').addEventListener('click',()=>{
 // Re-derived whenever the cover art changes. Cover framing applies to ID3 art
 // too, not just uploads, so its controls follow whether any art exists at all.
 onPaletteChange(()=>{
-  if(state.theme==='auto') buildSpokeColors();
+  if(state.theme==='auto' || state.theme==='image') buildSpokeColors();
   paintThemes();
   showFraming('coverFrameCtl', !!state.art);
 });
 
 control(syncCustomToTheme);
+control(()=>applyImagePalette(state.customBgImage));
 
 /* ---------------- lyrics controls ---------------- */
-control(()=>{ $('tLyrics').checked=state.lyrics; });
-$('tLyrics').addEventListener('change',e=>state.lyrics=e.target.checked);
+// The photo panel has the same switch again.
+function paintLyricSwitches(){ $('tLyrics').checked=$('tPhotoLyrics').checked=state.lyrics; }
+control(paintLyricSwitches);
+$('tLyrics').addEventListener('change',e=>{ state.lyrics=e.target.checked; paintLyricSwitches(); });
 function firstLyric(){
   return lyr.timed.find(line=>line.text.trim() && line.time-lyr.offsetMs/1000<audio.duration);
 }
@@ -591,6 +626,7 @@ $('lyrEstimateBtn').addEventListener('click',async()=>{
   lyrStatus(`Estimated ${n} line${n===1?'':'s'} — analysing the vocal for onsets…`);
   try{
     const onsets=await getOnsets(state.audioFile);
+    await free({asked:true});
     // Undone, replaced or retimed meanwhile: these aren't the lines it was for.
     if(revision!==lyricsRevision()) return;
     let refined=0;
@@ -721,6 +757,7 @@ for(const [id,key] of Object.entries({tFlash:'flash',tParticles:'particles',tSha
   control(()=>{ $(id).checked=state[key]; });
   $(id).addEventListener('change',e=>{ state[key]=e.target.checked; });
 }
+$('tSafe').addEventListener('change',()=>photo.hint());
 
 /* ---------------- custom assets ---------------- */
 // Library projects restore images as well as toggles. Framing is offered for
@@ -763,6 +800,8 @@ function paintFraming(p){
     document.querySelectorAll('#vidRateSeg button')
       .forEach(b=>b.classList.toggle('on',+b.dataset.rate===state.vidRate));
   }
+  // The focus pad outlines what the sliders leave in the frame.
+  if(p==='bg') photo?.paint();
 }
 
 function wireFraming(p){
@@ -786,6 +825,8 @@ function wireFraming(p){
 wireFraming('bg');
 wireFraming('cover');
 wireFraming('vid');
+photo=initFocus({framing:()=>paintFraming('bg')});
+control(photo.paint);
 // Declared, not assigned, so the palette hook below can call it whenever the
 // art arrives regardless of where that lands relative to this section.
 function showFraming(id,on){ $(id).hidden=!on; }
@@ -797,16 +838,21 @@ function showFraming(id,on){ $(id).hidden=!on; }
 function applyBackgroundImage(img){
   edit('Background image',()=>{
     state.customBgImage=null;      // resetFraming would redraw the outgoing one
+    // What was composed around the last picture, and its colours, go with it.
+    Object.assign(state,{focus:[],focusSize:20,textVertical:'default',textWide:'default',
+      shadeVertical:false,shadeWide:false,imagePalette:[]});
     resetFraming('bg');
     buildCustomBg(img);
     state.customBg=true;
+    applyImagePalette(img,true);
+    photo.paint();
     paintUploads();
   });
   queueProject();
 }
 $('bgBtn').addEventListener('click',()=>$('bgInput').click());
 $('bgInput').addEventListener('change',e=>{
-  loadImageFile(takeFile(e.target), applyBackgroundImage);
+  loadImageFile(takeFile(e.target), 'background', img=>{ setStatus(''); applyBackgroundImage(img); }, unreadable);
 });
 $('tCustomBg').addEventListener('change',e=>{
   if(e.target.checked && !state.customBgCanvas){
@@ -828,6 +874,7 @@ function useAsVideoBg(file){
       state.videoBg=true;
       resetFraming('vid');
       paintUploads();
+      photo.hint();
     });
     queueProject();
   });
@@ -842,6 +889,7 @@ $('tVideoBg').addEventListener('change',e=>{
   }
   state.videoBg=e.target.checked;
   followAudio();
+  photo.hint();
 });
 function followAudio(){
   if(state.videoBg && video.src && !audio.paused) video.play().catch(()=>{});
@@ -851,7 +899,8 @@ initVideoBg();
 
 $('coverBtn').addEventListener('click',()=>$('coverInput').click());
 $('coverInput').addEventListener('change',e=>{
-  loadImageFile(takeFile(e.target), img=>{
+  loadImageFile(takeFile(e.target), 'cover', img=>{
+    setStatus('');
     edit('Cover art',()=>{
       state.customArt=img;
       state.useCustomArt=true;
@@ -860,7 +909,7 @@ $('coverInput').addEventListener('change',e=>{
       paintUploads();
     });
     queueProject();
-  });
+  }, unreadable);
 });
 $('tCoverArt').addEventListener('change',e=>{
   if(e.target.checked && !state.customArt){
@@ -900,7 +949,7 @@ document.addEventListener('vb:recording',()=>setTimeout(paintFormat));
 initRecorder({changed:queueProject});
 initSafeZones(queueSavePrefs);
 // Loading a different track mid-take would splice two songs into one file.
-audio.addEventListener('emptied',stopRecording);     // also a take still seeking
+audio.addEventListener('emptied',stopRecording);     // also a take about to roll
 
 /* ---------------- full screen player ---------------- */
 const watch=initWatch();
@@ -996,7 +1045,7 @@ document.addEventListener('keydown',e=>{
   }
   else if(e.key==='l'||e.key==='L'){
     state.lyrics=!state.lyrics;
-    $('tLyrics').checked=state.lyrics;
+    paintLyricSwitches();
     paintLyricJump();
     queueSavePrefs();
   }
@@ -1032,7 +1081,7 @@ sections.forEach(d=>{
 function paintSectionSummaries(){
   const t=THEMES[state.theme];
   const mode=state.mode==='eclipse'?'Black Hole':state.mode.charAt(0).toUpperCase()+state.mode.slice(1);
-  $('sumVisuals').textContent=`${state.visualiser?mode:'Off'} · ${t?t.label:''}`;
+  $('sumVisuals').textContent=`${state.visualiser && !photoOnly()?mode:'Off'} · ${t?t.label:''}`;
   $('sumBg').textContent = state.videoBg ? 'Video'
     : state.customBg ? 'Image'
     : state.artBg ? 'Album art'
@@ -1136,6 +1185,11 @@ function applyIdea(file,idea,director){
   const applied=timeline.applyDraft(file,idea.cuts,()=>{
     applyPreset(idea.base.style);
     setDirector(director);
+    // Made for an animated photo it comes with a movement of its own.
+    if(idea.amount!==undefined){
+      Object.assign(state,{photoMove:true,photoAmount:idea.amount});
+      photo.paint();
+    }
     drafted.set(JSON.stringify(captureCurrentStyle()),idea.name);
   },idea.name);
   if(!applied) return setStatus('Finish moving the block and try again.',true);
@@ -1158,9 +1212,11 @@ function paintLook(event){
   $('activeLook').textContent=automatic?'Automatic selection':cut?'Scene · '+cut.name:'Base · '+(idea||name);
   $('baseNotice').hidden=!cut;
   $('baseNotice').textContent=!cut?'':cut.name+' is active. '+(activeTool==='lyrics'
-    ?'Changes here apply to all scenes.':'Manual style controls affect the base only.');
+    ?'Changes here apply to all scenes.':'Manual style controls affect the base only. To see them, remove the scene in the timeline.');
   $('styleHelp').textContent=cut?'Choosing a style replaces this scene.':'';
   paintLettering(false,event?.type==='click' && event.target);
+  photo?.hint();
+  paintDirection();      // a scene with depth may have come or gone
   tiles?.refresh();
 }
 // What the viewer sees: the base style, with the active scene's over it.
@@ -1274,7 +1330,8 @@ function repaint(values){
   const has=(...some)=>some.some(key=>keys.includes(key));
   if(has('background') && !state.customBgImage) state.customBgCanvas=null;
   if(has('cover','useCustomArt')) refreshArt();      // the Auto theme as well
-  if(keys.some(key=>/^background$|^(bg|cover)(Fit|Zoom|X|Y)$/.test(key))) reframeBackgrounds();
+  if(keys.some(key=>/^background$|^(bg|cover)(Fit|Zoom|X|Y)$|^focus|^text(Vertical|Wide)$/.test(key)))
+    reframeBackgrounds();
   if(has('video')) restoreVideo(values.video);
   if(has('vidRate')) setVideoRate(state.vidRate);
   if(has('videoBg')) followAudio();
@@ -1289,7 +1346,7 @@ function repaint(values){
 }
 
 initSliders();
-initProjects(DEMO.enabled,isRecording);
+initProjects(DEMO.enabled,isExporting);
 audio.addEventListener('loadedmetadata',()=>{
   startProject(restored);
   restored=null;
@@ -1312,6 +1369,8 @@ if(restored){
     if(files.background){
       buildCustomBg(await image(files.background));
       showFraming('bgFrame',true);
+      applyImagePalette(state.customBgImage);
+      photo.paint();
     }
     if(files.video){
       restoreVideo(files.video);

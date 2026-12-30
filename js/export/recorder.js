@@ -5,6 +5,8 @@ import {planarFrame} from './video-frame.js';
 import {prepareStructure} from '../audio/structure.js';
 import {prepareDirector} from '../audio/director.js';
 import {songLines} from '../ui/sections.js';
+import {prepareTake,shortfall} from '../edit/prepare.js';
+import {hold} from '../core/take.js';
 import {pickHighlight} from '../audio/highlight.js';
 import {FORMATS} from '../core/format.js';
 import {OUTPUTS,planBatch,runBatch,exportTime} from './batch.js';
@@ -52,7 +54,8 @@ let rec=null, chunks=[], ticker=null, startedAt=0, warned=false, stopAt=null;
 let capture=null;
 let forget=()=>{};     // drops a Best part still being looked for; see initRecorder
 let release=()=>{};    // lets go of the files of the last export of several
-let unroll=null;       // calls off a take that is still seeking to its start
+let unroll=null;       // calls off a take that has not begun to roll, saying why
+let letGo=()=>{};      // ends the hold on what the take is made of, see core/take.js
 
 function liveVideo(canvas,fps){
   if(!globalThis.MediaStreamTrackGenerator || !globalThis.VideoFrame){
@@ -91,7 +94,7 @@ async function probeMP4(){
     };
     const [aac,at30,at60]=await Promise.all([can(AudioEncoder,audioConfig(48000,2)),
       can(VideoEncoder,videoConfig(30,W,H)),can(VideoEncoder,videoConfig(60,W,H))]);
-    return {30:aac && at30, 60:aac && at60};
+    return {30:aac && at30, 60:aac && at60, aac};
   }catch{ return {30:false,60:false}; }
 }
 
@@ -131,6 +134,8 @@ function extFor(mime){ return mime.includes('mp4')?'mp4':'webm'; }
 
 const fileBase=()=>($('projectName').value.trim() || `${(state.artist&&state.artist!=='Unknown artist')?state.artist+' - ':''}${state.title||'visualizer'}`)
   .replace(/[\\/:*?"<>|]/g,'_');
+// To go after what was saved.
+const noted=()=>{ const text=shortfall(); return text && '. '+text; };
 const megabytes=blob=>`${(blob.size/1048576).toFixed(1)} MB`;
 
 function save(blob,mime,name=`${fileBase()}.${extFor(mime)}`){
@@ -155,6 +160,7 @@ function tick(){
 // The take is over before anyone is told, so undo and the format come back.
 function cleanup(){
   rec=null; unroll=null;
+  letGo();
   capture?.stop(); capture=null;
   clearInterval(ticker); ticker=null;
   $('recBtn').classList.remove('recording');
@@ -164,13 +170,15 @@ function cleanup(){
 
 export function stopRecording(){
   if(!rec) return;
-  if(unroll){ unroll(); return; }
+  // Only another song calls this so early, and its range is painted by now.
+  if(unroll){ unroll('Recording cancelled: the song changed'); return; }
   if(rec.state!=='inactive') rec.stop();   // onstop assembles and downloads
   audio.pause();
 }
 
 export function startRecording(fps){
   if(isRecording()) { stopRecording(); return; }
+  if(unroll){ unroll('Recording cancelled'); return; }
   if(rec || $('exportDialog')?.open) return;
   if(!state.hasTrack){ recStatus('Load a track first',true); return; }
   if(!(recWindow().to>recWindow().from)){ recStatus('Invalid recording range',true); return; }
@@ -196,11 +204,17 @@ export function startRecording(fps){
 
   forget();
   release();
+  const file=state.audioFile, was=audio.currentTime;
+  // A take that came to nothing leaves the song where it was.
+  const back=()=>{ if(file===state.audioFile && audio.currentTime!==was) audio.currentTime=was; };
+  let lacking='';
   chunks=[]; warned=false;
   rec.ondataavailable=e=>{ if(e.data && e.data.size) chunks.push(e.data); };
   rec.onerror=e=>{
     recStatus('Recording failed — '+((e.error&&e.error.name)||'unknown error'),true);
     cleanup();
+    audio.pause();
+    back();
   };
   rec.onstop=()=>{
     cleanup();
@@ -208,7 +222,7 @@ export function startRecording(fps){
     chunks=[];
     if(!blob.size){ recStatus('Nothing was captured',true); return; }
     save(blob,mime);
-    recStatus(`Saved ${extFor(mime).toUpperCase()} · ${(blob.size/1048576).toFixed(1)} MB`);
+    recStatus(`Saved ${extFor(mime).toUpperCase()} · ${megabytes(blob)}`+lacking,!!lacking);
   };
 
   // Roll from the in point (the top of the track unless a range is set) —
@@ -220,31 +234,42 @@ export function startRecording(fps){
     unroll=null;                       // rolling: from here a stop saves
     // The editor's slow-motion aid must never leak into an export.
     audio.playbackRate=1;
+    letGo=hold('recording');
+    lacking=noted();
     try{rec.start(1000);}
-    catch(error){cleanup();recStatus(error.message,true);return;}
+    catch(error){cleanup();back();recStatus(error.message,true);return;}
     startedAt=performance.now();
     audio.play().catch(()=>{if(isRecording()) stopRecording();});
-    $('otherWays').open=true;          // the way to stop it stays in sight
     $('recBtn').classList.add('recording');
     $('recBtn').textContent='Stop & save';
-    document.dispatchEvent(new Event('vb:recording'));   // undo stands down meanwhile
     clearInterval(ticker);
     ticker=setInterval(tick,250);
     tick();
   };
   audio.pause();
-  if(Math.abs(audio.currentTime-win.from)>0.01){
+  const waiting=new AbortController();
+  unroll=why=>{
+    waiting.abort();
+    audio.removeEventListener('seeked',begin);
+    document.removeEventListener('visibilitychange',roll);
+    cleanup();
+    back();
+    recStatus(why,true);
+  };
+  $('otherWays').open=true;            // the way to stop it stays in sight
+  $('recBtn').textContent='Cancel recording';
+  document.dispatchEvent(new Event('vb:recording'));   // undo and the rest stand down meanwhile
+  const roll=()=>{
+    // After a wait the tab may be hidden, where only frozen frames would come.
+    if(document.hidden) return document.addEventListener('visibilitychange',roll,{once:true});
+    if(Math.abs(audio.currentTime-win.from)<=0.01) return begin();
     audio.addEventListener('seeked',begin,{once:true});
-    unroll=()=>{
-      audio.removeEventListener('seeked',begin);
-      cleanup();
-      // Only another song does this, and its range is painted by now.
-      recStatus('Recording cancelled: the song changed',true);
-    };
     audio.currentTime=win.from;
-  }else{
-    begin();
-  }
+  };
+  // Not before everything it goes by is there, or the video would start standing still.
+  const take=rec, ready=prepareTake({signal:waiting.signal,say:recStatus});
+  if(!ready) return roll();
+  ready.then(()=>{ if(rec===take) roll(); },error=>{ if(rec===take) unroll?.(error.message); });
 }
 
 // `changed` saves a range that was set without an event of its own.
@@ -276,7 +301,7 @@ export function initRecorder({changed=()=>{}}={}){
       :`${fmtTime(o.from)}–${fmtTime(o.to)} · ${length(o)}`;
     $('recFormatHint').hidden=!multi;
     $('recFormatHint').textContent=`Real time records one file, in the project’s ${FORMATS[state.format].label}, over the selected range.`;
-    btn.disabled=!isRecording() && (!valid || !canRecord);
+    btn.disabled=!rec && (!valid || !canRecord);
     $('fullSong').disabled=!ready;
     $('shortClip').disabled=!ready || audio.duration<=10;
     $('customRange').disabled=!ready;
@@ -300,9 +325,14 @@ export function initRecorder({changed=()=>{}}={}){
     $('bestSeg').setAttribute('aria-busy',String(!!finding));
     $('exportPick').hidden=ready || !document.body.classList.contains('starting');
     const lacks=encodes && !encodes[state.recFps];
+    const insecure=!globalThis.isSecureContext;
+    const reason=insecure?'MP4 export needs HTTPS or localhost.'
+      :encodes?.aac===false?'MP4 needs AAC sound, which this browser can\'t encode.'
+      :'This browser can\'t encode MP4 video.';
+    const way=(insecure?' Open the app that way':' Try Edge or Chrome on Windows or Mac')+(canRecord?', or record in real time below.':'.');
     const unavailable=encodes?.[30]
       ? `MP4 at ${state.recFps} fps is unavailable here. Choose 30 fps.`
-      : 'MP4 encoding is unavailable here. '+(canRecord?'Use real-time recording below.':'Try a browser with WebCodecs.');
+      : reason+way;
     $('exportSummary').textContent=!ready?'Add a playable song to export your video.'
       :multi?(lacks?unavailable:planned(plan))
       :!valid?'Choose an end time after the start.'
@@ -372,13 +402,19 @@ export function initRecorder({changed=()=>{}}={}){
       time.textContent=exportTime(v,first?(now-first.at)/1000:0,first?.v);
     };
     dialog.showModal();
+    let letGo=()=>{};
     try{
+      // Once for all the files, which are then made of the same.
+      await prepareTake({signal,say:text=>{ heading.textContent=text; }});
+      letGo=hold('export');
+      const lacking=noted();
+      if(heading.textContent!=='Rendering MP4') heading.textContent='Rendering MP4';
       const {makeMP4}=await import('./mp4.js');
       const render=(span,progress)=>makeMP4(span,fps,signal,progress);
       if(!multi){
         const blob=await render(range,progress);
         save(blob,'video/mp4');
-        recStatus(`Saved MP4 · ${megabytes(blob)}`);
+        recStatus(`Saved MP4 · ${megabytes(blob)}`+lacking,!!lacking);
       }else{
         // Not imported above: render.js imports this module.
         const {withFormat}=await import('../render/render.js');
@@ -395,10 +431,10 @@ export function initRecorder({changed=()=>{}}={}){
           }});
         const report=[
           cancelled && 'Export cancelled.',
-          saved.length && `Saved ${saved.map(j=>j.label).join(' and ')}.`,
+          saved.length && `Saved ${saved.map(j=>j.label).join(' and ')}${lacking||'.'}`,
           ...failed.map(({job,error})=>`${job.label} failed: ${error.message}`)
         ].filter(Boolean).join(' ');
-        recStatus(report||'Export cancelled',cancelled||failed.length>0);
+        recStatus(report||'Export cancelled',cancelled||failed.length>0||!!lacking);
       }
     }catch(error){
       if(!signal.aborted) $('otherWays').open=true;     // where that recording is
@@ -406,6 +442,7 @@ export function initRecorder({changed=()=>{}}={}){
     }finally{
       audio.removeEventListener('emptied',stop);
       dialog.close();
+      letGo();
     }
   });
 
@@ -420,7 +457,7 @@ export function initRecorder({changed=()=>{}}={}){
     .forEach(x=>x.classList.toggle('on',+x.dataset.fps===state.recFps));
   document.querySelectorAll('#fpsSeg button').forEach(b=>{
     b.addEventListener('click',()=>{
-      if(isRecording()) return;      // switching mid-take would desync the stream
+      if(rec) return;                // switching mid-take would desync the stream
       state.recFps=+b.dataset.fps;
       paintFps();
       summary();
@@ -439,7 +476,7 @@ export function initRecorder({changed=()=>{}}={}){
   if(encodes) settled();
   else probeMP4().then(found=>{ encodes=found; settled(); });
   if(canRecord && extFor(bestMime())!=='mp4') $('recHint').append(' It saves a WebM file here, not MP4.');
-  other.querySelector('summary').addEventListener('click',e=>{ if(isRecording()) e.preventDefault(); });
+  other.querySelector('summary').addEventListener('click',e=>{ if(rec) e.preventDefault(); });
 
   /* --- in / out points --- */
   const rangeRow=$('recRangeRow'), fromIn=$('recFrom'), toIn=$('recTo');
@@ -448,7 +485,7 @@ export function initRecorder({changed=()=>{}}={}){
     rangeRow.hidden=!state.recRange;
     fromIn.value=fmtTime(state.recFrom);
     toIn.value=state.recTo?fmtTime(state.recTo):'';
-    if(isRecording()) return;
+    if(rec) return;
     if(state.recRange && Number.isFinite(audio.duration)){
       const w=recWindow();
       recStatus(w.to>w.from
@@ -499,13 +536,13 @@ export function initRecorder({changed=()=>{}}={}){
   bestButtons.forEach(b=>b.addEventListener('click',()=>findBest(+b.dataset.best)));
 
   $('fullSong').onclick=()=>{
-    if(isRecording()) return;
+    if(rec) return;
     forget();
     state.recRange=custom=false;
     paintRange();
   };
   $('shortClip').onclick=()=>{
-    if(isRecording()) return;
+    if(rec) return;
     forget();
     state.recFrom=Math.max(0,Math.floor(Math.min(audio.currentTime,audio.duration-10)));
     state.recTo=state.recFrom+10;
@@ -514,7 +551,7 @@ export function initRecorder({changed=()=>{}}={}){
     paintRange();
   };
   $('customRange').onclick=()=>{
-    if(isRecording()) return;
+    if(rec) return;
     forget();
     state.recRange=custom=true;
     paintRange();

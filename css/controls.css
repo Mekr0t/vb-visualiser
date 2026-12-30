@@ -78,9 +78,9 @@ input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:3
 .theme-btn.on{color:var(--text)}
 .theme-btn.on .sw{border-color:#fff}
 .theme-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-/* Six themes wrap to two rows; keep them from going postage-stamp small */
-.theme-btn{flex:1 1 26%;min-width:58px}
-/* Auto has nothing to show until a cover has been read */
+/* Seven themes wrap to two rows; keep them from going postage-stamp small */
+.theme-btn{flex:1 1 21%;min-width:52px}
+/* Auto and Image have nothing to show until there is a picture to read */
 .theme-btn.pending .sw{opacity:.35}
 
 /* Custom theme pickers */
@@ -146,6 +146,20 @@ input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:3
   border-left:2px solid var(--line);
 }
 .fit-seg button{min-height:32px;font-size:12px}
+
+/* Composing around the background photo */
+/* Holds the hidden status text, which would else make the page itself scroll. */
+#photoCtl{position:relative}
+.focus-pad{display:flex;justify-content:center;min-width:0}
+/* The canvas is sized by script, and must not widen the panel meanwhile. */
+#focusPad{display:block;max-width:100%;cursor:crosshair;touch-action:none;user-select:none}
+#focusPad:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.place-seg{display:grid;grid-template-columns:repeat(3,1fr)}
+.place-seg button{min-height:36px}
+.toggle:has(input:disabled){opacity:.45;cursor:default}
+.mini-btn[hidden]{display:none}
+#photoHint:empty,#photoModeHint:empty,#visualHint:empty{display:none}
+.mode-seg button{min-height:36px;flex:1 1 auto;padding:4px 6px;line-height:1.2}
 
 .slider-row{display:flex;flex-direction:column;gap:6px}
 .slider-row .lbl{display:flex;justify-content:space-between;font-size:12px;color:var(--dim)}

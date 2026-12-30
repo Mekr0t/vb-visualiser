@@ -1,7 +1,9 @@
-import {transitionAt,composite} from './transitions.js';
+import {transitionAt,composite,smooth,lendBuffer} from './transitions.js';
+import {poseAt,cameraRoom,cameraRect,pulseAt,pulseRect,STILL} from './camera.js';
+import {photoShown,photoDirected,photoOnly,photoCut,photoCueAt,resolvePhoto,drawSweep,defocus} from './photo-cuts.js';
 import {depthCue,depthPass} from './depth-type.js';
 import {ART_MODES} from '../core/config.js';
-import {W,H,G,OW,OH,OVERSCAN,FORMATS,setFrame,inFrame} from '../core/format.js';
+import {W,H,G,OW,OH,OVERSCAN,FORMATS,setFrame,inFrame,placeKey,shadeKey} from '../core/format.js';
 import {artScene,artLyrics,artAnimations} from './art.js';
 import { THEMES, LYRIC_FONTS, LYRIC_ANIMS, DEPTH_MODES, reduceMotion } from '../core/config.js';
 import { state } from '../core/state.js';
@@ -11,14 +13,15 @@ import { optics } from './optics.js';
 import {depthScene} from './depth.js';
 import { currentShot, depthMotion } from '../audio/director.js';
 import { $, hexToRgb, mixHex, withAlpha, rr, ellip, wrapFit, wrapReadable, inkReach, squeeze, fmtTime, easeOut, clamp, drawImageFramed } from '../core/utils.js';
-import { coverFrame, vidFrame, fitted } from './assets.js';
-import { video, videoReady } from './videobg.js';
+import { coverFrame, vidFrame, fitted, cameraLayers, lendLayers } from './assets.js';
+import { videoFrame } from './videobg.js';
 import { audio, graph } from '../audio/audio.js';
 import { isRecording, isExporting } from '../export/recorder.js';
 import { dyn, detectBeat, resetBeat } from '../audio/beat.js';
 import { spawnBurst, stepParticles, drawParticles, clearParticles } from './particles.js';
 import { getDisplay, lyr, resetLyricAnim } from '../lyrics/lyrics.js';
 import {createGate,moving,redraw} from '../core/pace.js';
+import {holding} from '../core/take.js';
 import { clock, mulberry32, mediaTime, mediaPaused, wallMs, rand, analyser } from '../core/clock.js';
 
 // Where the frame goes: the stage, or for the length of a renderView() call the
@@ -64,17 +67,22 @@ export function applyFormat(){
 }
 /* Runs the async `work` (makeMP4, say) with the stage in another format, and
    puts it back however that ends. state.format is left alone, so neither undo
-   nor the autosave nor the previews see any of it. */
+   nor the autosave nor the previews see any of it. Canvases made for a format
+   that isn't the project's go when it does. */
 export async function withFormat(name,work){
   if(!Object.hasOwn(FORMATS,name)) throw Error('Unknown format: '+name);
   if(borrowed || clock.offline || isRecording()) throw Error('The renderer is busy');
   borrowed=name;
+  const own=name===state.format, letGo=own ? [] : [lendLayers(name),lendBuffer(name)];
+  const had=own || typeLayers[name];
   try{
     fitStage();
     return await work();
   }finally{
     borrowed=null;
     fitStage();
+    letGo.forEach(run=>run());
+    if(!had) delete typeLayers[name];
   }
 }
 
@@ -508,8 +516,17 @@ const readable=font=>G.text.readable*(font.scale||1);
    enlarges it about the middle: the beat zoom the whole picture, the camera of
    the Director the lyrics. drawFrame() sets both. */
 let beatZoom=1, cameraZoom=1;
-// The room from the middle to that line, for something drawn at scale `k`.
-const lyricRoom=(k=1)=>(W/2-G.edge)/(beatZoom*cameraZoom*k);
+/* The lyrics composed beside the photo (`blocks` in format.js), or null for the
+   format's own stack; drawFrame() sets it. `y` includes lyrPos. `beat`,
+   `camera` and `lift` are the most the zooms and the Director ever do, so that
+   a block doesn't change size or place with the music. */
+let block=null;
+const middle=()=>block ? block.cx : W/2;
+// The room from the middle of the text to that line, for something drawn at
+// scale `k`. The beat zooms about W/2, which carries a middle off it outwards.
+const lyricRoom=(k=1)=>block
+  ? (W/2-G.edge-Math.abs(block.cx-W/2)*block.beat)/(block.beat*block.camera*k)
+  : (W/2-G.edge)/(beatZoom*cameraZoom*k);
 // Half the width of the dark stroke of outlineText().
 const outlineReach=px=>state.lyrOutline>1 ? px*.08*state.lyrOutline/100 : 0;
 // Shrinks a wrapFit() result of which a row would cross that line. `grow` is how
@@ -521,12 +538,57 @@ function keepInside(fit,weight,family,grow=1){
     const end=grow>1 ? Math.max(ctx.measureText(words[0]).width,ctx.measureText(words.at(-1)).width) : 0;
     return inkReach(ctx,row)+(grow-1)*end/2+outlineReach(fit.px);
   }));
-  const room=lyricRoom();
+  // A block may not run on across the photo's subject either.
+  const room=block
+    ? Math.min(lyricRoom(),block.w/2/block.camera+outlineReach(fit.px)) : lyricRoom();
   if(reach>room){
     fit.px*=room/reach;
     ctx.font=`${weight} ${fit.px}px ${family}`;
   }
   return fit;
+}
+
+/* Moves a block whose ink, from `up` above its baseline `y` to `down` below it,
+   would leave the space between the watermark and the card, and shrinks it if
+   it is taller than that space. */
+function fitBlock(y,up,down){
+  const margin=24, {beat,camera,lift}=block, pivot=block.y;
+  // The card and the watermark zoom with the beat, as the text does; the edges
+  // of the frame don't.
+  let top=Math.max(state.wm ? G.mark.text[1]+margin : G.edge, H/2-(H/2-G.edge)/beat)+lift;
+  let bottom=Math.min(G.text.floor(state.card), state.card ? G.card.y-margin : H-G.edge,
+    H/2+(H/2-G.edge)/beat);
+  // The Director zooms about the block's own anchor.
+  top=Math.max(top,pivot+(top-pivot)/camera);
+  bottom=Math.min(bottom,pivot+(bottom-pivot)/camera);
+  const f=Math.min(1,(bottom-top)/(up+down));
+  ctx.translate(block.cx,clamp(y,top+f*up,bottom-f*down));
+  ctx.scale(f,f);
+  ctx.translate(-block.cx,-y);
+}
+
+// Darkens the side of the photo the block is on, for as long as the song lasts.
+function drawShade(){
+  const {place,cx,w,y}=block, past=w/2+W*.06, drop=H*.22;
+  ctx.save();
+  let g, rect=[OX,OY,OW,OH];
+  if(place==='center'){
+    const rx=w*.65, ry=drop*1.2;
+    ctx.translate(cx,y); ctx.scale(rx,ry);
+    g=ctx.createRadialGradient(0,0,0,0,0,1);
+    rect=[(OX-cx)/rx,(OY-y)/ry,OW/rx,OH/ry];
+  }else{
+    g=ctx.createLinearGradient(...{
+      left:[OX,0,cx+past,0], right:[OX+OW,0,cx-past,0],
+      top:[0,OY,0,y+drop], bottom:[0,OY+OH,0,y-drop]
+    }[place]);
+  }
+  g.addColorStop(0,'rgba(0,0,0,0.6)');
+  g.addColorStop(.6,'rgba(0,0,0,0.45)');
+  g.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle=g;
+  ctx.fillRect(...rect);
+  ctx.restore();
 }
 
 // Dark stroke behind the glyphs. Not decoration: the album-art background can
@@ -602,7 +664,7 @@ function layoutWordRow(items,y,px,fx){
   });
   const last=m[m.length-1];
   const visual=m.reduce((n,w)=>n+w.adv,0)-(last.adv-last.gw);
-  let x=W/2-visual/2;
+  let x=middle()-visual/2;
   for(const w of m){ fx(w, x+w.gw/2, y, px); x+=w.adv; }
 }
 
@@ -891,9 +953,10 @@ function drawLyrics(disp,cue){
   const font=LYRIC_FONTS[state.lyrFont]||LYRIC_FONTS.grotesk;
   const hi=state.lyrThemeColor?acc[1]:state.lyrColor;
   const s=(state.lyrSize/100)*(font.scale||1);
-  const {base,step,maxW,floor,phrase}=G.text;
+  const {base,step,floor,phrase}=G.text;
   const steps=state.lyrPos-50;
-  let yActive=base+steps*step;
+  const cx=middle(), maxW=block ? Math.min(block.w,2*lyricRoom()) : G.text.maxW;
+  let yActive=block ? block.y : base+steps*step;
   const slide=(1-easeOut(disp.animP))*G.text.slide;
   const FAMILY=font.stack;
   const ghostPx=34*s;
@@ -946,13 +1009,19 @@ function drawLyrics(disp,cue){
     }
     if(text){
       const fit=wrapFit(ctx,lyricCase(text),maxW,font.active,FAMILY,Math.min(phrase.max,phrase.size*s),28,phrase.rows);
-      if(G.squeeze) squeeze(ctx,fit,maxW,font.active,FAMILY);
+      if(G.squeeze||block) squeeze(ctx,fit,maxW,font.active,FAMILY);
       keepInside(fit,font.active,FAMILY);
       const lift=reduceMotion?0:(1-easeOut(p))*36;
-      const mid=Math.min(yActive,phrase.floor(state.card)-fit.rows.length*fit.px*.56);
+      let mid=yActive;
+      if(block){
+        // Room for the largest group there could be: the next one of this line
+        // must not land anywhere else.
+        const tall=Math.min(phrase.max,phrase.size*s)*((phrase.rows-1)*.55+.75);
+        fitBlock(mid,tall,tall+36);
+      }else mid=Math.min(yActive,phrase.floor(state.card)-fit.rows.length*fit.px*.56);
       fit.rows.forEach((row,i)=>{
         const y=mid+(i-(fit.rows.length-1)/2)*fit.px*1.1+fit.px*.34;
-        paintWord(row,W/2,y,fit.px,1,lift,1,i===fit.rows.length-1?hi:'#FFFFFF');
+        paintWord(row,cx,y,fit.px,1,lift,1,i===fit.rows.length-1?hi:'#FFFFFF');
       });
     }
     ctx.restore();
@@ -969,10 +1038,14 @@ function drawLyrics(disp,cue){
       const glyph=lyricCase(cur.text).trim();
       if(glyph){
         const fit=wrapFit(ctx,glyph,maxW,font.active,FAMILY,G.text.word*s,44*s,1);
-        if(G.squeeze) squeeze(ctx,fit,maxW,font.active,FAMILY);
+        if(G.squeeze||block) squeeze(ctx,fit,maxW,font.active,FAMILY);
         keepInside(fit,font.active,FAMILY,1.16);
         const p=clamp((disp.t-cur.time)/0.22,0,1);
-        paintWord(fit.rows[0], W/2, Math.min(yActive,floor(state.card)-fit.px*.3), fit.px, 1+0.16*Math.sin(p*Math.PI), 0, 1, hi);
+        let y=yActive;
+        // By the largest size, so short and long words share a baseline.
+        if(block) fitBlock(y,G.text.word*s*1.35,G.text.word*s*.4+G.text.slide);
+        else y=Math.min(y,floor(state.card)-fit.px*.3);
+        paintWord(fit.rows[0], cx, y, fit.px, 1+0.16*Math.sin(p*Math.PI), 0, 1, hi);
       }
     }
     ctx.restore();
@@ -984,7 +1057,7 @@ function drawLyrics(disp,cue){
   const act = disp.active
     ? wrapReadable(ctx,lyricCase(disp.active),maxW,font.active,FAMILY,54*s,30*s,maxRows,readable(font))
     : null;
-  if(act && G.squeeze) squeeze(ctx,act,maxW,font.active,FAMILY);
+  if(act && (G.squeeze||block)) squeeze(ctx,act,maxW,font.active,FAMILY);
   // How far the word effects enlarge a word at their peak.
   if(act) keepInside(act,font.active,FAMILY,wordFxOk ? {pop:1.2,spotlight:1.07}[animKey]??1 : 1);
   const activeFont = act ? `${font.active} ${act.px}px ${FAMILY}` : null;
@@ -993,17 +1066,20 @@ function drawLyrics(disp,cue){
   // Keep the original spacing for the common one- and two-row cases; only
   // push the ghosts further out when the active block actually needs it.
   const below = Math.max(108*s, spread + (act?act.px*0.35:0) + ghostPx*1.2);
-  yActive=Math.min(yActive,floor(state.card)-below-ghostPx*.3);
-  const yPrev = yActive - Math.max(102*s, spread + (act?act.px*0.85:0) + ghostPx*0.5);
+  const above = Math.max(102*s, spread + (act?act.px*0.85:0) + ghostPx*0.5);
+  // Both ghosts count whether or not this line has them.
+  if(block) fitBlock(yActive,above+ghostPx*1.2,below+ghostPx*.45+G.text.slide);
+  else yActive=Math.min(yActive,floor(state.card)-below-ghostPx*.3);
+  const yPrev = yActive - above;
   const yNext = yActive + below;
 
   // previous line (ghosted) — shrinks to fit instead of cutting the line short
   if(disp.prev){
     const prev=keepInside(wrapFit(ctx,lyricCase(disp.prev),maxW,font.ghost,FAMILY,ghostPx,20*s,1),
       font.ghost,FAMILY);
-    outlineText(prev.rows[0], W/2, yPrev, prev.px);
+    outlineText(prev.rows[0], cx, yPrev, prev.px);
     ctx.fillStyle='rgba(255,255,255,0.30)';
-    ctx.fillText(prev.rows[0], W/2, yPrev);
+    ctx.fillText(prev.rows[0], cx, yPrev);
   }
 
   if(act){
@@ -1037,12 +1113,12 @@ function drawLyrics(disp,cue){
       rows.forEach((row,ri)=>{
         const y = rowY(ri);
         const tw=ctx.measureText(row).width;
-        const x0=W/2-tw/2;
+        const x0=cx-tw/2;
         // Outline once, under both passes — stroking inside the clip too
         // would double its weight across the sung part of the line.
-        outlineText(row, W/2, y, px);
+        outlineText(row, cx, y, px);
         ctx.fillStyle=withAlpha(hi, 0.42*alpha);   // unsung
-        ctx.fillText(row, W/2, y);
+        ctx.fillText(row, cx, y);
 
         let fillW=0;
         if(left>=row.length) fillW=tw;
@@ -1058,7 +1134,7 @@ function drawLyrics(disp,cue){
           ctx.rect(x0, y-px*1.1, fillW, px*1.5);
           ctx.clip();
           ctx.fillStyle=withAlpha(hi, alpha);      // sung
-          ctx.fillText(row, W/2, y);
+          ctx.fillText(row, cx, y);
           ctx.restore();
         }
         left-=row.length+1;
@@ -1066,9 +1142,9 @@ function drawLyrics(disp,cue){
     }else{
       rows.forEach((row,ri)=>{
         const y=rowY(ri);
-        outlineText(row, W/2, y, px);
+        outlineText(row, cx, y, px);
         ctx.fillStyle=withAlpha(hi, alpha);
-        ctx.fillText(row, W/2, y);
+        ctx.fillText(row, cx, y);
       });
     }
   }
@@ -1077,9 +1153,9 @@ function drawLyrics(disp,cue){
   if(disp.next){
     const next=keepInside(wrapFit(ctx,lyricCase(disp.next),maxW,font.ghost,FAMILY,ghostPx,20*s,1),
       font.ghost,FAMILY);
-    outlineText(next.rows[0], W/2, yNext, next.px);
+    outlineText(next.rows[0], cx, yNext, next.px);
     ctx.fillStyle='rgba(255,255,255,0.30)';
-    ctx.fillText(next.rows[0], W/2, yNext);
+    ctx.fillText(next.rows[0], cx, yNext);
   }
   ctx.restore();
 }
@@ -1328,6 +1404,81 @@ function footerFade(){
   return footers[G.name];
 }
 
+/* How much of the beat accent of the photo's camera the whole frame's Beat zoom
+   of the scene already does, 0..1. It eases from one scene to the next, as
+   nothing about the camera may jump at a cut. */
+export function beatShare(cuts,base,time){
+  let zoom=base;
+  for(const cut of cuts){
+    if(cut.time>time+.4) break;
+    zoom+=(cutStyle(cut).fxZoom-zoom)*smooth(clamp((time-cut.time)/.8+.5,0,1));
+  }
+  return zoom/100;
+}
+
+/* ---------------- the photo's own transitions ---------------- */
+
+// Under way in the photo at a moment of these cuts, null for nothing.
+export function photoNow(cuts,time,base=state){
+  if(!cuts.length || state.safe || reduceMotion || !photoDirected()) return null;
+  return photoCueAt(cuts,time,base,{mode:state.photoMode,path:state.photoPath});
+}
+const travelling=()=>state.photoMove && state.photoPath && state.photoAmount>0;
+// How far the camera moves. A still has no moment of the song to stand at, unless
+// it is of a certain cut.
+const movement=cue=>travelling() && (!view?.still || cue?.time!==undefined) ? state.photoAmount : 0;
+// Everything it comes to: {kind,out} from what the cut asks for and the photo allows.
+function photoKind(cue,frame){
+  const amount=movement(cue);
+  const {size,out}=pulseAt(frame,amount,amount?poseAt(state.photoPath,cue.time):STILL);
+  return {kind:resolvePhoto(cue,size),out,size};
+}
+/* What the photo does at cut `i`, for the panel and its pictures: {kind,out,size,
+   strong} and `force` 0..1, less in a short window. With `time` and `share` a still
+   shows it from where the camera is then. Null while no photo is animated. */
+export function photoChoice(cuts,i,kind=cuts[i].photo){
+  if(!photoDirected()) return null;
+  return inFrame(state.format,()=>{
+    const cue=photoCut(cuts,i,state,{mode:state.photoMode,path:state.photoPath});
+    return {...photoKind({...cue,kind},cameraLayers(state.customBgCanvas).room),strong:cue.strong,
+      time:cue.time,share:beatShare(cuts,state.fxZoom,cue.time),
+      force:photoCueAt(cuts,cue.time,state,{mode:state.photoMode,path:state.photoPath})?.k??0};
+  });
+}
+// Whether a rectangle reaches past every side of the canvas, wherever a shake or zoom has it.
+function hides({x,y,w,h}){
+  const {a,d,e,f}=ctx.getTransform();
+  return a*x+e<=0 && d*y+f<=0 && a*(x+w)+e>=cv.width && d*(y+h)+f>=cv.height;
+}
+// The photo between the still fill and the still fade: the camera's, a transition's or both.
+function drawPhoto(cue,share=0){
+  const layers=cameraLayers(state.customBgCanvas);
+  if(!view && holding()) layers.ready();
+  const {fill,copy,solid,soft,warm,part,room}=layers, amount=movement(cue);
+  const pose=amount?poseAt(state.photoPath,view?.still?cue.time:mediaTime()):STILL;
+  const {kind,out}=cue?photoKind(cue,room):{};
+  // The first focus pull would hold up its own first frame.
+  if(!clock.offline && photoDirected()) warm();
+  const at=kind==='pulse' ? pulseRect(part,room,amount,pose,share,cue.k,out)
+    : cameraRect(part,cameraRoom(room,amount),pose,share);
+  const all=solid && hides(at);
+  if(!all) ctx.drawImage(fill,OX,OY,OW,OH);
+  // The sharp photo and the blurred copies coming over it, from the last one that hides the rest.
+  const coats=kind==='focus' ? [1,...defocus(cue.k)] : [1];
+  for(let i=all?coats.lastIndexOf(1):0;i<coats.length;i++){
+    if(!(coats[i]>0)) continue;
+    ctx.save();
+    ctx.globalAlpha=coats[i];
+    ctx.drawImage(i?soft()[i-1]:copy,at.x,at.y,at.w,at.h);
+    ctx.restore();
+  }
+  if(kind==='sweep') drawSweep(ctx,{x:OX,y:OY,w:OW,h:OH},THEMES.image.accents[0],cue.u,cue.k);
+  ctx.fillStyle=footerFade();
+  ctx.fillRect(OX,H*0.6,OW,H*0.4+OVERSCAN);
+}
+
+let stageShare=0;            // beatShare() of the stage's frame
+let stagePhoto=null;         // photoNow() of the same
 let lastFrame=0;
 let introStyle=null;
 export function setIntroStyle(name){
@@ -1336,12 +1487,15 @@ export function setIntroStyle(name){
 
 // Draws one frame for timestamp `now` (ms). Schedules nothing.
 export function renderFrame(now){
+  stagePhoto=null;
   if(introStyle && !state.hasTrack && !clock.offline)
     return withStyle(introStyle,()=>drawFrame(now,null));
   const cuts=trackCuts(state.audioFile), time=mediaTime(), cut=activeCut(cuts,time);
-  const move=state.safe || reduceMotion || !cuts.length ? null : transitionAt(cuts,time,state);
+  const move=state.safe || reduceMotion || !cuts.length || photoOnly() ? null : transitionAt(cuts,time,state);
   // Take the base before the scene is applied over it.
   if(move) completeMove(move);
+  stageShare=beatShare(cuts,state.fxZoom,time);    // from the base, as well
+  stagePhoto=photoNow(cuts,time);
   if(!cut) return drawFrame(now,move);
   const patch=cutStyle(cut);
   if(state.lyrAnim!=='depth') return withStyle(patch,()=>drawFrame(now,move));
@@ -1385,7 +1539,7 @@ function centred(c,{cy,k},draw){
 }
 
 function drawVisual(layer,L,theme,geo,camera,disp,cue,fx,push){
-  if(state.visualiser){
+  if(state.visualiser && !photoOnly()){
     if(state.mode==='bars') drawBars(L.bars, layer);
     else if(state.mode==='orbit') drawOrbit(L.orbit, layer);
     else if(state.mode==='ring') drawRing(L.ring, layer);
@@ -1437,6 +1591,14 @@ function advance(now){
            : lastFrame ? clamp((now-lastFrame)/(1000/60), 0, 4) : 1;
   lastFrame = now;
 }
+/* Where a shake has the picture, -1..1 each way. Over an animated photo it goes by
+   the track time, so that every way of drawing a moment puts the photo in the same
+   place, however many frames came before. */
+function jolt(steady){
+  if(!steady) return [rand()*2-1,rand()*2-1];
+  const i=Math.floor(mediaTime()*60+1e-6);
+  return [i*78.233,i*37.719+5.1].map(x=>Math.abs(Math.sin(x)*43758.5453)%1*2-1);
+}
 function spin(){
   if(!mediaPaused() || !state.hasTrack)
     dyn.rotA += (reduceMotion?0.0006:(0.0018+dyn.pulse*0.012))*dyn.step;
@@ -1474,12 +1636,14 @@ function drawFrame(now,move){
     if(state.particles && fx) stepParticles(); else clearParticles();
   }
 
+  // The photo has a camera or transitions of its own, which is how it is drawn then.
+  const alive=photoShown() && fx && !reduceMotion && (travelling() || photoDirected());
+
   // screen shake offset (drawn area is expanded so edges never show)
   let dx=0, dy=0;
   if(dyn.shakeAmp>0.01){
     const shakePx=32*(state.shakeIntensity/50)*G.shake; // 50% slider = 2x original baseline
-    dx=(rand()*2-1)*dyn.shakeAmp*shakePx;
-    dy=(rand()*2-1)*dyn.shakeAmp*shakePx;
+    [dx,dy]=jolt(alive && !view?.still).map(v=>v*dyn.shakeAmp*shakePx);
     dyn.shakeAmp*=Math.pow(0.86,dyn.step);
   }else{
     dyn.shakeAmp=0;
@@ -1500,16 +1664,28 @@ function drawFrame(now,move){
   ctx.fillStyle=move ? mixHex(palette(move.from).bg,palette(move.to).bg,move.p) : theme.bg;
   ctx.fillRect(OX,OY,OW,OH);
   // A still shows the same thing whatever the video is doing right now.
-  const vidOn = !view?.still && videoReady();
-  const bgActive = vidOn || (state.customBg && state.customBgCanvas) || (state.artBg && state.artBgCanvas);
+  const clip = view?.still ? null : videoFrame(), vidOn = !!clip;
+  const photo = !vidOn && state.customBg && state.customBgCanvas;
+  const bgActive = vidOn || photo || (state.artBg && state.artBgCanvas);
+  // Small pictures of a style, cropped ones, keep the stack where it always is.
+  const place=state[placeKey(G.name)], spot=G.blocks[place];
+  block = photo && spot && !view?.cropped && (LYRIC_ANIMS[state.lyrAnim]??LYRIC_ANIMS.none).block
+    ? {...spot, place, y:spot.y+(state.lyrPos-50)*G.text.step,
+       beat:fx ? 1+(state.fxZoom/100)*G.zoom : 1,
+       camera:camera ? 1.1 : 1, lift:camera ? 114*G.text.lift : 0}
+    : null;
   if(vidOn){
     // Framed against the overscan rect so screen shake can't expose an edge.
     // The still backgrounds bake this in when they prerender; a live video
     // has to be framed and faded every frame instead.
-    drawImageFramed(ctx,video,OX,OY,OW,OH,vidFrame());
+    drawImageFramed(ctx,clip,OX,OY,OW,OH,vidFrame());
     ctx.fillStyle=footerFade();
     ctx.fillRect(OX,H*0.6,OW,H*0.4+OVERSCAN);
-  }else if(state.customBg && state.customBgCanvas){
+  }else if(photo && (view?.still ? view.photo && fx && !reduceMotion : alive)){
+    // An animated photo that stands still is drawn this way as well, or it would
+    // change a little wherever a transition starts.
+    drawPhoto(view ? view.photo : stagePhoto, view ? view.share??view.photo?.share : stageShare);
+  }else if(photo){
     ctx.drawImage(fitted(state.customBgCanvas),OX,OY,OW,OH);
   }else if(state.artBg && state.artBgCanvas){
     ctx.drawImage(fitted(state.artBgCanvas),OX,OY,OW,OH);
@@ -1523,6 +1699,9 @@ function drawFrame(now,move){
       ctx.fillRect(OX,OY,OW,OH);
     }
   }
+
+  const sung=view?.still ? !!view.disp : state.lyrics && lyr.loaded;
+  if(block && sung && state[shadeKey(G.name)]) drawShade();
 
   // beat flash glow
   if(state.flash && dyn.flash>0.01){
@@ -1600,11 +1779,11 @@ function drawFrame(now,move){
     ctx.save();
     ctx.translate(-dx,-dy); // cancel the screen-shake offset — lyrics stay put
     if(camera){
-      const pivot=G.text.base+(state.lyrPos-50)*G.text.step;
+      const pivot=block ? block.y : G.text.base+(state.lyrPos-50)*G.text.step;
       const zoom=cameraZoom=1+.06*(1-camera.power)+.04*camera.impact;
-      ctx.translate(W/2,pivot-camera.lift*G.text.lift);
+      ctx.translate(middle(),pivot-camera.lift*G.text.lift);
       ctx.scale(zoom,zoom);
-      ctx.translate(-W/2,-pivot);
+      ctx.translate(-middle(),-pivot);
     }
     if(depth) depthPass(ctx,depth,false,{...typeOptions,room:lyricRoom()});
     else drawLyrics(disp,cue);
@@ -1639,6 +1818,8 @@ function drawFrame(now,move){
      poses     one function per frame to draw, setting clock and dyn. All but the
                last are drawn for the sake of trails only.
      move      a transition to draw, as transitionAt() returns it
+   A live view needs `share`, the beatShare() of its moment, and `photo`, its
+   photoNow(). A still may have the latter as well.
    `format` is the frame it shows, the project's unless told otherwise.
    Particles are left out: they are one shared simulation, seeded by the look
    on the stage. */
@@ -1647,16 +1828,19 @@ let stillTrails={}, viewShake=0;
 export function renderView(canvas,patch,{format=state.format,...options}={}){
   inFrame(format,()=>drawView(canvas,patch,options));
 }
-function drawView(canvas,patch,{crop={x:0,y:0,w:W,h:H},move=null,poses=[null],...source}){
-  const saved={cv,ctx,view,dyn:{...dyn},clock:{...clock},lastIdx:lyr.lastIdx,animStart:lyr.animStart};
+function drawView(canvas,patch,{crop,move=null,poses=[null],...source}){
+  const saved={cv,ctx,view,block,dyn:{...dyn},clock:{...clock},lastIdx:lyr.lastIdx,animStart:lyr.animStart};
+  const cropped=!!crop;
+  crop??={x:0,y:0,w:W,h:H};
   // Fill the canvas, centred, when the crop has another shape.
   const k=Math.max(canvas.width/crop.w,canvas.height/crop.h);
   try{
     cv=canvas; ctx=canvas.getContext('2d');
-    view={...source,k,x:crop.x+(crop.w-canvas.width/k)/2,y:crop.y+(crop.h-canvas.height/k)/2};
+    view={...source,cropped,k,x:crop.x+(crop.w-canvas.width/k)/2,y:crop.y+(crop.h-canvas.height/k)/2};
     ctx.reset?.();
     if(move) completeMove(move);
     withStyle(patch,()=>{
+      if(photoOnly()) move=null;
       const fx=!state.safe;
       if(fx && !move && state.fxTrails>0){
         if(view.still) clearTrail(view.echo=stillTrails[G.name]??=trailLayer(halfWidth()));
@@ -1689,7 +1873,7 @@ function drawView(canvas,patch,{crop={x:0,y:0,w:W,h:H},move=null,poses=[null],..
     canvas.width=canvas.width;
     throw error;
   }finally{
-    ({cv,ctx,view}=saved);
+    ({cv,ctx,view,block}=saved);
     Object.assign(dyn,saved.dyn);
     Object.assign(clock,saved.clock);
     lyr.lastIdx=saved.lastIdx; lyr.animStart=saved.animStart;

@@ -340,6 +340,11 @@ attention (also the command-line errors).
 
 ## Tests
 
+`.venv/Scripts/python -m tests` runs everything, four test processes at a time
+(`--jobs N`) at below-normal priority. Words select the tests whose id contains any
+of them, e.g. `.venv/Scripts/python -m tests photo migration`. Browser tests draw on
+the GPU by default. Single modules also run on their own:
+
 ```powershell
 node tests/test_settings.mjs
 .venv/Scripts/python -m unittest tests.test_pipeline
@@ -351,8 +356,9 @@ node tests/test_settings.mjs
 The existing `tests/test.html` suite remains the regression check for browser code.
 `test_browser` runs it and also renders the demo track offline several times to
 check that the frame hashes repeat, that warm-up and earlier variants do not
-change a take, and that the bundled fonts load. Without Playwright's Chromium, set
-`PIPELINE_BROWSER_CHANNEL=msedge` (or `chrome`).
+change a take, and that the bundled fonts load. The tests use Playwright's Chromium
+(`playwright install chromium`) unless `PIPELINE_BROWSER_CHANNEL=msedge` (or
+`chrome`) picks an installed browser.
 
 ## Next milestones
 

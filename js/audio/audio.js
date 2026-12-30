@@ -1,6 +1,7 @@
 import { state } from '../core/state.js';
 import { $, isAudioFile, appleTouch, clamp } from '../core/utils.js';
 import { refreshArt } from '../render/assets.js';
+import { whenFree } from '../core/take.js';
 
 export const audio = new Audio();
 
@@ -9,6 +10,7 @@ export const audio = new Audio();
    position asked for and only queues every later seek. So until there is data a
    position is held here, and set once there is. */
 let held=null, hasData=false;
+let forgetSpots=()=>{};      // called for each new song
 if(appleTouch){
   const native=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'currentTime');
   // Below 'auto', a seek makes WebKit create the player without a tap.
@@ -37,6 +39,83 @@ if(appleTouch){
     held=null;
     native.set.call(audio,time);
   });
+}else{
+  /* Firefox, told to start at certain MP3 frames, is missing the bytes earlier
+     frames keep for them (the bit reservoir), and that decode error is fatal for
+     the element, though playing through is fine. So the song is loaded again,
+     unseen by the rest of the app, and goes on just before the bad spot. */
+  const BACK=.2;     // the widest run of such frames met is 0.18 s
+  const native=Object.getOwnPropertyDescriptors(HTMLMediaElement.prototype);
+  const get=name=>native[name].get.call(audio);
+  const seekTo=time=>native.currentTime.set.call(audio,time);
+  let spots=[],      // where starting has failed, in this song
+      loaded=false,  // it got as far as its metadata
+      tries=0,       // recoveries since the app last sought
+      asked=null,    // a seek made after the decoder failed, before the event
+      reload=null;   // while loading again: what to go back to
+  const failed=()=>loaded && audio.error?.code===3;
+  const dodge=time=>{
+    let t=clamp(+time,0,reload?.duration??get('duration')), spot;
+    // There is nothing further back than 0.
+    while(t>0 && (spot=spots.find(s=>Math.abs(t-s)<BACK-.001))!==undefined) t=Math.max(0,spot-BACK);
+    return t;
+  };
+  const reset=()=>{ loaded=false; asked=reload=null; };
+  forgetSpots=()=>{ spots=[]; tries=0; reset(); };
+
+  // Meanwhile the app reads what it would have read, and may still play or pause.
+  Object.defineProperties(audio,{
+    currentTime:{configurable:true,
+      get:()=>reload?reload.at:asked??get('currentTime'),
+      set(time){
+        if(!loaded || !Number.isFinite(+time)) return seekTo(time);
+        tries=0;
+        const t=dodge(time);
+        if(reload) reload.at=t;
+        // Sought now, the position would no longer say where decoding failed.
+        else if(failed()) asked=t;
+        else seekTo(t);
+      }},
+    duration:{configurable:true,get:()=>reload?reload.duration:get('duration')},
+    paused:{configurable:true,get:()=>reload?!reload.playing:get('paused')}
+  });
+  audio.play=()=>{
+    if(!reload) return native.play.value.call(audio);
+    reload.playing=true;
+    return Promise.resolve();
+  };
+  audio.pause=()=>{
+    if(reload) reload.playing=false;
+    else native.pause.value.call(audio);
+  };
+
+  // Added before any of the app's own listeners, so these can keep events from them.
+  audio.addEventListener('error',e=>{
+    // Anything else, or a file that keeps failing, is the app's to report.
+    if(reload || !failed() || tries===3) return reset();
+    e.stopImmediatePropagation();
+    tries++;
+    const spot=get('currentTime'), playing=!get('paused');
+    spots.push(spot);
+    reload={at:dodge(asked??spot),playing,was:playing,rate:get('playbackRate'),duration:get('duration')};
+    asked=null;
+    audio.src=currentURL;
+  });
+  audio.addEventListener('loadedmetadata',e=>{
+    if(!reload){ loaded=true; return; }
+    e.stopImmediatePropagation();
+    const {at,playing,was,rate}=reload;
+    reload=null;
+    seekTo(at);
+    audio.playbackRate=rate;     // loading put it back to 1
+    // The app never saw it stop, so it only needs telling if it stays stopped.
+    const stopped=()=>audio.dispatchEvent(new Event('pause'));
+    if(playing) audio.play().catch(stopped);
+    else if(was) stopped();
+  });
+  for(const type of ['abort','emptied','loadstart','durationchange','timeupdate',
+                     'seeking','seeked','play','pause','waiting','ended'])
+    audio.addEventListener(type,e=>{ if(reload) e.stopImmediatePropagation(); });
 }
 
 // Populated by ensureAudioGraph(); imported wherever analyser data is read.
@@ -123,6 +202,7 @@ export function loadFile(file, opts){
   if(currentURL) URL.revokeObjectURL(currentURL);
   currentURL = URL.createObjectURL(file);
   held=null; hasData=false;     // one song's position is not the next one's
+  forgetSpots();
   audio.src = currentURL;
   state.hasTrack = true;
   state.fileName = file.name;
@@ -157,7 +237,7 @@ export function loadFile(file, opts){
     // A big file (or a wedged read) must not stall the follow-ups forever.
     setTimeout(tagsDone, 2500);
     lib.read(file,{
-      onSuccess(tag){
+      onSuccess:tag=>whenFree(()=>{
         if(token!==loadToken) return;   // a newer track already took over
         const t=tag.tags;
         if(!opts?.metadata && t.title) state.title=t.title;
@@ -169,20 +249,20 @@ export function loadFile(file, opts){
           const blob = new Blob([bytes],{type:t.picture.format});
           const url = URL.createObjectURL(blob);  // local, so a later load can't revoke it
           const img = new Image();
-          img.onload = ()=>{
+          img.onload = ()=>whenFree(()=>{
             URL.revokeObjectURL(url);
             if(token!==loadToken) return;
             state.tagArt = img;
             refreshArt();
             audio.dispatchEvent(new Event('vb:artdone'));
-          };
+          });
           img.onerror = ()=>{
             URL.revokeObjectURL(url);
             if(token===loadToken) audio.dispatchEvent(new Event('vb:artdone'));
           };
           img.src = url;
         }
-      },
+      }),
       onError(){ tagsDone(); }          // keep filename fallback
     });
   });

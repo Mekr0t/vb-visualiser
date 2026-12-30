@@ -243,6 +243,15 @@ export function pulseAt(frame,amount,pose){
   const {into,out}=pulseRoom(frame,room,stand(room,{...pose,beat:0},0));
   return into>=PULSE*.6 || into>=out ? {size:into,out:false} : {size:out,out:true};
 }
+/* How far from the point of interest anything of its circle can get: with the camera
+   as close as it comes, a pulse on top of that and all of the drift. */
+export function cameraReach(frame,amount){
+  const {most,at,sway,reserve}=cameraRoom(frame,amount), {size,out}=pulseAt(frame,amount,{...STILL,z:1});
+  const point=frame.focus??[frame.W/2,frame.H/2], close=most+(out?0:size);
+  const reach=frame.radius*(1+close)+Math.hypot(point[0]-at[0],point[1]-at[1])*close+Math.hypot(...sway);
+  // Beside a block of lyrics it never leaves their reserve.
+  return frame.block?Math.min(reach,frame.radius+reserve):reach;
+}
 // cameraRect() with `k` 0..1 of a pulse that goes in or `out`.
 export function pulseRect(rect,frame,amount,pose,punch,k,out){
   const room=cameraRoom(frame,amount), now=stand(room,pose,punch);

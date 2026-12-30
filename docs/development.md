@@ -177,6 +177,60 @@ them one `taken` set, so that they show different visualisers over a photo.
 A template built on its own takes its first choice, which can be another one
 than in the dialog.
 
+Three more, `CINEMATIC`, are chosen by name: Golden Hour, Dark Trap and Artist
+Portrait 2D. The first two have a definition in each family under the same `id`, so
+that they also work without a photo. They aren't in the interface yet. For them:
+
+```js
+const {status,key,mode}=templateNeeds('dark-trap',photoSituation());
+const photo=mode==='off'?null:photoBrief(mode);
+const edit=key && buildProposal(song,getTemplate(key),{round,photo,still:state.safe||reduceMotion});
+```
+
+- `status`: `ready`, `mark` (works, better with the face marked: it is about one, or has
+  lyrics or a visualiser to keep clear of it), `photo` (needs one),
+  `video` (a video covers it, offer Show the photo instead), `hidden` (Custom
+  background is off). With the last two `key` is the variant without a photo, or null.
+- `mode` is the project's `photoMode`, or the first of the template's `modes` while that
+  is `off`. Like all of this it is only said: whoever applies the edit sets it.
+- `still`: no pulse, flash, shake, zoom or moving transition. It is reduced motion
+  unless given; Safe mode has to be passed. `propose()` passes false.
+
+Beside `base`, `cuts`, `highlight` and `amount` an edit can have
+
+- `darkness`, for `state.bgDarkness`, applied with it like `amount`. `renderDraft()`
+  takes both.
+- `places`, `{vertical:{place,shade},wide:…}`, a suggestion only: for the formats whose
+  lyrics are at the standard place and would do better elsewhere. With nothing marked it
+  can only go by how calm the picture is and assume a subject in the middle, larger the
+  more the photo is enlarged; it can't tell a face. Nothing else in the
+  edit depends on whether it is taken. A preview needs the photo cropped for the new
+  place, `buildCustomBg()`.
+- `alone`: a visualiser was wanted and there is none, with the reason: `unmarked`, no
+  point says what to leave alone; `subject`, each of the template's would cover it in some
+  format; `lyrics`, those that don't would be behind the words. The scenes are large and in
+  the middle, so in practice only a subject near an edge leaves room for one.
+
+`photoBrief()` is all the planner knows of the photo: per format the subject, the
+camera's frame (`cameraFrame()`) and what is needed to try other places (`frameBrief()`),
+whether the subject is marked and the camera's path. For a `strict` template
+`tryPlaces()` in `photo.js` reckons with the lettering at its largest (`phraseBox()`, for
+the animation `phrase`, which has no dim lines around it) and with the subject as far as
+the camera and a pulse bring it (`cameraReach()`). Where even the best place touches the
+subject no part gets larger letters than the others.
+
+These fields use it or let a template go further than the older ones; without them it is
+built as before:
+
+| Field | What it does |
+|---|---|
+| `parts` | lettering, light and flash of its own for a part, see `OWN` |
+| `strongest` | in a song without a chorus or drop, the strongest part that stands out is the peak |
+| `colours` | palettes of its own, as the Custom theme |
+| `strict` | a visualiser and a pulse only where both formats have room for them |
+| `aside` | when to suggest a place for the lyrics |
+| `careful`, `darkness` | how far the camera goes without a marked face, how dark the photo is |
+
 To add a template:
 
 1. Add a definition to `VISUAL` or `PHOTO`; the comment at the top of the file lists
@@ -194,7 +248,8 @@ refused. A refused definition stays out of the library with its reasons in
 `library().refused`, and the others work.
 
 `format` is the version of the definition's shape. Raise `FORMAT` when a field
-changes its meaning or an older definition would no longer do. `revision` is the
+changes its meaning or an older definition would no longer do. A new field that can be
+left out, with everything as before then, is no reason to. `revision` is the
 version of one template's content: raise it when its values change. Neither has to
 do with `SCHEMA` in `js/core/schema.js`, the version of stored work.
 

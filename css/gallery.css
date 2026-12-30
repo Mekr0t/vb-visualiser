@@ -53,14 +53,14 @@
 
 /* Actions, save form and notices */
 #styleActions{display:flex;gap:6px;margin-top:8px}
-#styleActions button,#saveForm button,#styleNotice button,#compareDialog button,#ideasDialog button{
+#styleActions button,#saveForm button,#styleNotice button,#compareDialog button,:is(#ideasDialog,#templatesDialog) button{
   display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 11px;
   background:var(--panel-2);color:var(--text);border:1px solid var(--line);border-radius:8px;
   font:600 12px system-ui;cursor:pointer
 }
 #styleActions button{flex:1}
 #styleActions button:hover,#saveForm button:hover,#styleNotice button:hover,
-#compareDialog button:hover,#ideasDialog button:enabled:hover{border-color:var(--accent)}
+#compareDialog button:hover,:is(#ideasDialog,#templatesDialog) button:enabled:hover{border-color:var(--accent)}
 #saveForm{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 #saveName{
   flex:1 1 100%;min-width:0;height:34px;padding:0 10px;background:var(--bg);color:var(--text);

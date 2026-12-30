@@ -10,8 +10,8 @@ import {LYRIC_ANIMS,THEMES,reduceMotion} from '../core/config.js';
 import {audio} from '../audio/audio.js';
 import {needRoute,retryRoute,analysing,wantsRoute} from '../edit/route.js';
 import {buildCustomBg} from '../render/assets.js';
-import {analyse,photoFrame,visibleArea,subjectIn,suggest,problem} from '../render/photo.js';
-import {photoDirected,photoOnly} from '../render/photo-cuts.js';
+import {analyse,photoFrame,visibleArea,frameBrief,suggest,problem} from '../render/photo.js';
+import {photoDirected,photoOnly,photoShown} from '../render/photo-cuts.js';
 import {lyr,onLyricsChange} from '../lyrics/lyrics.js';
 import {sequence,cutStyle} from '../edit/looks.js';
 import {edit} from '../edit/history.js';
@@ -32,18 +32,24 @@ function layout(name){
     visual:state.visualiser && !photoOnly()?state.mode:null,card:state.card,mark:state.wm && !!state.wmText,
     zone:name==='vertical' && ZONES[state.safeZone]?clearArea(ZONES[state.safeZone]):null};
 }
-/* The composition as propose() takes it: where the subject and the lyrics are in
-   each format. Null while no photo is animated. */
-export function photoBrief(){
-  if(!photoDirected()) return null;
-  const size=sizeOf(state.customBgImage);
-  return {mode:state.photoMode,palette:!!THEMES.image.ready,format:state.format,
-    lyrics:state.lyrics && lyr.loaded,
-    frames:Object.fromEntries(Object.values(FORMATS).map(format=>{
-      const place=state[placeKey(format.name)];
-      return [format.name,{place,...subjectIn(size,settings(),format,place)}];
-    }))};
+/* The composition as buildProposal() takes it: what frameBrief() says of each format,
+   whether the subject is `marked` and the camera's `path`. Null while no photo is
+   animated. `mode` is for a template that would animate it, see templateNeeds(). */
+export function photoBrief(mode=state.photoMode){
+  if(mode==='off' || !photoShown()) return null;
+  // A proposal comes with lettering of its own and without the song card, and its
+  // visualiser is chosen around the lyrics.
+  const own={cells:analyse(state.customBgImage),size:sizeOf(state.customBgImage),settings:settings(),
+    lyrPos:50,visual:null,card:false};
+  return {mode,palette:!!THEMES.image.ready,format:state.format,
+    lyrics:state.lyrics && lyr.loaded, marked:state.focus.length>0, path:state.photoPath,
+    frames:Object.fromEntries(Object.values(FORMATS).map(format=>[format.name,
+      frameBrief({...layout(format.name),...own,format},state[placeKey(format.name)])]))};
 }
+// The same for templateNeeds(): which backgrounds there are.
+export const photoSituation=()=>({photo:!!state.customBgImage,shown:state.customBg,
+  covered:covered(),marked:state.focus.length>0,mode:state.photoMode,lyrics:state.lyrics && lyr.loaded});
+const covered=()=>state.videoBg && state.videoShown;
 function reframe(){
   if(state.customBgImage) buildCustomBg(state.customBgImage);
 }
@@ -81,8 +87,6 @@ export function initFocus({framing}){
       }
     }
   }
-
-  const covered=()=>state.videoBg && state.videoShown;
 
   // Why the photo stands still, or moves in a way of its own.
   function camera(){

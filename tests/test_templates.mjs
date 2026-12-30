@@ -17,7 +17,7 @@ globalThis.matchMedia=()=>({matches:reduced});
 const {propose}=await import('../js/edit/arrange.js');
 const {state}=await import('../js/core/state.js');
 const {FORMATS}=await import('../js/core/format.js');
-const {subjectIn}=await import('../js/render/photo.js');
+const {subjectIn,frameBrief,tryPlaces,analysePixels,visualCover,visualBehind,phraseBox}=await import('../js/render/photo.js');
 
 /* ---------------- songs ---------------- */
 
@@ -165,9 +165,21 @@ function* differences(is,was,path=''){
   }
   console.log(`Golden samples passed${reduced?' with reduced motion':''}:`,results.length,'cases');
 }
-if(reduced) process.exit();
+if(reduced){
+  // A single template asks for no movement either, unless told otherwise.
+  if(!flag('golden') && !flag('record')){
+    const {prepareSong,buildProposal}=await import('../js/edit/arrange.js'), {getTemplate}=await import('../js/edit/templates.js');
+    const song=prepareSong(SONGS.ordinary), photo={mode:'image',palette:true,format:'vertical',lyrics:true,frames:frames([.5,.4],'default')};
+    for(const key of ['photo/dark-trap','photo/dynamic','visual/dark-trap','visual/kinetic']){
+      const {base,cuts}=buildProposal(song,getTemplate(key),{photo:key.startsWith('photo')?photo:null});
+      assert(cuts.length && cuts.every(c=>c.transition==='cut' && c.photo!=='pulse'));
+      for(const {style} of [base,...cuts]) assert(!style.flash && !style.shake && !style.particles && !style.fxZoom && !style.fxGlitch,key);
+    }
+  }
+  process.exit();
+}
 {
-  const {status,error}=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'--reduced',...(flag('record')?['--record']:[])],
+  const {status,error}=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'--reduced',...['--record','--golden'].filter(name=>process.argv.includes(name))],
     {stdio:['ignore','inherit','inherit']});
   if(error) throw error;
   if(status) process.exit(1);
@@ -176,11 +188,12 @@ if(flag('golden') || flag('record')) process.exit();
 
 /* ---------------- the built-in templates ---------------- */
 
-const {BUILT_IN,FORMAT,checkTemplate,loadTemplates,library,getTemplate,templateKey}=await import('../js/edit/templates.js');
+const {BUILT_IN,CINEMATIC,FORMAT,checkTemplate,loadTemplates,library,getTemplate,templateKey,templateNeeds}=await import('../js/edit/templates.js');
 const {prepareSong,buildProposal}=await import('../js/edit/arrange.js');
 const {SCHEMA}=await import('../js/core/schema.js');
 const {validCuts,validStyle}=await import('../js/edit/looks.js');
-const {LYRIC_ANIMS}=await import('../js/core/config.js');
+const {LYRIC_ANIMS,LYRIC_FONTS}=await import('../js/core/config.js');
+const {buildPath,poseAt,pulseAt,STILL}=await import('../js/render/camera.js');
 
 // The three the dialog shows, and whatever else is built in.
 const SHOWN={visual:['visual/cinematic','visual/kinetic','visual/graphic'],photo:['photo/cinematic','photo/dynamic','photo/minimal']};
@@ -306,6 +319,22 @@ const REFUSED=[
   [V,t=>{ t.lines.slow='pop'; },'lines.slow: lyric animation "pop" needs word times'],
   [P,t=>{ t.lines[0]='reveal'; },'lines[0]: lyric animation "reveal" needs word times'],
   [P,t=>{ t.timed[2]='poster'; },'timed[2]: lyric animation "poster" cannot be set as a block over a photo'],
+  // What only some templates have.
+  [V,t=>{ t.parts={chorus:{}}; },'parts.chorus: is not a known name here'],
+  [V,t=>{ t.parts={peak:{ink:'gold'}}; },'parts.peak.ink: "gold" is not a colour such as "#ffb454"'],
+  [V,t=>{ t.parts={peak:{lines:'pop'}}; },'parts.peak.lines: lyric animation "pop" needs word times'],
+  [V,t=>{ t.parts={peak:{size:80}}; },'parts.peak.size: 80 is not a number from -40 to 40'],
+  [V,t=>{ t.parts={peak:{colour:'#ffffff'}}; },'parts.peak.colour: is not a known name here'],
+  [V,t=>{ t.strict=true; },'strict: is not a known name here'],
+  [V,t=>{ t.colours=[['#000000','#ffffff']]; delete t.themes; },'colours[0]: 2 colours instead of 4'],
+  [V,t=>{ t.colours=[Array(4).fill('#ffffff')]; },'themes: is not a known name here'],
+  [P,t=>{ t.parts={calm:{timed:'poster'}}; },'parts.calm.timed: lyric animation "poster" cannot be set as a block over a photo'],
+  [P,t=>{ t.parts={calm:{flash:1,vignette:101}}; },'parts.calm.flash: 1 is not true or false','parts.calm.vignette: 101 is not a number fxVignette allows'],
+  [P,t=>{ t.strongest='yes'; },'strongest: "yes" is not true or false'],
+  [P,t=>{ t.strict=1; },'strict: 1 is not true or false'],
+  [P,t=>{ t.aside='left'; },'aside: "left" is not one of always, covered'],
+  [P,t=>{ t.careful=-1; },'careful: -1 is not a number from 0 to 100'],
+  [P,t=>{ t.darkness=200; },'darkness: 200 is not a number bgDarkness allows'],
   // Modes, identity and versions.
   [V,t=>{ t.modes=['off','image']; },'modes[1]: mode "image" does not go with the family "visual"'],
   [P,t=>{ t.modes=['off']; },'modes[0]: mode "off" does not go with the family "photo"'],
@@ -385,5 +414,230 @@ assert.deepEqual(checkTemplate(own(V,t=>{ t.family='video'; })),['video/graphic,
 for(const raw of BUILT_IN) if(raw.family==='photo'){
   for(const name of [...raw.timed,...raw.lines]) assert(LYRIC_ANIMS[name].block);
   for(const name of raw.lines) assert(!LYRIC_ANIMS[name].word);
+}
+
+/* ---------------- Golden Hour, Dark Trap, Artist Portrait ---------------- */
+{
+  const CELLS=analysePixels(new Uint8ClampedArray(64*64*4).fill(90),64,64), PHOTO={width:2400,height:1600};
+  const path=(name,{plan,structure}=SONGS[name])=>buildPath({duration:plan.duration,sections:structure?.sections,hits:plan.hits});
+  // What photoBrief() in focus.js says of a photo, without the browser.
+  const about=(mode,{focus=[.6,.7],focusSize=15,size=PHOTO,zoom=100,place='default',lyrics=true,format='vertical',palette=true,cells=CELLS,route=null}={})=>({
+    mode,palette,format,lyrics,marked:focus.length>0,path:route,
+    frames:Object.fromEntries(Object.values(FORMATS).map(f=>[f.name,frameBrief({cells,size,format:f,lyrPos:50,visual:null,
+      card:false,darkness:50,settings:{fit:'cover',zoom,x:0,y:0,focus,focusSize}},place)]))});
+  const ALL=CINEMATIC.map(id=>'photo/'+id), ALONE=CINEMATIC.slice(0,2).map(id=>'visual/'+id);
+  const scenes=p=>[{time:0,...p.base},...p.cuts];
+  const at=(p,time)=>scenes(p).findLast(s=>s.time<=time);
+  // Where the edit may be seen, with the present place of the lyrics and the suggested one.
+  const every=(photo,places)=>Object.entries(photo.frames).flatMap(([name,frame])=>
+    [frame,...(places?.[name]?[frameBrief(frame.layout,places[name].place)]:[])]);
+
+  assert.deepEqual(CINEMATIC,['golden-hour','dark-trap','artist-portrait']);
+  assert(!KEYS.includes('visual/artist-portrait'));
+  // Everything true of any of their videos.
+  const sound=(p,key,input,photo,what)=>{
+    const {duration}=input.plan, all=scenes(p), words=input.lines.some(l=>l.words);
+    assert.deepEqual(validCuts(p.cuts,duration),p.cuts,what);
+    for(const {style} of all){
+      assert.deepEqual(validStyle(style),style,what);
+      const anim=LYRIC_ANIMS[style.lyrAnim];
+      assert((words || !anim.word) && (!photo || anim.block),what+' '+style.lyrAnim);
+      assert(!style.shake && !style.particles,what);
+      if(photo?.mode==='image') assert.equal(style.visualiser,false,what);
+    }
+    p.cuts.forEach((c,i)=>assert(c.time>(p.cuts[i-1]?.time??0) && c.name!==all[i].name,what));
+    if(!photo) return assert(!('amount' in p) && !('darkness' in p) && !('places' in p) && p.cuts.every(c=>!('photo' in c)),what);
+    // One movement a cut: the photo's own.
+    for(const c of p.cuts) assert(c.transition==='cut' && ['none','sweep','focus','pulse'].includes(c.photo),what);
+    // The subject and the words are free in both formats, wherever the lyrics end up.
+    for(const {style} of all) if(style.visualiser){
+      assert(photo.marked,what);
+      for(const frame of every(photo,p.places)){
+        const {format}=frame.layout, type={phrases:['Every streetlight'],scale:style.lyrSize/100*LYRIC_FONTS[style.lyrFont].scale,wide:.42};
+        // Somewhat larger, as the camera comes closer.
+        assert(visualCover(format,style.mode,photo.lyrics,{...frame,radius:frame.radius*1.06}).subject<=.03,what+' '+style.mode);
+        if(photo.lyrics && input.lines[0]?.text?.length>12) assert(visualBehind(format,style.mode,phraseBox(format,frame.place,type))<=.05,what+' '+style.mode);
+      }
+    }
+    for(const {style} of all) assert.equal(style.lyrAnim,'phrase','no other lines around these');
+    assert(p.alone===undefined || ['unmarked','subject','lyrics'].includes(p.alone));
+    if(p.alone) assert.equal(p.alone==='unmarked',!photo.marked);
+    assert.equal(!!p.alone,photo.mode==='both' && !all.some(s=>s.style.visualiser),what);
+    for(const c of p.cuts) if(c.photo==='pulse') for(const {camera} of every(photo,p.places))
+      assert(pulseAt(camera,p.amount,photo.path?poseAt(photo.path,c.time):STILL).size>=.03,what);
+    assert(p.amount>0 && p.darkness>=0);
+  };
+
+  let seen=0, guests=new Set();
+  for(const [name,input] of Object.entries(SONGS)){
+    const song=prepareSong(input), route=path(name), before=JSON.stringify(input);
+    for(const round of [0,1,2,3]){
+      for(const key of ALONE){
+        const p=buildProposal(song,getTemplate(key),{round});
+        sound(p,key,input,null,[name,key,round].join());
+        assert(scenes(p).every(s=>s.style.visualiser && s.style.theme==='custom'));
+        seen++;
+      }
+      for(const key of ALL) for(const mode of ['image','both']) for(const format of ['vertical','wide']) for(const lyrics of [true,false])
+        for(const focus of [[.6,.7],[],[.1,.1]]) for(const r of round?[route]:[route,null]){
+          const photo=about(mode,{format,lyrics,focus,focusSize:focus[0]===.1?8:15,route:r,palette:round<3}), told=JSON.stringify(photo);
+          const quiet={...input,lines:lyrics?input.lines:[]}, played=lyrics?song:prepareSong(quiet);
+          const p=buildProposal(played,getTemplate(key),{round,photo}), what=[name,key,mode,format,lyrics,focus,round].join();
+          sound(p,key,quiet,photo,what);
+          assert.deepEqual(buildProposal(played,getTemplate(key),{round,photo}),p,'the same again');
+          assert.equal(JSON.stringify(photo),told,'the photo is left alone');
+          assert(scenes(p).every(s=>s.style.theme===(round<3?'image':key==='photo/artist-portrait'?'studio':'custom')),what);
+          if(p.base.style.visualiser || p.cuts.some(c=>c.style.visualiser)) guests.add(key+focus.length);
+          seen++;
+        }
+    }
+    assert.equal(JSON.stringify(input),before);
+  }
+  assert(ALL.every(key=>guests.has(key+2)),'where there is room there is a visualiser');
+  assert(!ALL.some(key=>guests.has(key+0)),'nobody knows where it would be in the way');
+
+  // Both formats count, whichever one is open.
+  for(const key of ALL) for(const mode of ['image','both'])
+    assert.deepEqual(build(SONGS.ordinary,key,{photo:about(mode,{format:'wide'})}),build(SONGS.ordinary,key,{photo:about(mode)}));
+  const covered=build(SONGS.ordinary,'photo/dark-trap',{photo:about('both',{focus:[.5,.4]})});
+  assert.equal(covered.alone,'subject');
+  assert.equal(build(SONGS.ordinary,'photo/dark-trap',{photo:about('both',{focus:[]})}).alone,'unmarked');
+  assert(range(19,i=>range(19,k=>build(SONGS.ordinary,'photo/dark-trap',{photo:about('both',{focus:[(i+1)/20,(k+1)/20],focusSize:8})}).alone)).flat().includes('lyrics'));
+  assert(scenes(covered).every(s=>!s.style.visualiser));
+
+  // Calm and peak look different, and so do all the templates there are.
+  const CHORUS=60, VERSE=30, look=s=>JSON.stringify([s.style.mode,s.style.visualiser,s.style.theme,s.style.lyrAnim,s.style.lyrFont,s.style.lyrColor,s.style.lyrCaps]);
+  for(const [keys,photo] of [[[...SHOWN.photo,...ALL],about('image')],[[...SHOWN.visual,...ALONE],null]]) for(const input of [SONGS.ordinary,SONGS['no word times']]){
+    const made=keys.map(key=>build(input,key,{photo}));
+    for(const time of [CHORUS,VERSE]) assert.equal(new Set(made.map(p=>{ const {style}=at(p,time);
+      return look({style})+style.fxVignette+(p.darkness??50); })).size,keys.length);
+    for(const p of made.slice(3)){
+      const [calm,peak]=[at(p,VERSE).style,at(p,CHORUS).style];
+      assert(Math.abs(peak.fxVignette-calm.fxVignette)>=30,p.id);
+      assert(peak.lyrSize>calm.lyrSize+15,p.id);
+    }
+  }
+  {
+    const chorus=(key,photo)=>build(SONGS.ordinary,key,{photo}).cuts.find(c=>c.time===50), photo=about('image',{route:path('ordinary')});
+    assert.deepEqual(ALL.map(key=>chorus(key,photo).photo),['sweep','pulse','focus']);
+    // As close as it gets, a photo of few pixels has no room for a pulse.
+    const tight=about('image',{size:{width:300,height:200},route:path('ordinary')});
+    assert.equal(chorus('photo/dark-trap',tight).photo,'sweep','light instead');
+    assert.equal(chorus('photo/dynamic',tight).photo,'pulse','the others leave that to the drawing');
+    // Nor does one format alone decide.
+    const half={...photo,frames:{vertical:photo.frames.vertical,wide:tight.frames.wide}};
+    assert.equal(chorus('photo/dark-trap',half).photo,'sweep');
+    // A brief that says nothing of the camera promises no room.
+    assert.equal(chorus('photo/dark-trap',brief('image')).photo,'sweep');
+  }
+
+  // Places are suggested, never set, and only where the standard one still is.
+  {
+    const places=(key,more)=>build(SONGS.ordinary,key,{photo:about('image',more)}).places;
+    const portrait=places('photo/artist-portrait');
+    assert.deepEqual(Object.keys(portrait),['vertical','wide']);
+    for(const {place,shade} of Object.values(portrait)) assert(['bottom','center','top','left','right'].includes(place) && typeof shade==='boolean');
+    for(const key of ALL){
+      assert.equal(places(key,{place:'top'}),undefined,'chosen by hand');
+      assert.equal(places(key,{lyrics:false}),undefined);
+      assert.equal(places(key,{cells:null}),undefined,'a photo that can\'t be read');
+    }
+    // Nothing is marked: the more a photo is enlarged the more of it is taken for the subject.
+    for(const key of ALL){
+      const guessed=places(key,{focus:[],size:{width:1200,height:1600}});
+      assert(['left','right'].includes(guessed.wide.place) && !guessed.vertical,key);
+      assert.equal(places(key,{focus:[],size:{width:1200,height:1600},cells:null}),undefined);
+    }
+    // A photo that is busy where the lyrics are, and calm above.
+    const busy=new Uint8ClampedArray(64*64*4).fill(60);
+    for(let y=36;y<64;y++) for(let x=0;x<64;x+=2) busy.fill(255,(y*64+x)*4,(y*64+x)*4+4);
+    assert.equal(places('photo/dark-trap',{focus:[],cells:analysePixels(busy,64,64)}).vertical.place,'top');
+    const free={focus:[.5,.2],focusSize:8}, lowest={focus:[.5,.7],focusSize:30};
+    assert.equal(places('photo/golden-hour',free),undefined,'the lyrics are fine where they are');
+    assert(places('photo/artist-portrait',free) && places('photo/golden-hour',lowest));
+    // Never one that covers more of the subject than the standard place does.
+    const over=({point:[x,y],reach,box})=>{
+      let on=0, n=0;
+      for(let i=-1;i<=1.001;i+=.1) for(let j=-1;j<=1.001;j+=.1) if(i*i+j*j<=1){
+        const a=x+i*reach, b=y+j*reach;
+        n++; on+=a>=box[0] && a<=box[2] && b>=box[1] && b<=box[3];
+      }
+      return on/n;
+    };
+    let offered=0;
+    for(const x of [.05,.15,.3,.5,.7,.85]) for(const y of [.1,.3,.5,.7,.9]) for(const focusSize of [8,15,25,35])
+      for(const size of [PHOTO,{width:1200,height:1600}]) for(const always of [true,false]){
+        const photo=about('image',{focus:[x,y],focusSize,size});
+        for(const frame of Object.values(photo.frames)){
+          const {now,better}=tryPlaces(frame,{type:{phrases:['lorem dolor','consectetur'],scale:1.1,wide:.6},amount:60,always});
+          if(!better) continue;
+          offered++;
+          assert(over(better)<=Math.max(.03,over(now)+.01),[x,y,focusSize,size.width,always,better.place,over(now),over(better)].join(' '));
+        }
+      }
+    assert(offered>100,'suggested '+offered);
+  }
+  // Without a marked face the camera holds back.
+  assert.equal(build(SONGS.ordinary,'photo/artist-portrait',{photo:about('image',{focus:[]})}).amount,12);
+  assert(build(SONGS.ordinary,'photo/artist-portrait',{photo:about('image')}).amount>20);
+  assert.equal(build(SONGS.ordinary,'photo/golden-hour',{photo:about('image',{focus:[]})}).amount,80);
+  // Where the subject fills the frame no part has larger letters.
+  {
+    const sizes=focusSize=>{ const p=build(SONGS.ordinary,'photo/golden-hour',{photo:about('image',{focus:[.5,.5],focusSize,size:{width:1200,height:1600}})});
+      return [at(p,30),at(p,60)].map(s=>s.style.lyrSize); };
+    const [calm,peak]=sizes(6), [small,large]=sizes(24);
+    assert(peak>calm+15 && large>=small && large<peak-10);
+  }
+
+  // Safe mode: nothing pulses, flashes, shakes, zooms or rushes. All templates can do it.
+  for(const key of KEYS) for(const mode of key.startsWith('photo')?['image','both']:[null]) for(const input of [SONGS.ordinary,SONGS['one section']]){
+    const photo=mode && about(mode), p=build(input,key,{photo,still:true}), usual=build(input,key,{photo});
+    assert.deepEqual(scenes(p).map(s=>[s.time,s.name]),scenes(usual).map(s=>[s.time,s.name]));
+    for(const {style} of scenes(p)) assert(!style.flash && !style.shake && !style.particles && !style.fxZoom && !style.fxTrails && !style.fxGlitch && !style.fxGrain,key);
+    for(const c of p.cuts) assert(c.transition==='cut' && c.photo!=='pulse',key);
+    if(mode && !SHOWN.photo.includes(key)) assert(p.amount<=20,key);
+  }
+
+  // Without a chorus the strongest part stands in for one.
+  const strongest=getTemplate('photo/dark-trap'), image=about('image'), kinds=input=>scenes(buildProposal(prepareSong(input),strongest,{photo:image})).map(s=>[s.time,s.name]);
+  const calmSong=laid([['intro',10,.2],['verse',40,.45,1],['bridge',65,.75,3],['verse',95,.45,1],['outro',110,.2]]);
+  const without={plan:planned(110),structure:calmSong,lines:sung(110,2)};
+  assert.deepEqual(kinds(without),[[0,'Blackout'],[40,'Strike'],[65,'Blackout']]);
+  assert.equal(build(without,'photo/dark-trap',{photo:image}).highlight,36);
+  assert(!build(without,'photo/minimal',{photo:image}).cuts.some(c=>c.time===40),'the others are as they were');
+  // Even and short: one scene. Even and long: the second camera brings the peak.
+  const evenly=(n,length)=>({plan:planned(n*length),structure:laid(range(n,i=>['verse',(i+1)*length,.5,1])),lines:sung(n*length,2)});
+  for(const key of [...ALL,...ALONE]){
+    const photo=key.startsWith('photo')?image:null;
+    assert.equal(build(evenly(2,14),key,{photo}).cuts.length,0,key);
+    assert.equal(build(SONGS['very short'],key,{photo}).cuts.length,0,key);
+    const p=build(SONGS['one section'],key,{photo});
+    assert(p.cuts.length && new Set(scenes(p).map(s=>s.name)).size>1,key);
+  }
+  // Another song, other times: none are the template's own.
+  for(const key of ALL){
+    const [a,b]=['ordinary','repeated chorus'].map(name=>build(SONGS[name],key,{photo:image}));
+    assert(a.cuts.every(c=>pop.sections.some(s=>s.start===c.time)) && b.cuts.every(c=>swing.sections.some(s=>s.start===c.time)));
+    assert.notDeepEqual(a.cuts.map(c=>c.time),b.cuts.map(c=>c.time));
+  }
+
+  // What each needs as things are.
+  const now={photo:true,shown:true,covered:false,marked:true,mode:'image',lyrics:true}, needs=(id,more)=>Object.values(templateNeeds(id,{...now,...more}));
+  for(const mode of ['image','both']) for(const id of CINEMATIC) assert.deepEqual(needs(id,{mode}),['ready','photo/'+id,mode]);
+  assert.deepEqual(CINEMATIC.map(id=>needs(id,{mode:'off'})[2]),['image','both','image'],'what suits it best');
+  assert.deepEqual(CINEMATIC.map(id=>needs(id,{marked:false})[0]),['mark','mark','mark']);
+  assert.deepEqual(CINEMATIC.map(id=>needs(id,{marked:false,lyrics:false})[0]),['ready','ready','mark'],'nothing to keep clear of it');
+  assert.deepEqual(CINEMATIC.map(id=>needs(id,{marked:false,lyrics:false,mode:'both'})[0]),['mark','mark','mark']);
+  for(const [more,status] of [[{photo:false,shown:false},'photo'],[{photo:false,covered:true},'photo'],[{covered:true},'video'],[{shown:false},'hidden']]){
+    assert.deepEqual(needs('artist-portrait',more),[status,null,null]);
+    for(const id of CINEMATIC.slice(0,2)) assert.deepEqual(needs(id,more),[status==='photo'?'ready':status,'visual/'+id,'off']);
+  }
+  assert.throws(()=>templateNeeds('nobody',now),/No template "nobody"/);
+  // What it says can be built, can be.
+  for(const id of CINEMATIC) for(const photo of [true,false]) for(const mode of ['off','image','both']){
+    const {key,mode:use}=templateNeeds(id,{...now,photo,mode});
+    if(key) sound(build(SONGS.ordinary,key,{photo:use==='off'?null:about(use)}),key,SONGS.ordinary,use==='off'?null:about(use),key);
+  }
+  console.log('Cinematic templates passed:',seen,'videos');
 }
 console.log('Templates passed:',REFUSED.length,'reasons to refuse one');

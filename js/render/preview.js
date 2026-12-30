@@ -188,10 +188,25 @@ export function draftStyle({base,cuts=[]},time){
 
 /* renderLive() for a draft: the scene at the playhead, transitions included.
    Pass `director` to show the camera it will be applied with, instead of the
-   current setting, and `amount` the movement of the photo that comes with it. */
+   current setting, and `amount` and `darkness` of the photo that come with it.
+   `set` is whatever else applying it would change in `state`, in force for this
+   drawing alone, and `format` the frame to show, the project's unless told. */
 export function renderDraft(canvas,draft){
   if(clock.offline) return false;
-  const {cuts=[],director=state.director,amount}=draft, time=mediaTime();
+  const {amount,darkness,set}=draft;
+  const moving=amount===undefined ? {} : {photoMove:true,photoAmount:amount};
+  if(darkness!==undefined) moving.bgDarkness=darkness;
+  const patch={...moving,...set}, was={};
+  for(const key in patch) was[key]=state[key];
+  try{
+    Object.assign(state,patch);
+    drawDraft(canvas,draft,patch);
+  }finally{ Object.assign(state,was); }
+  return true;
+}
+function drawDraft(canvas,{cuts=[],director=state.director,format,...draft},patch){
+  draft.cuts=cuts;
+  const time=mediaTime();
   const move=state.safe || reduceMotion ? null : transitionAt(cuts,time,draft.base.style);
   if(move){
     const base={...captureCurrentStyle(),...draft.base.style};
@@ -199,8 +214,6 @@ export function renderDraft(canvas,draft){
     move.to={...base,...move.to};
   }
   const zoom=draft.base.style.fxZoom??state.fxZoom;
-  const moving=amount===undefined ? {} : {photoMove:true,photoAmount:amount};
-  renderView(canvas,{...draftStyle(draft,time),director,...moving},
-    {move,share:beatShare(cuts,zoom,time),photo:photoNow(cuts,time,draft.base.style)});
-  return true;
+  renderView(canvas,{...draftStyle(draft,time),director,...patch},
+    {format,move,share:beatShare(cuts,zoom,time),photo:photoNow(cuts,time,draft.base.style)});
 }

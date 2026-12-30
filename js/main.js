@@ -1,5 +1,6 @@
 import {looks,presets,lookValues,captureCurrentStyle,cutStyle,LYRIC_KEYS,lyricControl} from './edit/looks.js';
 import {initIdeas} from './ui/ideas.js';
+import {initPicker} from './ui/picker.js';
 import {initSections} from './ui/sections.js';
 import {getStyle,library} from './edit/library.js';
 import {initGallery} from './ui/gallery.js';
@@ -22,7 +23,7 @@ import { getOnsets, clearOnsetCache } from './audio/onsets.js';
 import { initEditor, openEditor, closeEditor, isEditorOpen, stampCursor, paintPlayhead, moveEditorCursor } from './lyrics/editor.js';
 import { initRecorder, isExporting, stopRecording } from './export/recorder.js';
 import { buildSpokeColors, startRenderLoop, setIntroStyle, applyFormat } from './render/render.js';
-import {FORMATS} from './core/format.js';
+import {FORMATS,placeKey,shadeKey} from './core/format.js';
 import {prepareDirector,planFor,currentShot} from './audio/director.js';
 import {initHistory,edit,amendLyrics} from './edit/history.js';
 import {needs,shortfall} from './edit/prepare.js';
@@ -78,7 +79,7 @@ project.addEventListener('keydown',e=>{ if(e.key==='Enter') project.blur(); });
 project.addEventListener('change',()=>{ project.value=project.value.trim(); });
 function showStart(visible){
   if(!visible) setIntroStyle(null);
-  $('smartCreate').hidden=visible;
+  $('smartCreate').hidden=$('templatesBtn').hidden=visible;
   $('welcome').hidden=!visible || DEMO.enabled;
   $('startPanel').hidden=$('welcome').hidden;
   document.body.classList.toggle('starting',visible && !DEMO.enabled);
@@ -180,7 +181,7 @@ document.addEventListener('dragleave',e=>{
 document.addEventListener('drop',e=>{
   dragDepth=0;
   dz.classList.remove('drag');
-  if($('exportDialog').open || $('compareDialog').open || $('ideasDialog').open){e.preventDefault();return;}
+  if(['exportDialog','compareDialog','ideasDialog','templatesDialog'].some(id=>$(id).open)){e.preventDefault();return;}
   const dt=e.dataTransfer;
   const f=dt && dt.files[0];
   if(!f){
@@ -983,7 +984,7 @@ $('stage').addEventListener('click',()=>{
 
 /* ---------------- keyboard ---------------- */
 document.addEventListener('keydown',e=>{
-  if(['exportDialog','projectsDialog','compareDialog','ideasDialog'].some(id=>$(id).open)) return;
+  if(['exportDialog','projectsDialog','compareDialog','ideasDialog','templatesDialog'].some(id=>$(id).open)) return;
   if(e.key==='Escape' && !$('lyrModal').hidden){ closeLyricsModal(); return; }
   if(e.key==='Escape' && isEditorOpen()){ closeEditor(); return; }
   /* A focused control owns the keys it already answers to. Claiming Space
@@ -1179,19 +1180,30 @@ function setDirector(on){
   $('director').checked=on;
   $('director').dispatchEvent(new Event('change',{bubbles:true}));
 }
-// What Smart Create applied this session, so the base keeps its name.
+// What Smart Create or a template applied this session, so the base keeps its name.
 const drafted=new Map();
-function applyIdea(file,idea,director){
+/* A template also says which `mode` the photo animation is in, the `places` of the
+   lyrics that were accepted, the camera's `path` its preview went by, and the
+   name of the `step` to undo. */
+function applyIdea(file,idea,director,{step,mode,places={},path}={}){
   const applied=timeline.applyDraft(file,idea.cuts,()=>{
     applyPreset(idea.base.style);
     setDirector(director);
+    const moved=Object.entries(places);
+    for(const [name,{place,shade}] of moved) Object.assign(state,{[placeKey(name)]:place,[shadeKey(name)]:shade});
+    if(mode) state.photoMode=mode;
     // Made for an animated photo it comes with a movement of its own.
-    if(idea.amount!==undefined){
-      Object.assign(state,{photoMove:true,photoAmount:idea.amount});
-      photo.paint();
+    if(idea.amount!==undefined) Object.assign(state,{photoMove:true,photoAmount:idea.amount});
+    // The path belongs to the song, not to the edit: kept, so that none is made again.
+    if(path && !state.photoPath && mode!=='off') state.photoPath=path;
+    if(idea.darkness!==undefined){
+      $('bgDark').value=idea.darkness;
+      $('bgDark').dispatchEvent(new Event('input',{bubbles:true}));
     }
+    if(moved.length) reframeBackgrounds();
+    if(mode || idea.amount!==undefined) photo.paint();
     drafted.set(JSON.stringify(captureCurrentStyle()),idea.name);
-  },idea.name);
+  },idea.name,step);
   if(!applied) return setStatus('Finish moving the block and try again.',true);
   paintLook();
   queueSavePrefs();
@@ -1202,6 +1214,17 @@ function applyIdea(file,idea,director){
 }
 const ideas=initIdeas({ready:()=>metaReady,apply:applyIdea});
 $('smartCreate').onclick=()=>ideas.open();
+// To the panel where the face is marked.
+function markFace(){
+  if(!state.studio){ setWorkspace(true); queueSavePrefs(); }
+  showTool('edit');
+  $('sec-bg').open=true;
+  $('focusPad').scrollIntoView({block:'center'});
+  $('focusPad').focus();
+}
+const picker=initPicker({ready:()=>metaReady,mark:markFace,
+  apply:(file,{idea,director,...how})=>applyIdea(file,idea,director,{step:idea.name,...how})});
+$('templatesBtn').onclick=()=>picker.open();
 const sectionLane=initSections();
 // `event` is a click or key press, or the scene at the playhead.
 function paintLook(event){

@@ -36,6 +36,85 @@ SHOWN = """async()=>{
 }"""
 
 
+# T.look(more): the edit on the stage as an export draws it, during every transition, in the middle of every
+# scene and at `more` times. What the visualiser adds, bare edges, and the lyrics' ink: how much, outside the
+# frame, on the circle around the point of interest, and how much the visualiser changes behind the words
+# (`words`) and in that circle (`subject`), 0..1.
+LOOK = """async()=>{
+  const {beginOffline}=await import('./js/export/offline.js'), {dyn}=await import('./js/audio/beat.js');
+  const {THEMES}=await import('./js/core/config.js'), {cameraLayers}=await import('./js/render/assets.js');
+  const {state,sequence,cv}=T, P=CanvasRenderingContext2D.prototype;
+  const most=(a,b)=>{ let m=0; for(let i=0;i<a.length;i++) m=Math.max(m,Math.abs(a[i]-b[i])); return m; };
+  T.look=async(more=[])=>{
+    // During every transition and in the middle of every scene.
+    const cuts=sequence.cuts, ends=[0,...cuts.map(c=>c.time),T.audio.duration];
+    const times=ends.slice(0,-1).flatMap((t,i)=>[...(i?[t+.1]:[]),(t+ends[i+1])/2]).concat(more);
+    const styles=[state,...cuts.map(c=>c.style)], shows=styles.map(s=>s.visualiser), {bg}=THEMES.image;
+    const pass=async({colour=bg,visualiser=true,shake=0},each)=>{
+      THEMES.image.bg=colour;
+      styles.forEach((s,i)=>{ s.visualiser=visualiser && shows[i]; });
+      const take=await beginOffline({from:0,fps:30});
+      try{
+        // Three to begin with, until the browser has settled on how to draw.
+        for(const [i,t] of [times[0],times[0],times[0],...times].entries()){
+          if(shake) Object.assign(dyn,{shakeAmp:shake,pulse:shake});
+          await take.frame(Math.round(t*30));
+          const {data}=cv.getContext('2d').getImageData(0,0,cv.width,cv.height);
+          if(i>2) each(data,i-3);
+        }
+      }finally{ take.end(); THEMES.image.bg=bg; styles.forEach((s,i)=>{ s.visualiser=shows[i]; }); }
+    };
+    const plain=[], out={visual:[],bare:0,ink:0,outside:[],covered:0,words:0,subject:0}, still=[];
+    await pass({visualiser:false,shake:1,colour:'#00ff00'},d=>plain.push(d));
+    await pass({visualiser:false,shake:1,colour:'#ff00ff'},(d,i)=>{ out.bare=Math.max(out.bare,most(d,plain[i])); });
+    await pass({shake:1,colour:'#00ff00'},(d,i)=>out.visual.push(most(d,plain[i])));
+
+    // The lyrics' ink, and the circle around the point where the camera has it.
+    const real={fillText:P.fillText,strokeText:P.strokeText,drawImage:P.drawImage};
+    let ink=[], photo=null;
+    const layers=cameraLayers(state.customBgCanvas), {part,room}=layers;
+    for(const name of ['fillText','strokeText']) P[name]=function(text,x,y,...rest){
+      if(this.canvas===cv && this.textAlign==='center'){
+        const m=this.measureText(text), t=this.getTransform(), o=name==='strokeText'?this.lineWidth/2:0;
+        ink.push([t.a*(x-m.actualBoundingBoxLeft-o)+t.e,t.d*(y-m.actualBoundingBoxAscent-o)+t.f,
+          t.a*(x+m.actualBoundingBoxRight+o)+t.e,t.d*(y+m.actualBoundingBoxDescent+o)+t.f]);
+      }
+      return real[name].call(this,text,x,y,...rest);
+    };
+    P.drawImage=function(image,...a){
+      if(image===layers.copy){ const m=this.getTransform(); photo=[m.a*a[0]+m.e,m.d*a[1]+m.f,m.a*a[2]/part.w]; }
+      return real.drawImage.call(this,image,...a);
+    };
+    try{ await pass({visualiser:false},(data,i)=>{
+      const [x,y,k]=photo, cx=x+(room.focus[0]-part.x)*k, cy=y+(room.focus[1]-part.y)*k, r=room.radius*k;
+      out.ink+=ink.length;
+      for(const [x0,y0,x1,y1] of ink){
+        if(x0<0 || y0<0 || x1>cv.width || y1>cv.height) out.outside.push([x0,y0,x1,y1]);
+        const dx=cx-Math.min(x1,Math.max(x0,cx)), dy=cy-Math.min(y1,Math.max(y0,cy));
+        if(Math.hypot(dx,dy)<r) out.covered++;
+      }
+      still[i]={data,boxes:ink,circle:[cx,cy,r]};
+      ink=[];
+    }); }finally{ Object.assign(P,real); }
+    // The same frames with the visualiser: where it changes a pixel by more than a faint glow.
+    if(shows.some(Boolean)) await pass({},(data,i)=>{
+      const {data:plain,boxes,circle:[cx,cy,r]}=still[i];
+      const share=(x0,y0,x1,y1,inside=()=>true)=>{
+        let n=0, on=0;
+        for(let y=Math.max(0,Math.ceil(y0));y<Math.min(cv.height,y1);y+=3) for(let x=Math.max(0,Math.ceil(x0));x<Math.min(cv.width,x1);x+=3) if(inside(x,y)){
+          const p=(y*cv.width+x)*4; n++;
+          if(Math.max(...[0,1,2].map(k=>Math.abs(data[p+k]-plain[p+k])))>24) on++;
+        }
+        return n?on/n:0;
+      };
+      for(const box of boxes) out.words=Math.max(out.words,share(...box));
+      out.subject=Math.max(out.subject,share(cx-r,cy-r,cx+r,cy+r,(x,y)=>Math.hypot(x-cx,y-cy)<r));
+    });
+    return {...out,shows:shows.some(Boolean),scenes:styles.length};
+  };
+}"""
+
+
 def apart(a, b):
     """The mean difference of the two most different of these frames, 0..255."""
     return max(sum(abs(p - q) for p, q in zip(x, y)) / len(x) for x, y in zip(a, b, strict=True))
@@ -385,64 +464,7 @@ class PhotoCutTests(unittest.TestCase):
                 switch_format(page, name)
                 page.click(f'#textSeg [data-place={place}]')
             animate(page, mode)
-            page.evaluate("""async()=>{
-              const {beginOffline}=await import('./js/export/offline.js'), {dyn}=await import('./js/audio/beat.js');
-              const {THEMES}=await import('./js/core/config.js'), {cameraLayers}=await import('./js/render/assets.js');
-              const {state,sequence,cv}=T, P=CanvasRenderingContext2D.prototype;
-              const most=(a,b)=>{ let m=0; for(let i=0;i<a.length;i++) m=Math.max(m,Math.abs(a[i]-b[i])); return m; };
-              T.look=async()=>{
-                // During every transition and in the middle of every scene.
-                const cuts=sequence.cuts, ends=[0,...cuts.map(c=>c.time),T.audio.duration];
-                const times=ends.slice(0,-1).flatMap((t,i)=>[...(i?[t+.1]:[]),(t+ends[i+1])/2]);
-                const styles=[state,...cuts.map(c=>c.style)], shows=styles.map(s=>s.visualiser), {bg}=THEMES.image;
-                const pass=async({colour=bg,visualiser=true,shake=0},each)=>{
-                  THEMES.image.bg=colour;
-                  styles.forEach((s,i)=>{ s.visualiser=visualiser && shows[i]; });
-                  const take=await beginOffline({from:0,fps:30});
-                  try{
-                    // Three to begin with, until the browser has settled on how to draw.
-                    for(const [i,t] of [times[0],times[0],times[0],...times].entries()){
-                      if(shake) Object.assign(dyn,{shakeAmp:shake,pulse:shake});
-                      await take.frame(Math.round(t*30));
-                      const {data}=cv.getContext('2d').getImageData(0,0,cv.width,cv.height);
-                      if(i>2) each(data,i-3);
-                    }
-                  }finally{ take.end(); THEMES.image.bg=bg; styles.forEach((s,i)=>{ s.visualiser=shows[i]; }); }
-                };
-                const plain=[], out={visual:[],bare:0,ink:0,outside:[],covered:0};
-                await pass({visualiser:false,shake:1,colour:'#00ff00'},d=>plain.push(d));
-                await pass({visualiser:false,shake:1,colour:'#ff00ff'},(d,i)=>{ out.bare=Math.max(out.bare,most(d,plain[i])); });
-                await pass({shake:1,colour:'#00ff00'},(d,i)=>out.visual.push(most(d,plain[i])));
-
-                // The lyrics' ink, and the circle around the point where the camera has it.
-                const real={fillText:P.fillText,strokeText:P.strokeText,drawImage:P.drawImage};
-                let ink=[], photo=null;
-                const layers=cameraLayers(state.customBgCanvas), {part,room}=layers;
-                for(const name of ['fillText','strokeText']) P[name]=function(text,x,y,...rest){
-                  if(this.canvas===cv && this.textAlign==='center'){
-                    const m=this.measureText(text), t=this.getTransform(), o=name==='strokeText'?this.lineWidth/2:0;
-                    ink.push([t.a*(x-m.actualBoundingBoxLeft-o)+t.e,t.d*(y-m.actualBoundingBoxAscent-o)+t.f,
-                      t.a*(x+m.actualBoundingBoxRight+o)+t.e,t.d*(y+m.actualBoundingBoxDescent+o)+t.f]);
-                  }
-                  return real[name].call(this,text,x,y,...rest);
-                };
-                P.drawImage=function(image,...a){
-                  if(image===layers.copy){ const m=this.getTransform(); photo=[m.a*a[0]+m.e,m.d*a[1]+m.f,m.a*a[2]/part.w]; }
-                  return real.drawImage.call(this,image,...a);
-                };
-                try{ await pass({visualiser:false},()=>{
-                  const [x,y,k]=photo, cx=x+(room.focus[0]-part.x)*k, cy=y+(room.focus[1]-part.y)*k, r=room.radius*k;
-                  out.ink+=ink.length;
-                  for(const [x0,y0,x1,y1] of ink){
-                    if(x0<0 || y0<0 || x1>cv.width || y1>cv.height) out.outside.push([x0,y0,x1,y1]);
-                    const dx=cx-Math.min(x1,Math.max(x0,cx)), dy=cy-Math.min(y1,Math.max(y0,cy));
-                    if(Math.hypot(dx,dy)<r) out.covered++;
-                  }
-                  ink=[];
-                }); }finally{ Object.assign(P,real); }
-                return {...out,shows:shows.some(Boolean),scenes:styles.length};
-              };
-            }""")
+            page.evaluate(LOOK)
             for lyrics in (True, False):
                 for name in ('vertical', 'wide'):
                     page.click('[data-tool=edit]')

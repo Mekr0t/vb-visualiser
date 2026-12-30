@@ -54,6 +54,12 @@ body.starting:not(.clean) #stage #phone{height:min(100dvh - 82px,calc((100vw - v
 }
 #smartCreate:hover{filter:brightness(1.1)}
 #smartCreate:disabled{opacity:.65;cursor:progress}
+#templatesBtn{
+  cursor:pointer;font:650 12px system-ui;border-radius:9px;min-height:36px;padding:0 10px;
+  color:var(--text);background:var(--panel-2);border:1px solid var(--line)
+}
+#templatesBtn:hover{border-color:var(--accent)}
+#templatesBtn:disabled{opacity:.65;cursor:progress}
 #smartResult{font-size:12px;color:var(--soft);justify-content:space-between}
 #smartResult:has(#smartUndo[hidden]){display:none}
 #smartUndo{color:var(--text);background:var(--panel-2);border:1px solid var(--line);min-height:30px}

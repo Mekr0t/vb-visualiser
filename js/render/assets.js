@@ -2,8 +2,8 @@ import { G, W, H, OW as BW, OH as BH, OVERSCAN, placeKey } from '../core/format.
 import { state } from '../core/state.js';
 import { drawImageFramed, idle } from '../core/utils.js';
 import { applyAutoPalette } from './palette.js';
-import { photoFrame, placed } from './photo.js';
-import { MOST, GUESS } from './camera.js';
+import { photoFrame, cameraFrame } from './photo.js';
+import { MOST } from './camera.js';
 import { blurring } from './photo-cuts.js';
 
 // The cover and the video as the renderer wants them: slider units turned
@@ -156,15 +156,27 @@ function blurredUnderlay(b, img, frame){
 // card. Same live-dimming rule as buildArtBg.
 export function buildCustomBg(img){
   state.customBgImage = img;      // kept so the framing sliders can re-render
+  state.customBgCanvas = composeBg(img);
+}
+/* The photo composed as it is now, but for what `over` says of the places of the
+   lyrics. For a preview of a suggestion the project's own stays as it is. */
+export function composeBg(img, over={}){
   // As composed now. The crop itself waits for the format it is drawn in.
   const settings = {fit:state.bgFit, zoom:state.bgZoom, x:state.bgX, y:state.bgY,
     focus:state.focus, focusSize:state.focusSize};
-  const places = {vertical:state[placeKey('vertical')], wide:state[placeKey('wide')]};
+  const at = name=>over[placeKey(name)] ?? state[placeKey(name)];
+  const places = {vertical:at('vertical'), wide:at('wide')};
   const size = {width:img.naturalWidth||img.width, height:img.naturalHeight||img.height};
   const compose = ()=>photoFrame(size,settings,G,places[G.name]);
-  state.customBgCanvas = prerender(()=>customBackground(img, compose()));
-  movers.set(state.customBgCanvas, {made:{}, make:()=>
-    movingLayers(img, size, compose(), settings, places[G.name]!=='default')});
+  const bg = prerender(()=>customBackground(img, compose()));
+  movers.set(bg, {made:{}, make:()=>
+    movingLayers(img, size, compose(), cameraFrame(size,settings,G,places[G.name]))});
+  return bg;
+}
+// Lets go of what a composed photo holds besides itself, when it is not to be drawn again.
+export function closeBg(bg){
+  for(const layers of Object.values(movers.get(bg)?.made ?? {})) layers.close();
+  movers.delete(bg);
 }
 
 /* What a moving camera draws instead of the finished canvas, for the format of
@@ -225,12 +237,11 @@ function inMemory(layer){
   for(let i=3;i<data.length && opaque;i+=4) opaque = data[i]===255;
   return {copy:off?off.transferToImageBitmap():copy, opaque};
 }
-function movingLayers(img, size, frame, {focus, focusSize}, block){
+function movingLayers(img, size, frame, room){
   const fill = canvas(BW, BH);
   blurredUnderlay(fill.getContext('2d'), img, frame);
 
-  const {dw,dh,dx,dy} = placed(size, frame, G);
-  const scale = dw/size.width, contain = frame.fit==='contain';
+  const {rect:{x:dx,y:dy,w:dw,h:dh}, scale} = room, contain = frame.fit==='contain';
   // Pushing in only narrows what is seen; a photo shrunk to fit shows more.
   const reach = contain ? MOST : 1;
   const span = (from, length, side)=>{
@@ -244,7 +255,6 @@ function movingLayers(img, size, frame, {focus, focusSize}, block){
   c.imageSmoothingQuality = 'high';
   c.drawImage(img, (x-dx)/scale, (y-dy)/scale, w/scale, h/scale, 0, 0, copy.width, copy.height);
 
-  const point = focus?.length ? [dx+focus[0]*dw, dy+focus[1]*dh] : null;
   return {fill, copy, part:{x,y,w,h}, ...softCopies(copy,w,h),
     // For a take, on its first frame. `solid` then says that nothing shows through the photo.
     readied:false, solid:false, ready(){
@@ -254,8 +264,7 @@ function movingLayers(img, size, frame, {focus, focusSize}, block){
       ({copy:this.copy,opaque:this.solid} = inMemory(this.copy));
     },
     // The bitmaps would otherwise wait for the garbage collector. Not to be drawn again.
-    close(){ for(const layer of [this.fill,this.copy]) layer.close?.(); }, room:{W, H, rect:{x:dx,y:dy,w:dw,h:dh}, scale, fit:frame.fit,
-    focus:point, radius:point ? focusSize/100*Math.min(dw,dh) : GUESS*Math.min(W,H), block}};
+    close(){ for(const layer of [this.fill,this.copy]) layer.close?.(); }, room};
 }
 function customBackground(img, frame){
   const c = document.createElement('canvas');

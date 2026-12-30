@@ -12,7 +12,7 @@
     revision   goes up when the content of a template changes, from 1
     family     which set of rules it has, `visual` or `photo` below
     modes      what it can be used with, as in state.photoMode: off (no animated
-               photo), image or both
+               photo), image or both. The first is the one it is best with.
     id         unique within its family; templateKey() is unique in the library
     looks      a look for each part, one set per round. `verse` and `peak` are
                needed, a part without a look of its own takes that of the verse.
@@ -22,6 +22,26 @@
     fx         how far each effect goes in the hardest scene
     moves, photos   how a cut to each part comes in, `extra` is a second camera
     timed, lines    how lyrics with word times are animated, and those without
+
+  A template can do without any of these:
+
+    parts      what the lettering and the light of a part have of their own, see OWN
+    strongest  in a song without a chorus or drop, the strongest other part that
+               stands out is the peak
+    colours    palettes of its own, [background, three accents], one per round. They
+               stand in for `themes`, or for the photo's palette where it has none.
+
+  and around a photo:
+
+    strict     both formats count, as one edit is exported in both. A visualiser is
+               shown only where it leaves the subject alone in each, a pulse only where
+               each has room for one; otherwise no visualiser, and light for the pulse.
+               Lyrics are to be animated as phrases, whose size it can reckon with.
+    aside      suggests a place for the lyrics: `always` the calmest one, or `covered`
+               where they would touch the subject. With nothing marked both do so where
+               the picture is much calmer elsewhere. Never instead of a chosen place.
+    careful    about a face: the most the camera moves while no point is marked
+    darkness   how much the photo is dimmed, as in state.bgDarkness
 
   A definition is checked before use and refused with a reason, checkTemplate().
 */
@@ -35,6 +55,8 @@ export const PARTS=['calm','verse','lift','peak'];
 const FAMILIES={visual:['off'],photo:['image','both']};
 // Lyric size before a template's own `size` and what a scene adds.
 export const TYPE_SIZE={visual:106,photo:100};
+// Those that are chosen by name, each in the families it can do.
+export const CINEMATIC=['golden-hour','dark-trap','artist-portrait'];
 
 /* ---------------- three directions ---------------- */
 
@@ -72,7 +94,33 @@ const VISUAL=[
     font:'grotesk', caps:true, size:0, long:22, spread:.75,
     moves:{calm:'cut',verse:'cut',lift:'cut',peak:'roll',extra:'cut'},
     timed:{slow:'offset',mid:'offset',fast:'stamp'}, lines:{slow:'stamp',mid:'stamp',fast:'sweep'},
-    fx:{fxZoom:30,fxTrails:0,fxGlitch:14,fxVignette:16,fxGrain:44,shakeIntensity:22}}
+    fx:{fxZoom:30,fxTrails:0,fxGlitch:14,fxVignette:16,fxGrain:44,shakeIntensity:22}},
+
+  // Without a photo. The same ids around one are below.
+  {format:1, revision:1, family:'visual', modes:['off'],
+    id:'golden-hour',name:'Golden Hour',tagline:'Low sun, honey light and short phrases',
+    looks:[
+      {verse:'Silk',lift:'Molten',peak:'Afterglow'},
+      {verse:'Particle Galaxy',lift:'Silk',peak:'Molten'},
+      {verse:'Molten',lift:'Particle Galaxy',peak:'Silk'}],
+    colours:[['#1a0d05','#ffb454','#ffe2ad','#e8703a'],['#190b08','#ff9d5c','#ffd7a1','#d9604c'],['#171005','#f7c65b','#fff0c9','#d98a32']],
+    font:'serif', caps:false, size:0, long:40, spread:1.2, strongest:true,
+    moves:{verse:'cut',lift:'roll',peak:'roll',extra:'roll'},
+    timed:{slow:'phrase',mid:'phrase',fast:'phrase'}, lines:{slow:'phrase',mid:'phrase',fast:'phrase'},
+    parts:{verse:{ink:'#ffe9c9',size:-16,vignette:46},lift:{ink:'#ffe9c9'},peak:{ink:'#ffc870',size:16,vignette:8}},
+    fx:{fxZoom:8,fxTrails:26,fxGlitch:0,fxVignette:48,fxGrain:16,shakeIntensity:0}},
+  {format:1, revision:1, family:'visual', modes:['off'],
+    id:'dark-trap',name:'Dark Trap',tagline:'A black room, plain type and one hit on the beat',
+    looks:[
+      {verse:'Black Hole',peak:'Chrome knot'},
+      {verse:'Pulse',peak:'Shatter'},
+      {verse:'Chrome knot',peak:'Infinity Tunnel'}],
+    colours:[['#050506','#e3263b','#f4f1f2','#6e1420'],['#040507','#8f9bff','#eef0ff','#2c2f73'],['#050605','#b9f24a','#f2f7e6','#3f5a1c']],
+    font:'bebas', caps:true, size:4, long:44, spread:1.5, strongest:true,
+    moves:{verse:'cut',peak:'split',extra:'cut'},
+    timed:{slow:'phrase',mid:'phrase',fast:'phrase'}, lines:{slow:'phrase',mid:'phrase',fast:'phrase'},
+    parts:{verse:{ink:'#aeb9c8',size:-18,vignette:92},peak:{size:18,timed:'oneword',lines:'poster',flash:true,vignette:44}},
+    fx:{fxZoom:46,fxTrails:0,fxGlitch:16,fxVignette:80,fxGrain:12,shakeIntensity:0}}
 ];
 
 /* ---------------- three directions around a photo ---------------- */
@@ -114,7 +162,41 @@ const PHOTO=[
     timed:['none','spotlight','sweep'], lines:['none','sweep','phrase'],
     // The same one throughout, or its coming and going would be the loudest thing here.
     visuals:['wave','type','ring','bars','silk','mercury'], shows:['calm','verse','lift','peak'],
-    fx:{fxZoom:0,fxTrails:0,fxGlitch:0,fxVignette:64,fxGrain:0,shakeIntensity:0}}
+    fx:{fxZoom:0,fxTrails:0,fxGlitch:0,fxVignette:64,fxGrain:0,shakeIntensity:0}},
+
+  // The colours are the photo's own; warm is only the lettering.
+  {format:1, revision:1, family:'photo', modes:['image','both'],
+    id:'golden-hour',name:'Golden Hour',tagline:'A bright photo, honey light and short phrases',
+    looks:[{verse:'Warm drift',lift:'Low sun',peak:'Golden light'}],
+    colours:[['#1a0d05','#ffb454','#ffe2ad','#e8703a']],
+    amounts:[80,88,72], fonts:['serif'], caps:false, size:2, growth:.6, long:40, spread:1.2, punch:false,
+    photos:[{verse:'none',lift:'focus',peak:'sweep',extra:'none'},{verse:'focus',lift:'none',peak:'sweep',extra:'focus'}],
+    timed:['phrase'], lines:['phrase'],
+    parts:{verse:{ink:'#ffe9c9',size:-10,vignette:74,grain:4},lift:{ink:'#ffe9c9'},peak:{ink:'#ffc870',size:22,flash:true,vignette:0,grain:20}},
+    visuals:['silk','galaxy','ring','wave','horizon'], shows:['peak'],
+    strongest:true, strict:true, aside:'covered', darkness:34,
+    fx:{fxZoom:6,fxTrails:0,fxGlitch:0,fxVignette:60,fxGrain:14,shakeIntensity:0}, least:{fxGrain:6}},
+  {format:1, revision:1, family:'photo', modes:['both','image'],
+    id:'dark-trap',name:'Dark Trap',tagline:'A photo in the dark, plain type and one hit on the beat',
+    looks:[{verse:'Blackout',peak:'Strike'}],
+    colours:[['#050506','#e3263b','#f4f1f2','#6e1420']],
+    amounts:[34,26,42], fonts:['bebas'], caps:true, size:4, growth:.6, long:44, spread:1.5, punch:false,
+    photos:[{verse:'none',peak:'pulse',extra:'none'}],
+    timed:['phrase'], lines:['phrase'],
+    parts:{verse:{ink:'#aeb9c8',size:-14,vignette:96},peak:{ink:'#ff4a55',font:'anton',size:24,flash:true,vignette:36}},
+    visuals:['eclipse','knot','shatter','ring','galaxy','bars','wave'], shows:['peak'],
+    strongest:true, strict:true, aside:'covered', darkness:74,
+    fx:{fxZoom:44,fxTrails:0,fxGlitch:12,fxVignette:90,fxGrain:10,shakeIntensity:0}},
+  {format:1, revision:1, family:'photo', modes:['image','both'],
+    id:'artist-portrait',name:'Artist Portrait 2D',tagline:'The face stays clear, the words stand beside it',
+    looks:[{verse:'Portrait',lift:'Closer',peak:'In focus'}],
+    amounts:[44,36,50], fonts:['grotesk','system'], caps:false, size:-8, growth:.4, long:46, spread:1.3, punch:false,
+    photos:[{verse:'none',lift:'none',peak:'focus',extra:'none'}],
+    timed:['phrase'], lines:['phrase'],
+    parts:{verse:{ink:'#f2ede4',vignette:0},peak:{caps:true,size:20,vignette:80,grain:40}},
+    visuals:['wave','ring','bars'], shows:['peak'],
+    strongest:true, strict:true, aside:'always', careful:12, darkness:38,
+    fx:{fxZoom:0,fxTrails:0,fxGlitch:0,fxVignette:34,fxGrain:0,shakeIntensity:0}}
 ];
 
 export const BUILT_IN=[...VISUAL,...PHOTO];
@@ -168,12 +250,25 @@ const animation=({words,block})=>(v,at,say)=>{
   if(!words && LYRIC_ANIMS[v].word) say(at,`lyric animation ${show(v)} needs word times`);
   if(block && !LYRIC_ANIMS[v].block) say(at,`lyric animation ${show(v)} cannot be set as a block over a photo`);
 };
+const colour=(v,at,say)=>{ if(typeof v!=='string' || !/^#[0-9a-f]{6}$/i.test(v)) say(at,`${show(v)} is not a colour such as "#ffb454"`); };
+const palette=(v,at,say)=>{
+  list(colour)(v,at,say);
+  if(Array.isArray(v) && v.length && v.length!==4) say(at,`${v.length} colours instead of 4`);
+};
+const oneOf=(...names)=>(v,at,say)=>{ if(!names.includes(v)) say(at,`${show(v)} is not one of ${names.join(', ')}`); };
+/* What a part may have of its own: `size` on top of the template's, `caps`, `font` and
+   one animation each for `timed` and `lines` instead of it, the colour of the lyrics,
+   `ink`, `flash` on the beat, and `vignette` and `grain`, how much there is of them
+   however hard the scene is. */
+const OWN=photo=>({size:number(-40,40), caps:yesNo, font, flash:yesNo, vignette:setting('fxVignette'), grain:setting('fxGrain'),
+  timed:animation({words:true,block:photo}), lines:animation({block:photo}),
+  ink:colour});
 const PACES=['slow','mid','fast'];
 // Those the planner reckons with. A later one may be left to the presets.
 const EFFECTS=['fxZoom','fxTrails','fxGlitch','fxVignette','fxGrain','shakeIntensity'];
 
 // Every field of a definition, as [checks, names it can't do without].
-function fieldsFor({family,modes,looks}){
+function fieldsFor({family,modes,looks,colours}){
   const effects=Object.fromEntries(STYLE_KEYS.filter(key=>key.startsWith('fx') || key==='shakeIntensity').map(key=>[key,setting(key)]));
   // A cut can lead to any part that has a look in some round.
   const used=PARTS.filter(name=>['verse','peak'].includes(name) ||
@@ -194,10 +289,12 @@ function fieldsFor({family,modes,looks}){
     size:setting('lyrSize',TYPE_SIZE[family]), caps:yesNo, long:number(4,600), spread:number(.25,4),
     fx:set(effects,EFFECTS)
   };
+  const extra={parts:set(each(PARTS,set(OWN(photo),[])),[]), strongest:yesNo, colours:list(palette)};
   if(!photo){
-    Object.assign(checks,{themes:list(theme), font, moves:cuts(known('transition',v=>transitions.has(v))),
+    // Colours of its own are instead of a theme.
+    Object.assign(checks,{...(colours===undefined && {themes:list(theme)}), font, moves:cuts(known('transition',v=>transitions.has(v))),
       timed:set(each(PACES,animation({words:true})),PACES), lines:set(each(PACES,animation({})),PACES)});
-    return [checks,Object.keys(checks)];
+    return [{...checks,...extra},Object.keys(checks)];
   }
   Object.assign(checks,{amounts:list(number(0,100)), fonts:list(font),
     photos:list(cuts(known('photo transition',v=>photoMoves.has(v)))),
@@ -206,7 +303,8 @@ function fieldsFor({family,modes,looks}){
   const needed=Object.keys(checks);
   // Without a visualiser in any of its modes nothing is said about one.
   if(Array.isArray(modes) && modes.includes('both')) needed.push('visuals','shows');
-  return [{...checks, visuals:list(visualiser), shows:list(part), least:set(effects,[])},needed];
+  return [{...checks,...extra, visuals:list(visualiser), shows:list(part), least:set(effects,[]),
+    strict:yesNo, aside:oneOf('always','covered'), careful:number(0,100), darkness:setting('bgDarkness')},needed];
 }
 
 export const templateKey=({family,id})=>family+'/'+id;
@@ -286,4 +384,29 @@ export function getTemplate(key){
   const {templates,refused}=library(), found=templates.get(key);
   if(!found) throw Error(refused.find(one=>one.key===key)?.errors.join('; ') ?? `No template ${show(key)}`);
   return found;
+}
+
+/* What the template `id` needs as things are, `now` as photoSituation() in focus.js
+   has it: {photo: there is one, shown: Custom background is on, covered: by a video,
+   marked: the subject is, mode: state.photoMode, lyrics: they are shown}. It changes
+   nothing by itself.
+     status   ready    it can be used
+              mark     so it can, but better with the face marked: it is about one, or
+                       has lyrics or a visualiser to keep clear of it
+              photo    needs a background photo
+              video    has a photo, which a video covers: offer Show the photo instead
+              hidden   has a photo, but Custom background is off
+     key, mode   the definition to build now, and with which photoMode. Both null if
+              there is none; with `video` and `hidden` the one that needs no photo. */
+export function templateNeeds(id,{photo,shown,covered,marked,mode,lyrics},{templates}=library()){
+  const around=templates.get('photo/'+id), alone=templates.get('visual/'+id);
+  if(!around && !alone) throw Error(`No template ${show(id)}`);
+  const otherwise=alone ? {key:templateKey(alone),mode:'off'} : {key:null,mode:null};
+  if(!around || !photo) return {status:alone?'ready':'photo',...otherwise};
+  if(covered) return {status:'video',...otherwise};
+  if(!shown) return {status:'hidden',...otherwise};
+  // A project that doesn't animate its photo yet gets what suits the template best.
+  const use=around.modes.includes(mode)?mode:around.modes[0];
+  const helps=around.careful!==undefined || around.aside && lyrics || around.strict && use==='both';
+  return {status:!marked && helps?'mark':'ready',key:templateKey(around),mode:use};
 }

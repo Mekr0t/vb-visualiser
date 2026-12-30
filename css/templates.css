@@ -1,0 +1,112 @@
+/* Templates: three cards beside one large preview. The frame, the sections and
+   the transport are shared with Smart Create, see smart-create.css. */
+#templatesDialog[open]{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,1fr);column-gap:18px;align-content:start;
+  grid-template-areas:"top top" "stage hint" "stage cards" "stage chips" "stage bar" "stage notes" "stage foot";
+  grid-template-rows:repeat(6,max-content) 1fr;
+  /* What has the focus stops short of the title and the foot, which stay in view. */
+  scroll-padding:70px 0 84px
+}
+#templatesDialog .ideasTop{grid-area:top;margin-bottom:8px}
+#tplHint{grid-area:hint;margin:0 0 10px}
+#tplCards{grid-area:cards;display:grid;gap:8px}
+#templatesDialog .tplCard{
+  justify-content:flex-start;align-items:center;gap:12px;min-width:0;padding:8px;text-align:left;font-weight:400
+}
+/* Under the pointer isn't chosen yet. */
+#templatesDialog .tplCard:not([aria-checked=true]):hover{border-color:#ffffff40}
+#templatesDialog .tplCard[aria-checked=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.tplStill{position:relative;flex:none;display:grid;place-items:center;width:54px;aspect-ratio:9/16;overflow:hidden;background:#000;border-radius:7px}
+/* The box has the shape of the picture, and the size: lyrics are in its lower part. */
+.tplStill canvas{position:absolute;inset:0;width:100%;height:100%}
+.tplStill.empty canvas{visibility:hidden}
+.tplStill.empty::after{content:'Photo';position:absolute;color:var(--dim);font-size:11px}
+.tplText{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
+.tplName{font-size:14px;font-weight:650}
+.tplLine{color:var(--dim);font-size:11.5px;line-height:1.35}
+.tplNeed{color:var(--soft);font-size:11.5px;line-height:1.35}
+#tplStage{grid-area:stage;display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0}
+.tplFrame{display:grid;place-items:center;width:100%;min-width:0}
+/* As large as the column and the height of the window allow, in the shape of its format. */
+#tplCanvas{
+  display:block;width:auto;height:auto;max-width:100%;max-height:calc(96dvh - 150px);
+  background:#000;border:1px solid var(--line);border-radius:12px
+}
+#tplEmpty{display:grid;place-content:center;width:min(100%,260px);aspect-ratio:9/16;max-height:calc(96dvh - 150px);
+  padding:16px;text-align:center;color:var(--dim);border:1px dashed #ffffff2b;border-radius:12px}
+#tplCanvas[hidden],#tplEmpty[hidden]{display:none}
+#tplFormat{display:flex;gap:4px}
+#templatesDialog #tplFormat button{min-width:56px}
+#templatesDialog #tplFormat button[aria-pressed=true]{background:#243a37;border-color:var(--accent);color:var(--accent)}
+#tplSections{grid-area:chips;margin-top:10px;min-width:0}
+#templatesDialog .ideasBar{grid-area:bar;min-width:0}
+#tplNotes{grid-area:notes;display:grid;gap:8px;margin-top:10px;font-size:12.5px;line-height:1.45}
+#tplNeeds{display:grid;gap:8px}
+#tplNeeds:empty{display:none}
+#templatesDialog #tplNeeds button{margin-left:4px}
+#tplCalm{display:flex;align-items:center;gap:8px;min-height:32px;cursor:pointer}
+#tplCalm[hidden]{display:none}
+#tplCalm input{width:18px;height:18px;flex:none;accent-color:var(--accent)}
+.tplFoot{
+  grid-area:foot;align-self:start;display:flex;align-items:center;justify-content:flex-end;gap:12px;
+  margin-top:10px;position:sticky;bottom:-18px;background:var(--panel);padding:8px 0
+}
+#tplReplace{margin-right:auto;font-size:12.5px;line-height:1.4}
+#templatesDialog #tplApply{flex:none;background:var(--accent);color:var(--accent-ink);border-color:transparent;min-height:38px;padding:0 18px}
+#templatesDialog #tplApply:hover:enabled{filter:brightness(1.09)}
+
+/* A phone held upright: one column, the cards side by side above the picture. */
+@media(max-width:620px){
+  #templatesDialog[open]{
+    display:grid;grid-template-columns:minmax(0,1fr);padding:12px;
+    grid-template-areas:"top" "cards" "stage" "chips" "bar" "notes" "hint" "foot";
+    grid-template-rows:none;grid-auto-rows:max-content
+  }
+  #tplHint{margin:10px 0 0}
+  #tplCards{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:8px}
+  #templatesDialog .tplCard{flex-direction:column;justify-content:flex-start;gap:5px;padding:6px 4px;text-align:center}
+  .tplName{font-size:12px;line-height:1.25}
+  .tplLine{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .tplNeed{font-size:10.5px;line-height:1.25}
+  #tplCanvas,#tplEmpty{max-height:42dvh}
+  #templatesDialog .ideasTop{position:sticky;top:-12px;z-index:1;background:var(--panel);padding:4px 0}
+  .tplFoot{bottom:-12px;border-top:1px solid var(--line)}
+}
+/* A window too low for both: the picture beside everything else. */
+@media(max-height:500px) and (min-width:621px){
+  #templatesDialog[open]{
+    grid-template-columns:minmax(0,2fr) minmax(0,3fr);padding:10px 14px;
+    grid-template-areas:"stage top" "stage cards" "stage chips" "stage bar" "stage notes" "stage hint" "stage foot";
+    grid-template-rows:repeat(6,max-content) 1fr
+  }
+  #tplStage{position:sticky;top:0;align-self:start}
+  #tplHint{margin:8px 0 0}
+  #tplCards{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  #templatesDialog .tplCard{gap:8px;padding:5px 6px}
+  .tplStill{width:36px}
+  .tplName{font-size:12px;line-height:1.25}
+  .tplLine{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .tplNeed{font-size:10.5px;line-height:1.25}
+  #tplCanvas,#tplEmpty{max-height:calc(96dvh - 76px)}
+  #tplSections{margin-top:6px}
+  #templatesDialog .ideasTop{position:sticky;top:-10px;z-index:1;background:var(--panel)}
+  .tplFoot{bottom:-10px;margin-top:4px;border-top:1px solid var(--line)}
+}
+/* Small pictures of the wide format are wide too. */
+#templatesDialog[data-format=wide] .tplStill{width:min(100%,96px);aspect-ratio:16/9}
+@media(max-height:500px) and (min-width:621px){
+  #templatesDialog[data-format=wide] .tplStill{width:56px}
+}
+@media(max-height:500px) and (min-width:621px) and (max-width:800px){
+  #templatesDialog[data-format=wide] .tplCard{flex-direction:column;justify-content:flex-start;gap:4px;text-align:center}
+}
+/* For a finger. */
+@media(pointer:coarse){
+  #templatesDialog :is(button,.tplCard){min-height:44px}
+  #templatesDialog #closeTpl{min-width:44px}
+  #templatesDialog #tplSections button{min-height:44px}
+  #templatesDialog #tplSeek{height:44px;padding:20px 0}
+  #templatesDialog #tplApply{min-height:44px}
+  #tplCalm{min-height:44px}
+  #templatesBtn{min-height:44px}
+}

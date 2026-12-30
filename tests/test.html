@@ -1475,6 +1475,34 @@ group('Dynamic Director');
     ok(what+' gets no invented parts',r.length<=2 && tiles(r,length) && !/chorus|drop/.test(kinds(r)),show(r));
   ok('nor a tempo',tone.bpm===null,tone.bpm);
 
+  // Loud from the first verse on, over the same chords, after one quiet verse.
+  const fourth=['Rust has eaten through the bell','Children draw upon the wall','Winter coats are put away','Someone hums behind the blind'];
+  const third=['Paint is falling from the gate','Seven steps and then the shore','Buses leave without a sound','Gulls are fighting over bread','Yesterday is folded up'];
+  const wall=S.extractFeatures(song('intro','loud','verse',[112,[Am,Am,F,G],.08,1,.4,.2],'outro'));
+  const mute=S.labelSections(wall), longest=(r,kind)=>Math.max(0,...r.filter(s=>s.kind===kind).map(s=>s.end-s.start));
+  ok('two minutes are no chorus',longest(mute,'chorus')<=60 && starts(mute,12,36,60,172),show(mute));
+  const told=S.labelSections(wall,[...text(36.5,4.6,first),...text(60.5,4.6,second),...text(84,4,hook),...text(100.5,4.6,third),...text(124,4,hook),...text(140.5,4.6,fourth)]);
+  const hooks=told.filter(s=>s.kind==='chorus');
+  ok('the words take them apart',hooks.length===2 && near(hooks[0].start,84,1) && near(hooks[1].start,124,1) &&
+    hooks.every(s=>near(s.end-s.start,16,1)) && told.some(s=>s.kind==='verse' && near(s.start,100,1)),show(told));
+  // Half of this chorus has new words each time, and it stays whole.
+  const half=[...text(12.5,4.6,first),...text(36,4,[...hook.slice(0,2),...fourth.slice(0,2)]),
+    ...text(52.5,4.6,second),...text(76,4,[...hook.slice(0,2),...fourth.slice(2)])], mixed=S.labelSections(pop,half);
+  ok('a chorus with some new words stays in one piece',starts(mixed,12,36,52,76,92) && kinds(mixed)===kinds(bare),show(mixed));
+  const tale=['amber birch','cedar delta','ember frost','grove haven','ivory jumbo','karma lemon','mango noble','ocean piano',
+    'quilt robin','sugar tiger','uncle velvet','wagon yodel','zebra acorn','basil cliff','dusty eagle','fable ghost','hazel inlet'];
+  const epic=S.labelSections(S.extractFeatures(song('intro','verse','chorus','verse','chorus',[80,...part.verse.slice(1)],'outro')),
+    [...half,...text(92.5,4.6,tale)]);
+  ok('whatever a long verse elsewhere does',starts(epic,12,36,52,76,92,172) && kinds(epic)==='intro verse chorus verse chorus verse outro',show(epic));
+  // The loud song again, but the tune over it comes and goes: too little to notice next to the quiet parts.
+  const loud=(length,lead)=>[length,[Am,Am,F,G],.08,1,.4,lead];
+  const inside=S.labelSections(S.extractFeatures(song('intro',loud(32,.1),loud(24,.2),loud(32,.1),loud(24,.2),'outro')));
+  ok('a very long stretch gets a closer look',starts(inside,12,44,68,100,124),show(inside));
+  // Nothing but held chords, swelling twice.
+  const swell=[16,[F,G,Dm,Am],.14,0,0,0], still=[24,[Am,F,C,G],.04,0,0,0];
+  const calm=S.labelSections(S.extractFeatures(song(still,swell,still,swell,still)));
+  ok('swelling without a beat is no chorus',starts(calm,24,40,64,80) && !/chorus|verse|drop/.test(kinds(calm)),show(calm));
+
   group('structure — per file');
   {
     const wav=b=>{
@@ -1585,6 +1613,13 @@ group('Dynamic Director');
       const times=[0,...p.cuts.map(c=>c.time),150];
       ok(p.id+': a verse of two minutes does not stand still',times.every((t,i)=>!i || t-times[i-1]<=56) &&
         p.cuts.every((c,i)=>c.name!==(p.cuts[i-1]??p.base).name),p.cuts.map(c=>c.time+' '+c.name).join());
+    }
+    // Nor do parts of twenty seconds that all have a neutral name.
+    const plain=laid(Array.from({length:9},(_,i)=>['instrumental',(i+1)*20]));
+    for(const photo of [null,{mode:'image',palette:false}]) for(const p of by(plain,{photo})){
+      const times=[0,...p.cuts.map(c=>c.time),180];
+      ok(`${p.id}${photo?', photo':''}: neutral parts take turns`,p.cuts.length>1 && times.every((t,i)=>!i || t-times[i-1]<=90),
+        p.cuts.map(c=>c.time+' '+c.name).join());
     }
   }
   {

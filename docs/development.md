@@ -52,7 +52,7 @@ palette extractor handles that, `captureStream()` then throws and the recorder
 
 ## Tests
 
-Open `tests/test.html` on the same server: 598 assertions, no framework, no install,
+Open `tests/test.html` on the same server: 610 assertions, no framework, no install,
 no network. Test audio is synthesised in the page, so it runs offline, and the
 tab title carries the result so you don't have to read the page to know.
 

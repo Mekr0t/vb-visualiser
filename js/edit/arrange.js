@@ -240,20 +240,37 @@ export function buildProposal(song,definition,{round=0,photo=null,taken=new Set(
         ...into(photo && k%2 && other===set.peak?'peak':'extra'),weight:.4});
     }
   });
-  wanted.sort((a,b)=>b.weight-a.weight || a.time-b.time);
   // A cut to the look already on screen is none, but would keep others away:
   // two peaks close together must not hide the verse between them. Take such
   // cuts out and choose again.
   const base=scene(first);
-  let chosen, idle;
-  do{
-    chosen=[];
-    for(const cut of wanted)
-      if(chosen.length<limit && chosen.every(c=>Math.abs(c.time-cut.time)>=gap)) chosen.push(cut);
-    chosen.sort((a,b)=>a.time-b.time);
-    idle=chosen.find((c,i)=>c.name===(chosen[i-1]??base).name);
-    if(idle) wanted.splice(wanted.indexOf(idle),1);
-  }while(idle);
+  const choose=list=>{
+    const left=[...list].sort((a,b)=>b.weight-a.weight || a.time-b.time);
+    for(;;){
+      const chosen=[];
+      for(const cut of left)
+        if(chosen.length<limit && chosen.every(c=>Math.abs(c.time-cut.time)>=gap)) chosen.push(cut);
+      chosen.sort((a,b)=>a.time-b.time);
+      const idle=chosen.find((c,i)=>c.name===(chosen[i-1]??base).name);
+      if(!idle) return chosen;
+      left.splice(left.indexOf(idle),1);
+    }
+  };
+  let chosen=choose(wanted);
+  // Without a chorus or drop, parts that look the same and are each too short for
+  // a second camera can pass for minutes as one still scene. Then they take turns.
+  if(!lastPeak && !single && [...chosen,{time:duration}].some((c,i)=>c.time-(chosen[i-1]?.time??0)>120)){
+    let since=0, turned=false;
+    sections.forEach((s,i)=>{
+      const before=sections[i-1];
+      if(!before || part(before)!==part(s) || before.end-before.start>=long){ since=s.start; turned=false; }
+      else if(s.start-since>=long && s.start>=edge && s.start<=duration-edge){
+        since=s.start; turned=!turned;
+        if(turned) wanted.push({time:s.start,section:s,...scene(s,set.peak),...into(photo?'peak':'extra'),weight:.3});
+      }
+    });
+    chosen=choose(wanted);
+  }
   // Two looks taking turns all the way wear thin: every second time the other
   // one comes back, it takes a look the song has no use for.
   const peak=lookName(set.peak,theme), used=new Set([base,...chosen].map(c=>c.name));

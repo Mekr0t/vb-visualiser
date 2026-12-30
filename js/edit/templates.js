@@ -1,0 +1,289 @@
+/*
+  Templates: what a proposal of Smart Create looks like, as data. arrange.js maps
+  one onto a song. It holds rules only, never times, media or a focus point.
+
+  A template is a visual language: which visuals belong together, one palette and
+  typeface, how often it cuts and how, and how far its effects may go. The
+  sections of a song are mapped to a few parts (PARTS), and a part looks the same
+  every time it returns.
+
+    format     version of this shape, FORMAT. It has nothing to do with the
+               version of stored projects in schema.js.
+    revision   goes up when the content of a template changes, from 1
+    family     which set of rules it has, `visual` or `photo` below
+    modes      what it can be used with, as in state.photoMode: off (no animated
+               photo), image or both
+    id         unique within its family; templateKey() is unique in the library
+    looks      a look for each part, one set per round. `verse` and `peak` are
+               needed, a part without a look of its own takes that of the verse.
+    size, caps lettering: percent added to the usual size, and capitals
+    long       seconds until a part gets a second camera
+    spread     how far apart cuts are, times the usual
+    fx         how far each effect goes in the hardest scene
+    moves, photos   how a cut to each part comes in, `extra` is a second camera
+    timed, lines    how lyrics with word times are animated, and those without
+
+  A definition is checked before use and refused with a reason, checkTemplate().
+*/
+import {MODES,THEMES,LYRIC_FONTS,LYRIC_ANIMS} from '../core/config.js';
+import {validateSettings} from '../core/prefs.js';
+import {STYLE_KEYS,presets,transitions,photoMoves} from './looks.js';
+
+export const FORMAT=1;
+export const PARTS=['calm','verse','lift','peak'];
+// The modes each family can have.
+const FAMILIES={visual:['off'],photo:['image','both']};
+// Lyric size before a template's own `size` and what a scene adds.
+export const TYPE_SIZE={visual:106,photo:100};
+
+/* ---------------- three directions ---------------- */
+
+const VISUAL=[
+  {format:1, revision:1, family:'visual', modes:['off'],
+    id:'cinematic',name:'Cinematic',tagline:'Wide, slow scenes and film titles',
+    // No look of its own for the calm parts: they stay with the verse, uncut.
+    looks:[
+      {verse:'Afterglow',lift:'Crystal',peak:'Black Hole'},
+      {verse:'Silk',lift:'Afterglow',peak:'Particle Galaxy'},
+      {verse:'Particle Galaxy',lift:'Silk',peak:'Crystal'}],
+    themes:['studio','ember','soda'],
+    font:'serif', caps:false, size:0, long:36, spread:1.1,
+    moves:{verse:'roll',lift:'roll',peak:'dive',extra:'roll'},
+    timed:{slow:'stills',mid:'editorial',fast:'phrase'}, lines:{slow:'stills',mid:'stills',fast:'phrase'},
+    fx:{fxZoom:16,fxTrails:20,fxGlitch:0,fxVignette:52,fxGrain:24,shakeIntensity:0}},
+  {format:1, revision:1, family:'visual', modes:['off'],
+    id:'kinetic',name:'Kinetic',tagline:'Fast cuts, hard hits, huge type',
+    looks:[
+      {calm:'Chrome knot',verse:'Shatter',lift:'Molten',peak:'Infinity Tunnel'},
+      {calm:'Molten',verse:'Infinity Tunnel',lift:'Shatter',peak:'Liquid Chrome'},
+      {calm:'Shatter',verse:'Chrome knot',lift:'Infinity Tunnel',peak:'Molten'}],
+    themes:['neon','soda','ember'],
+    font:'anton', caps:true, size:6, long:14, spread:.6,
+    moves:{calm:'split',verse:'split',lift:'dive',peak:'dive',extra:'cut'},
+    timed:{slow:'satellite',mid:'poster',fast:'oneword'}, lines:{slow:'poster',mid:'poster',fast:'phrase'},
+    fx:{fxZoom:52,fxTrails:38,fxGlitch:36,fxVignette:34,fxGrain:10,shakeIntensity:46}},
+  {format:1, revision:1, family:'visual', modes:['off'],
+    id:'graphic',name:'Graphic',tagline:'Print, rhythm and moving letters',
+    looks:[
+      {calm:'Pulse',verse:'Rough Print',lift:'Bars',peak:'Type Helix'},
+      {calm:'Type Helix',verse:'Pulse',lift:'Type Helix',peak:'Rough Print'},
+      {calm:'Rough Print',verse:'Type Helix',lift:'Pulse',peak:'Bars'}],
+    themes:['ember','neon','studio'],
+    font:'grotesk', caps:true, size:0, long:22, spread:.75,
+    moves:{calm:'cut',verse:'cut',lift:'cut',peak:'roll',extra:'cut'},
+    timed:{slow:'offset',mid:'offset',fast:'stamp'}, lines:{slow:'stamp',mid:'stamp',fast:'sweep'},
+    fx:{fxZoom:30,fxTrails:0,fxGlitch:14,fxVignette:16,fxGrain:44,shakeIntensity:22}}
+];
+
+/* ---------------- three directions around a photo ---------------- */
+
+/* With an animated background photo the picture is there already: a template only
+   says how it is lit, cut and lettered, and how far its camera goes (`amounts`).
+   Its looks are named for that, and the visualiser is a guest at best: `visuals`
+   lists those that suit it, `shows` the roles that have one. Everything in a list
+   takes turns by the round. All the animations do without a visualiser and can be
+   set as a block (config.js), wherever the lyrics were put. `growth` is how much
+   the lettering grows with a scene's level, `punch` allows flashes, bursts and
+   shake, and `least` is how low an effect may go. */
+const PHOTO=[
+  {format:1, revision:1, family:'photo', modes:['image','both'],
+    id:'cinematic',name:'Cinematic',tagline:'A slow push, calm type and passing light',
+    looks:[{verse:'Slow push',lift:'Approach',peak:'Close-up'}],
+    amounts:[64,78,56], fonts:['serif','grotesk','serif'], caps:false, size:0, growth:1, long:36, spread:1.1, punch:false,
+    photos:[{verse:'focus',lift:'sweep',peak:'sweep',extra:'focus'},{verse:'none',lift:'focus',peak:'sweep',extra:'none'},
+      {verse:'sweep',lift:'sweep',peak:'sweep',extra:'focus'}],
+    timed:['phrase','reveal','none'], lines:['none','phrase','sweep'],
+    visuals:['silk','galaxy','eclipse','crystal','ring','wave','alloy','horizon','mercury','type'], shows:['peak'],
+    fx:{fxZoom:10,fxTrails:0,fxGlitch:0,fxVignette:46,fxGrain:18,shakeIntensity:0}, least:{fxGrain:8}},
+  {format:1, revision:1, family:'photo', modes:['image','both'],
+    id:'dynamic',name:'Dynamic',tagline:'Beat accents and a hit on every peak',
+    looks:[{calm:'Breath',verse:'Accents',lift:'Build-up',peak:'Impact'}],
+    amounts:[46,36,58], fonts:['anton','bebas','anton'], caps:true, size:8, growth:1, long:14, spread:.6, punch:true,
+    photos:[{calm:'none',verse:'focus',lift:'sweep',peak:'pulse',extra:'pulse'},
+      {calm:'focus',verse:'sweep',lift:'pulse',peak:'pulse',extra:'sweep'},
+      {calm:'none',verse:'pulse',lift:'focus',peak:'pulse',extra:'focus'}],
+    timed:['oneword','pop','spotlight'], lines:['phrase','sweep','phrase'],
+    visuals:['bars','shatter','knot','orbit','tunnel','helix','press','wave','type'], shows:['lift','peak'],
+    fx:{fxZoom:62,fxTrails:20,fxGlitch:26,fxVignette:22,fxGrain:8,shakeIntensity:42}},
+  {format:1, revision:1, family:'photo', modes:['image','both'],
+    id:'minimal',name:'Minimal',tagline:'An almost still photo and few words',
+    looks:[{verse:'Still',peak:'Deeper'}],
+    amounts:[14,8,20], fonts:['grotesk','system','bebas'], caps:false, size:-14, growth:.4, long:48, spread:1.3, punch:false,
+    photos:[{verse:'none',peak:'none',extra:'none'},{verse:'none',peak:'focus',extra:'none'},
+      {verse:'none',peak:'none',extra:'focus'}],
+    timed:['none','spotlight','sweep'], lines:['none','sweep','phrase'],
+    // The same one throughout, or its coming and going would be the loudest thing here.
+    visuals:['wave','type','ring','bars','silk','mercury'], shows:['calm','verse','lift','peak'],
+    fx:{fxZoom:0,fxTrails:0,fxGlitch:0,fxVignette:64,fxGrain:0,shakeIntensity:0}}
+];
+
+export const BUILT_IN=[...VISUAL,...PHOTO];
+
+// The two bar presets are named after their palette.
+export function lookName(name,theme){
+  return name==='Bars' ? {ember:'Ember',studio:'Studio'}[theme]??'Pulse' : name;
+}
+
+/* ---------------- checking a definition ---------------- */
+
+/* A check is called with a value, where it is and `say(where,what is wrong)`.
+   What is allowed comes from the lists the app itself goes by. */
+const show=v=>typeof v==='string' ? JSON.stringify(v.slice(0,40)) : Array.isArray(v) ? 'a list'
+  : typeof v==='function' ? 'a function' : v && typeof v==='object' ? 'an object' : String(v);
+const isSet=v=>!!v && typeof v==='object' && !Array.isArray(v);
+const known=(what,has)=>(v,at,say)=>{ if(typeof v!=='string' || !has(v)) say(at,`unknown ${what} ${show(v)}`); };
+const number=(lo,hi)=>(v,at,say)=>{ if(!Number.isFinite(v) || v<lo || v>hi) say(at,`${show(v)} is not a number from ${lo} to ${hi}`); };
+// What this setting allows, on top of `from`.
+const setting=(key,from=0)=>(v,at,say)=>{
+  try{ if(Number.isFinite(v)) return void validateSettings({[key]:from+v}); }catch{}
+  say(at,`${show(v)} is not a number ${key} allows`+(from?` on top of ${from}`:''));
+};
+const text=most=>(v,at,say)=>{ if(typeof v!=='string' || !v.trim() || v.length>most) say(at,`${show(v)} is not a text of 1 to ${most} characters`); };
+const yesNo=(v,at,say)=>{ if(typeof v!=='boolean') say(at,`${show(v)} is not true or false`); };
+const list=check=>(v,at,say)=>{
+  if(!Array.isArray(v)) return say(at,`${show(v)} instead of a list`);
+  if(!v.length) return say(at,'is empty');
+  for(const [i,item] of v.entries()) check(item,`${at}[${i}]`,say);
+};
+// `checks` has one for each name allowed.
+const set=(checks,needed)=>(v,at,say)=>{
+  if(!isSet(v)) return say(at,`${show(v)} instead of a set of rules`);
+  const inside=key=>at?at+'.'+key:key;
+  for(const key of needed) if(!Object.hasOwn(v,key)) say(inside(key),'is missing');
+  for(const [key,item] of Object.entries(v))
+    Object.hasOwn(checks,key) ? checks[key](item,inside(key),say) : say(inside(key),'is not a known name here');
+};
+const each=(names,check)=>Object.fromEntries(names.map(name=>[name,check]));
+
+const part=known('part',v=>PARTS.includes(v));
+const font=known('font',v=>Object.hasOwn(LYRIC_FONTS,v));
+const visualiser=known('visualiser',v=>MODES.includes(v));
+const theme=(v,at,say)=>{
+  if(typeof v!=='string' || !Object.hasOwn(THEMES,v)) say(at,`unknown theme ${show(v)}`);
+  else if(THEMES[v].dynamic) say(at,`theme ${show(v)} has no colours of its own`);
+};
+// `words`: it may need word times. `block`: it has to work as a block.
+const animation=({words,block})=>(v,at,say)=>{
+  if(typeof v!=='string' || !Object.hasOwn(LYRIC_ANIMS,v)) return say(at,`unknown lyric animation ${show(v)}`);
+  if(!words && LYRIC_ANIMS[v].word) say(at,`lyric animation ${show(v)} needs word times`);
+  if(block && !LYRIC_ANIMS[v].block) say(at,`lyric animation ${show(v)} cannot be set as a block over a photo`);
+};
+const PACES=['slow','mid','fast'];
+// Those the planner reckons with. A later one may be left to the presets.
+const EFFECTS=['fxZoom','fxTrails','fxGlitch','fxVignette','fxGrain','shakeIntensity'];
+
+// Every field of a definition, as [checks, names it can't do without].
+function fieldsFor({family,modes,looks}){
+  const effects=Object.fromEntries(STYLE_KEYS.filter(key=>key.startsWith('fx') || key==='shakeIntensity').map(key=>[key,setting(key)]));
+  // A cut can lead to any part that has a look in some round.
+  const used=PARTS.filter(name=>['verse','peak'].includes(name) ||
+    Array.isArray(looks) && looks.some(one=>isSet(one) && Object.hasOwn(one,name)));
+  const cuts=check=>set(each([...PARTS,'extra'],check),[...used,'extra']);
+  const photo=family==='photo';
+  const checks={
+    format:()=>{}, family:()=>{},
+    revision:(v,at,say)=>{ if(!Number.isSafeInteger(v) || v<1) say(at,`${show(v)} is not a whole number from 1`); },
+    id:(v,at,say)=>{ if(typeof v!=='string' || !/^[a-z][a-z0-9-]{0,39}$/.test(v)) say(at,`${show(v)} is not a name of small letters, digits and hyphens`); },
+    name:text(40), tagline:text(120),
+    modes:list((v,at,say)=>{
+      if(!Object.values(FAMILIES).flat().includes(v)) say(at,`unknown mode ${show(v)}`);
+      else if(!FAMILIES[family].includes(v)) say(at,`mode ${show(v)} does not go with the family ${show(family)}`);
+    }),
+    // Around a photo a look is only a name, which a cut has to be able to carry.
+    looks:list(set(each(PARTS,photo?text(40):known('look',v=>presets.has(lookName(v)))),['verse','peak'])),
+    size:setting('lyrSize',TYPE_SIZE[family]), caps:yesNo, long:number(4,600), spread:number(.25,4),
+    fx:set(effects,EFFECTS)
+  };
+  if(!photo){
+    Object.assign(checks,{themes:list(theme), font, moves:cuts(known('transition',v=>transitions.has(v))),
+      timed:set(each(PACES,animation({words:true})),PACES), lines:set(each(PACES,animation({})),PACES)});
+    return [checks,Object.keys(checks)];
+  }
+  Object.assign(checks,{amounts:list(number(0,100)), fonts:list(font),
+    photos:list(cuts(known('photo transition',v=>photoMoves.has(v)))),
+    timed:list(animation({words:true,block:true})), lines:list(animation({block:true})),
+    growth:number(0,2), punch:yesNo});
+  const needed=Object.keys(checks);
+  // Without a visualiser in any of its modes nothing is said about one.
+  if(Array.isArray(modes) && modes.includes('both')) needed.push('visuals','shows');
+  return [{...checks, visuals:list(visualiser), shows:list(part), least:set(effects,[])},needed];
+}
+
+export const templateKey=({family,id})=>family+'/'+id;
+// How a message calls a definition that may lack even a name.
+const nameOf=(raw,otherwise)=>[raw?.family,raw?.id].every(v=>typeof v==='string' && v) ? templateKey(raw).slice(0,80) : otherwise;
+
+// What is wrong with a definition, a sentence each. Nothing if it can be used.
+export function checkTemplate(raw,otherwise='A template'){
+  const errors=[];
+  let who=otherwise;
+  const say=(at,what)=>errors.push(`${who}${at && ', '+at}: ${what}`);
+  try{
+    who=nameOf(raw,otherwise);
+    if(!isSet(raw)) say('',`${show(raw)} instead of a definition`);
+    // Another format may have other fields, so nothing else is said about it.
+    else if(raw.format!==FORMAT) say('format',`${show(raw.format)} is not supported, only ${FORMAT}`);
+    else if(typeof raw.family!=='string' || !Object.hasOwn(FAMILIES,raw.family)) say('family',`unknown family ${show(raw.family)}`);
+    else{
+      set(...fieldsFor(raw))(raw,'',say);
+      if(isSet(raw.least) && isSet(raw.fx)) for(const [key,value] of Object.entries(raw.least))
+        if(typeof value==='number' && value>raw.fx[key]) say('least.'+key,`${show(value)} is above its fx, ${show(raw.fx[key])}`);
+    }
+  }catch(error){ say('','cannot be read, '+error?.message); }
+  return errors;
+}
+
+/* ---------------- the library ---------------- */
+
+export function deepFreeze(value){
+  if(value && typeof value==='object' && !Object.isFrozen(value)) Object.values(Object.freeze(value)).forEach(deepFreeze);
+  return value;
+}
+// Those that passed. They are frozen copies, so they stay as they were checked.
+const passed=new WeakSet();
+function accept(raw,otherwise){
+  if(passed.has(raw)) return {template:raw,errors:[]};
+  // What is checked is the copy: nothing can change it afterwards.
+  let copy=null, failed=null;
+  try{ copy=structuredClone(raw); }catch(error){ failed=error; }
+  const errors=checkTemplate(failed?raw:copy,otherwise);
+  if(failed && !errors.length) errors.push(`${otherwise}: is not plain data`);
+  if(errors.length) return {template:null,errors,key:nameOf(copy,otherwise)};
+  passed.add(deepFreeze(copy));
+  return {template:copy,errors};
+}
+// A definition ready for the planner. Throws with the reasons if it isn't one.
+export function usable(raw){
+  const {template,errors}=accept(raw,'A template');
+  if(!template) throw Error(errors.join('; '));
+  return template;
+}
+
+/* {templates: Map of key and template, refused: [{key,errors}]}. Of two with the
+   same key the first one stays. One refused leaves the others alone. */
+export function loadTemplates(definitions){
+  const templates=new Map(), refused=[];
+  if(!Array.isArray(definitions)) return {templates,refused:[{key:'library',errors:[`library: ${show(definitions)} instead of a list`]}]};
+  for(const [i,raw] of definitions.entries()){
+    const {template,errors,key=templateKey(template)}=accept(raw,'template '+(i+1));
+    if(!template) refused.push({key,errors});
+    else if(templates.has(key)) refused.push({key,errors:[`${key}, id: is already taken`]});
+    else templates.set(key,template);
+  }
+  return {templates,refused};
+}
+
+// The built-in ones, read when they are first needed and not while the app starts.
+let builtIn=null;
+export function library(){
+  if(!builtIn){
+    builtIn=loadTemplates(BUILT_IN);
+    for(const {errors} of builtIn.refused) console.warn('Template refused:',errors.join('; '));
+  }
+  return builtIn;
+}
+export function getTemplate(key){
+  const {templates,refused}=library(), found=templates.get(key);
+  if(!found) throw Error(refused.find(one=>one.key===key)?.errors.join('; ') ?? `No template ${show(key)}`);
+  return found;
+}

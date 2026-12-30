@@ -52,7 +52,7 @@ palette extractor handles that, `captureStream()` then throws and the recorder
 
 ## Tests
 
-Open `tests/test.html` on the same server: 598 assertions, no framework, no install,
+Open `tests/test.html` on the same server: 610 assertions, no framework, no install,
 no network. Test audio is synthesised in the page, so it runs offline, and the
 tab title carries the result so you don't have to read the page to know.
 
@@ -160,6 +160,56 @@ version, and fails when a stored key list grows without an entry;
 `tests/test_schema.mjs` covers the migration itself. For a later set of fixtures,
 `python tools/make_fixture.py <new folder>` drives the running app.
 
+## Smart Create templates
+
+A template (`js/edit/templates.js`) holds the rules of one kind of edit: looks for
+the parts of a song, palette, lettering, transitions and how far effects go. It has
+no times, media or focus point. The planner in `arrange.js` works in two steps:
+
+```js
+const song=prepareSong({plan,structure,lines});            // once per song and lyrics
+buildProposal(song,getTemplate('photo/minimal'),{round,photo});
+```
+
+A prepared song is frozen and serves any number of templates, rounds and photos.
+`propose()` builds the three that the dialog shows, those in `PROPOSED`. It passes
+them one `taken` set, so that they show different visualisers over a photo.
+A template built on its own takes its first choice, which can be another one
+than in the dialog.
+
+To add a template:
+
+1. Add a definition to `VISUAL` or `PHOTO`; the comment at the top of the file lists
+   the fields. `family` says which of the two sets of rules it has, `modes` where it
+   can be used: `off` without an animated photo, `image`, `both`. The `id` is unique
+   within its family, the key in the library is `family/id`.
+2. `node tests/test_templates.mjs`. It fails with the field and the reason when
+   `checkTemplate()` refuses the definition.
+3. Add it to `PROPOSED` in `arrange.js` only if the dialog is to offer it instead
+   of one of the three.
+
+What a template does differently is always a field, never a question about its `id`
+in the planner. A new field needs its check in `fieldsFor()`: unknown fields are
+refused. A refused definition stays out of the library with its reasons in
+`library().refused`, and the others work.
+
+`format` is the version of the definition's shape. Raise `FORMAT` when a field
+changes its meaning or an older definition would no longer do. `revision` is the
+version of one template's content: raise it when its values change. Neither has to
+do with `SCHEMA` in `js/core/schema.js`, the version of stored work.
+
+The golden samples, `tests/fixtures/smart-create.json` and `smart-create-reduced.json`
+(reduced motion), hold what `propose()` returned before the templates were moved out
+of the planner. A failure names the case and the values that differ. When the
+proposals are meant to change, record them again and read the diff before committing:
+
+```
+node tests/test_templates.mjs --record
+```
+
+`--golden` runs the comparison alone. It needs nothing but `propose()`, so with the
+fixtures copied along it also runs in an older checkout.
+
 ## Structure
 
 ```
@@ -209,7 +259,8 @@ js/                   The app, plain ES modules
   edit/
     looks.js          Styles and the timeline's cuts
     library.js        Favourites and own presets (localStorage, all projects)
-    arrange.js        Smart Create planner: looks and cuts for the sections
+    templates.js      Smart Create templates as data, their check and the library
+    arrange.js        Smart Create planner: builds a template's looks and cuts for a song
     history.js        Undo and redo for the whole edit
     route.js          Makes the camera's path for the loaded song
     prepare.js        What has to be analysed before the project can be drawn

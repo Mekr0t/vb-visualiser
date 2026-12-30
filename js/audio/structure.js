@@ -20,6 +20,7 @@ const BANDS=12;
 const DIM=BANDS+12;      // tone colour, then pitch classes
 const SHORT=15;          // a clip this short is one section
 const MIN=5.5;           // shortest section, the ends of the song aside
+const LONG=60;           // rarely one part: look closer, and don't call it a chorus
 const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
 const average=list=>list.reduce((a,b)=>a+b,0)/Math.max(1,list.length);
 const percentile=(sorted,q)=>sorted[Math.min(sorted.length-1,Math.floor(q*sorted.length))]??0;
@@ -180,6 +181,7 @@ const harmony=(a,b)=>{
   for(let i=BANDS;i<DIM;i++) sum+=(a[i]-b[i])**2;
   return Math.sqrt(sum);
 };
+const FIRM=2.2;          // a boundary of this weight stands even between like parts
 const HARMONY=9;         // one unit of harmony() weighs as much as 9 dB
 
 // The contrast between what surrounds each moment, over 4 and over 8 seconds,
@@ -284,11 +286,12 @@ function boundaries(f,{lines,starts,ends}){
     return at/FPS;
   };
   // A short loop keeps changing without getting anywhere. Only what stands out
-  // from the song's own restlessness is a new section.
-  const usual=Math.min(7,percentile(novelty.slice().sort(),.5));
+  // from the song's own restlessness is a new section. Playing without a beat
+  // breathes with every phrase, the more so the livelier it is.
+  const usual=Math.min(7,percentile(novelty.slice().sort(),.5)), least=Math.max(3,f.bpm?0:1+.6*usual);
   for(let u=1;u<units;u++){
     const v=novelty[u]-usual+1;
-    if(v<3 || novelty[u]<novelty[u-1] || novelty[u]<=novelty[u+1]) continue;
+    if(v<least || novelty[u]<novelty[u-1] || novelty[u]<=novelty[u+1]) continue;
     // The top of its surroundings, not a ripple on a slope.
     let peak=true;
     for(let k=Math.max(0,u-7);k<=Math.min(units,u+7);k++) if(novelty[k]>novelty[u]) peak=false;
@@ -334,7 +337,44 @@ function boundaries(f,{lines,starts,ends}){
     if(e.time<3 || e.time>duration-3) continue;
     kept.push(e);
   }
-  return kept.sort((a,b)=>a.time-b.time);
+  kept.sort((a,b)=>a.time-b.time);
+  // What a closer look finds may leave a stretch that is worth another one.
+  for(let i=0;i<=kept.length;i++){
+    const start=kept[i-1]?.time??0, end=kept[i]?.time??duration;
+    if(end-start<=LONG) continue;
+    const more=closer(f,start,end).map(cue=>outside(refine(cue))).sort((a,b)=>a-b)
+      .filter((t,k,all)=>t-(k?all[k-1]:start)>=MIN && end-t>=MIN);
+    if(more.length) kept.splice(i--,0,...more.map(time=>({time,weight:FIRM})));
+  }
+  return kept;
+}
+
+/* Compressed music changes less than the quiet ends of the song make it seem to
+   need. So a very long stretch is measured once more, against itself: the tone
+   colour of 8 seconds is new if nothing like it was heard in the 20 before, and
+   what it took over from isn't back within the 20 after. A loop always is, however
+   long, up to small change (.4 dB with real drums); three times that is a new part. */
+function closer(f,start,end){
+  const {grid,units,novelty}=f, mean=f.mean??=sums(grid,units), W=16, steps=[];
+  const a=Math.ceil(start/UNIT)+1, b=Math.min(units,Math.floor(end/UNIT))-1;
+  for(let u=a+W;u<=b-W;u++){
+    const was=mean(u-W,u), now=mean(u,u+W);
+    let change=Infinity;
+    for(let lag=W;lag<=40;lag++){
+      if(u-lag>=a) change=Math.min(change,colour(now,mean(u-lag,u-lag+W)));
+      if(u+lag<=b) change=Math.min(change,colour(was,mean(u+lag-W,u+lag)));
+    }
+    steps.push({u,change});
+  }
+  const enough=Math.max(1.2,1.5*percentile(steps.map(s=>s.change).sort((x,y)=>x-y),.5)), found=[];
+  for(const s of steps.filter(s=>s.change>=enough).sort((x,y)=>y.change-x.change || x.u-y.u))
+    if(found.every(u=>Math.abs(u-s.u)>=W)) found.push(s.u);
+  // So wide a view is vague about the moment. The usual one is not.
+  return found.map(u=>{
+    let at=u;
+    for(let k=u-8;k<=u+8;k++) if(novelty[k]>novelty[at]) at=k;
+    return at*UNIT;
+  });
 }
 
 // 1 = the same music. Compares tone colour, and the chords in order at the
@@ -402,7 +442,7 @@ export function labelSections(f,raw=[]){
     return Math.min(1,Math.max(share(a,b),share(b,a)))*(Math.min(share(a,b),share(b,a))>=.34?1:.5);
   };
   const refrain=s=>s.lines.filter(i=>lines[i].again.size).length>=s.lines.length*.6 && s.lines.length>0;
-  const cluster=()=>{
+  const cluster=strict=>{
     list.forEach((s,i)=>{ s.group=i; });
     const sung=list.filter(s=>s.lines.length).map(s=>s.power);
     const flat=Math.max(...sung)-Math.min(...sung)<.25;
@@ -410,7 +450,7 @@ export function labelSections(f,raw=[]){
       const words=echo(a,b);
       if(words>=.5) return 1;
       // Verse and chorus over one and the same loop: there the words decide.
-      if(flat && refrain(a)!==refrain(b) && a.lines.length && b.lines.length) return 0;
+      if((flat || strict && Math.abs(a.power-b.power)<.25) && refrain(a)!==refrain(b) && a.lines.length && b.lines.length) return 0;
       return similarity(f,a,b)-(Math.abs(a.power-b.power)>.3?.15:0);
     };
     const near=list.map((a,i)=>list.map((b,j)=>j<i?score(a,b):0));
@@ -428,15 +468,27 @@ export function labelSections(f,raw=[]){
     }
   };
   // The same music carrying on is one section, unless its words start over.
-  for(;;){
-    cluster();
-    const i=list.findIndex((s,k)=>k && s.group===list[k-1].group && s.weight<2.2 &&
-      !(known && (s.vocal>.3)!==(list[k-1].vocal>.3)));
-    if(i<0) break;
-    list.splice(i-1,2,make(list[i-1].start,list[i].end,list[i-1].weight));
+  const join=strict=>{
+    for(;;){
+      cluster(strict);
+      const i=list.findIndex((s,k)=>k && s.group===list[k-1].group && s.weight<FIRM &&
+        !(known && (s.vocal>.3)!==(list[k-1].vocal>.3)));
+      if(i<0) return;
+      list.splice(i-1,2,make(list[i-1].start,list[i].end,list[i-1].weight));
+    }
+  };
+  // Not every line of a chorus comes back, so the words can't always come first: they
+  // would take it apart. Only when the music alone has run several sung parts into
+  // one is that one taken back to its parts, and there they decide between any two
+  // of the same loudness.
+  const parts=[...list], tooLong=s=>s.lines.length && s.end-s.start>LONG;
+  join(false);
+  if(list.some(tooLong)){
+    list=list.flatMap(s=>tooLong(s)?parts.filter(p=>p.start>=s.start && p.end<=s.end):[s]);
+    join(true);
   }
 
-  name(list,known,duration,echo);
+  name(list,known,f,echo);
   const total={}, seen={}, order=[...new Set(list.map(s=>s.group))];
   for(const s of list) total[s.kind]=(total[s.kind]??0)+1;
   return list.map(({start,end,kind,power,group,vocal})=>{
@@ -446,7 +498,7 @@ export function labelSections(f,raw=[]){
 }
 
 // Fills in `kind`.
-function name(list,known,duration,echo){
+function name(list,known,{duration,bpm},echo){
   const quiet=s=>known && s.vocal<.25;          // no singing
   const length=s=>s.end-s.start, last=list.length-1;
   if(!last) return list[0].kind=!known||quiet(list[0])?'instrumental':'verse';
@@ -456,10 +508,26 @@ function name(list,known,duration,echo){
   for(const s of list) groups.set(s.group,[...groups.get(s.group)??[],s]);
   const apart=g=>g.some((s,i)=>i && list.indexOf(s)-list.indexOf(g[i-1])>1);
 
+  // The longest a group goes on for, its neighbouring sections taken together.
+  const stretch=g=>{
+    let most=0, run=0;
+    for(const s of list) most=Math.max(most,run=g.includes(s)?run+length(s):0);
+    return most;
+  };
+  // A chorus lasts 15 to 40 seconds, hardly ever a minute, and in a short song
+  // less. What goes on for longer is several parts that sound alike. Neighbours
+  // may add up to one sung twice.
+  const most=clamp(duration*.4,30,LONG);
+  // Swelling isn't a chorus, nor a drop: without words it takes a beat to tell.
+  const blind=!known && !(bpm && list.some(s=>s.beat>=.1));
+  // And what most of the song sounds like can't be its high point.
+  const common=g=>!known && g.reduce((n,s)=>n+length(s),0)>duration*.6;
+
   // The chorus: words that come back, or without lyrics a passage that comes
   // back and is clearly the stronger one.
   let chorus=null, best=0;
   for(const g of groups.values()){
+    if(blind || common(g) || (!known && stretch(g)>1.5*most)) continue;
     if(g.length<2 || !apart(g) || (known && average(g.map(s=>s.vocal))<.25)) continue;
     const others=list.filter(s=>!g.includes(s) && s!==list[0] && s!==list[last]);
     const rise=average(g.map(s=>s.power))-(others.length?average(others.map(s=>s.power)):typical);
@@ -468,7 +536,7 @@ function name(list,known,duration,echo){
     const score=words+2*rise+.15*g.length;
     if(score>best){ best=score; chorus=g; }
   }
-  if(chorus) for(const s of chorus) if(!quiet(s)) s.kind='chorus';
+  if(chorus) for(const s of chorus) if(!quiet(s) && length(s)<=most) s.kind='chorus';
 
   // A drop: the music leaps after a calm stretch to about as far as it ever
   // goes, stays there, and nobody sings. Unless we know the latter, only a beat
@@ -476,7 +544,7 @@ function name(list,known,duration,echo){
   const peak=Math.max(...list.map(s=>s.power));
   list.forEach((s,i)=>{
     const prev=list[i-1], mates=groups.get(s.group);
-    if(!prev || (known && !quiet(s)) || length(prev)<5 || s.power<Math.max(.62,peak-.18) || prev.power>.5) return;
+    if(blind || common(mates) || !prev || (known && !quiet(s)) || length(prev)<5 || s.power<Math.max(.62,peak-.18) || prev.power>.5) return;
     if(!known && (s.beat<.1 || prev.beat>s.beat*.45)) return;
     if(s.power-prev.power<.36 || mates.reduce((n,m)=>n+length(m),0)>duration*.7) return;
     s.kind='drop';

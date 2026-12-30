@@ -262,6 +262,33 @@ skladbu si daj do telefónu vopred.
 - [ ] **11.9** Zopakuj 11.5 a 11.6.
   - Poznámka:
 
+## 12. Templates
+
+Skladby z `test/songs`, fotka F1 (portrét). Na začiatku **Custom background** s fotkou, bez bodu záujmu.
+
+- [ ] ⭐ **12.1** Stlač **Style** → **Templates** a preklikaj tri karty.
+  **Uvidíš:** jeden veľký náhľad na tvojej skladbe, malé obrázky na kartách. Názvy častí skočia na slohu aj refrén,
+  **9:16** / **16:9** ukáže druhý formát a projekt ostane v tom svojom. **Another version** a **Back** fungujú.
+  - Poznámka:
+- [ ] **12.2** Zatvor okno krížikom aj **Escape**, raz pri hrajúcej a raz pri stojacej skladbe.
+  **Uvidíš:** nič sa nezmenilo, skladba je tam, kde bola, a hrá či stojí ako predtým.
+  - Poznámka:
+- [ ] ⭐ **12.3** Stlač **Set focus point**, označ tvár, vráť sa do **Templates** a pri **Artist Portrait 2D** sleduj
+  **Move the lyrics to a calmer place** zaškrtnuté aj nezaškrtnuté.
+  **Uvidíš:** text sa v náhľade presunie a vráti. Tvár ostáva voľná.
+  - Poznámka:
+- [ ] ⭐ **12.4** Daj **Apply**, prehraj video, potom jedno **Undo** a **Redo**.
+  **Uvidíš:** video vyzerá ako náhľad. Undo vráti všetko vrátane farieb, tmavosti, animácie fotky a miesta textu,
+  Redo to zopakuje. Pred Apply bolo napísané, koľko strihov sa nahradí.
+  - Poznámka:
+- [ ] **12.5** Vypni **Custom background**, potom namiesto neho zapni video na pozadí. Vyskúšaj aj nový projekt bez fotky.
+  **Uvidíš:** okno povie, čo chýba, a ponúkne to. Golden Hour a Dark Trap majú variant bez fotky, Artist Portrait
+  fotku potrebuje. Video sa samo nevypne.
+  - Poznámka:
+- [ ] **12.6** Na telefóne na výšku aj na šírku otvor **Templates** a vyber šablónu dotykom.
+  **Uvidíš:** nič netreba posúvať do strán, tlačidlá sa dajú pohodlne trafiť, **Apply** je dostupné.
+  - Poznámka:
+
 ## Výsledky
 
 Riadky vyplň podľa toho, čo si naozaj skúšal.

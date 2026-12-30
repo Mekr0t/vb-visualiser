@@ -3,15 +3,14 @@
   While the dialog is open its own frame loop stands in for the stage's.
 */
 import {$,fmtTime} from '../core/utils.js';
-import {audio,ensureAudioGraph,graph,setStatus} from '../audio/audio.js';
+import {audio,setStatus} from '../audio/audio.js';
 import {state} from '../core/state.js';
 import {THEMES,reduceMotion} from '../core/config.js';
 import {clock} from '../core/clock.js';
 import {isExporting} from '../export/recorder.js';
-import {startRenderLoop,stopRenderLoop} from '../render/render.js';
-import {renderDraft,tickLive} from '../render/preview.js';
-import {fontsFor,stopPreview} from './hover.js';
-import {createGate} from '../core/pace.js';
+import {renderDraft} from '../render/preview.js';
+import {fontsFor} from './hover.js';
+import {dialogPlayer} from './player.js';
 import {onLyricsChange} from '../lyrics/lyrics.js';
 import {prepareDirector} from '../audio/director.js';
 import {prepareStructure} from '../audio/structure.js';
@@ -33,11 +32,9 @@ function element(tag,props={},...children){
 
 // `ready()`: the track can be edited. `apply(file,proposal,director)` takes one.
 export function initIdeas({ready,apply}){
-  const dialog=$('ideasDialog'), grid=$('ideasGrid'), row=$('ideasSections');
-  const seek=$('ideasSeek'), play=$('ideasPlay'), back=$('ideasBack');
+  const dialog=$('ideasDialog'), grid=$('ideasGrid'), back=$('ideasBack');
   const visible=new Set();
-  let shown=null, memo=null, round=0, version=0, ticket=0, timer=0, settle=0;
-  let raf=0, gate, wasRunning=false, seeking=false, marked=-1;
+  let shown=null, round=0, version=0, ticket=0, timer=0;
 
   const cards=[0,1,2].map(i=>{
     const canvas=element('canvas',{width:360,height:640});
@@ -97,53 +94,23 @@ export function initIdeas({ready,apply}){
         return block;
       }),element('i'));
     });
-    const at=[...row.children].indexOf(document.activeElement);
-    row.replaceChildren(...structure.sections.map(s=>{
-      const chip=element('button',{type:'button',textContent:s.label,title:s.label+' · '+fmtTime(s.start)});
-      chip.onclick=()=>{ audio.currentTime=s.start; };
-      return chip;
-    }));
-    row.children[Math.min(at,row.children.length-1)]?.focus({preventScroll:true});
-    marked=-1;
+    player.chips();
     $('ideasRound').textContent='Set '+(round+1);
     if(!round && document.activeElement===back) $('ideasMore').focus();
     back.disabled=!round;
   }
 
-  function sync(){
-    const time=audio.currentTime, duration=audio.duration||0;
-    if(!seeking && duration) seek.value=time/duration*seek.max;
-    seek.setAttribute('aria-valuetext',fmtTime(time));
-    $('ideasTime').textContent=fmtTime(time)+' / '+fmtTime(duration);
-    const label=audio.paused?'Play':'Pause';
-    if(play.textContent!==label) play.textContent=label;
-    grid.style.setProperty('--at',(duration?time/duration*100:0)+'%');
-    const now=shown.structure.sections.findLastIndex(s=>s.start<=time+.05);
-    if(now===marked) return;
-    marked=now;
-    [...row.children].forEach((chip,i)=>chip.toggleAttribute('aria-current',i===now));
-    const chip=row.children[now];
-    if(chip) row.scrollLeft=chip.offsetLeft-(row.clientWidth-chip.offsetWidth)/2;
-  }
-  function render(now){
-    if(clock.offline) return;
-    tickLive(now);
-    const camera=director();
-    for(const i of visible) renderDraft(cards[i].canvas,{...shown.list[i],director:camera});
-  }
-  function frame(now){
-    raf=requestAnimationFrame(frame);
-    if(!gate(now,shown.list,director(),...cards.map((_,i)=>visible.has(i)))) return;
-    render(now);
-    sync();
-  }
-  // With reduced motion there is no loop. A second still lets a line settle.
-  function stills(){
-    if(!reduceMotion || !dialog.open) return;
-    render(performance.now());
-    clearTimeout(settle);
-    settle=setTimeout(()=>{ if(dialog.open) render(performance.now()); },450);
-  }
+  const player=dialogPlayer({dialog,play:'ideasPlay',seek:'ideasSeek',time:'ideasTime',row:'ideasSections',
+    sections:()=>shown.structure.sections,
+    highlight:()=>shown.list[0].highlight,
+    render(){
+      const camera=director();
+      for(const i of visible) renderDraft(cards[i].canvas,{...shown.list[i],director:camera});
+    },
+    watched:()=>[shown.list,director(),...cards.map((_,i)=>visible.has(i))],
+    synced:share=>grid.style.setProperty('--at',share*100+'%'),
+    close:()=>close()});
+  const {sync,stills}=player;
   // Pictures scrolled out of sight are not rendered.
   const observer=new IntersectionObserver(entries=>{
     for(const {target,isIntersecting} of entries){
@@ -153,41 +120,23 @@ export function initIdeas({ready,apply}){
     stills();
   },{root:grid});
 
-  const start=()=>audio.play().catch(()=>{});
   function show(data){
     shown=data;
-    memo={time:audio.currentTime,paused:audio.paused,ended:audio.ended};
-    stopPreview();
+    player.begin();
     for(const {canvas} of cards) fitCanvas(canvas,state.format,360);
     dialog.showModal();
     grid.scrollLeft=0;
     paint();
-    // Not the close button: Space is for playing here.
-    play.focus({preventScroll:true});
-    wasRunning=stopRenderLoop();
-    gate=createGate();
+    player.run();
     for(const {canvas} of cards) observer.observe(canvas);
-    ensureAudioGraph(); graph.actx.resume();
-    audio.currentTime=data.list[0].highlight;
-    start();
-    sync();
-    if(!reduceMotion) raf=requestAnimationFrame(frame);
   }
   function leave(){
-    cancelAnimationFrame(raf);
     clearTimeout(timer);
-    clearTimeout(settle);
     ticket++;
     observer.disconnect();
     visible.clear();
-    if(wasRunning) startRenderLoop();
-    wasRunning=seeking=false;
-    // The playhead goes back to where it was, playing or not.
-    if(memo){
-      audio.currentTime=memo.time;
-      memo.paused?audio.pause():start();
-    }
-    memo=shown=null;
+    player.end();
+    shown=null;
   }
   // The close event comes a frame late, so the buttons don't wait for it.
   // Escape has only the event.
@@ -195,7 +144,7 @@ export function initIdeas({ready,apply}){
   dialog.addEventListener('close',()=>{ if(!dialog.open) leave(); });
   function choose(i){
     const {file,list}=shown;
-    if(memo.ended) memo={time:0,paused:true};
+    player.applied();
     apply(file,list[i],director());
     close();
   }
@@ -257,32 +206,6 @@ export function initIdeas({ready,apply}){
   onLyricsChange(changed);
   $('tLyrics').addEventListener('change',changed);
 
-  const toggle=()=>{
-    ensureAudioGraph(); graph.actx.resume();
-    audio.paused?start():audio.pause();
-  };
-  play.onclick=toggle;
-  const jump=()=>{ if(audio.duration>0) audio.currentTime=seek.value/seek.max*audio.duration; };
-  seek.oninput=()=>{ seeking=true; jump(); };
-  seek.onchange=()=>{ jump(); seeking=false; };
-  dialog.addEventListener('keydown',e=>{
-    if(e.code!=='Space' || e.target.closest('button')) return;
-    e.preventDefault();
-    toggle();
-  });
-  for(const event of ['timeupdate','play','pause','seeked'])
-    audio.addEventListener(event,()=>{ if(dialog.open && shown) sync(); });
-  audio.addEventListener('seeked',stills);
-  audio.addEventListener('ended',()=>{
-    if(!dialog.open) return;
-    audio.currentTime=shown.list[0].highlight;
-    start();
-  });
-  // Another track, or none: nothing here is about it.
-  for(const event of ['emptied','error']) audio.addEventListener(event,()=>{
-    memo=null;
-    if(dialog.open) close();
-  });
   audio.addEventListener('loadedmetadata',()=>{ round=0; });
   return {open};
 }

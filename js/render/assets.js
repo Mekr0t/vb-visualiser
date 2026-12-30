@@ -156,15 +156,27 @@ function blurredUnderlay(b, img, frame){
 // card. Same live-dimming rule as buildArtBg.
 export function buildCustomBg(img){
   state.customBgImage = img;      // kept so the framing sliders can re-render
+  state.customBgCanvas = composeBg(img);
+}
+/* The photo composed as it is now, but for what `over` says of the places of the
+   lyrics. For a preview of a suggestion the project's own stays as it is. */
+export function composeBg(img, over={}){
   // As composed now. The crop itself waits for the format it is drawn in.
   const settings = {fit:state.bgFit, zoom:state.bgZoom, x:state.bgX, y:state.bgY,
     focus:state.focus, focusSize:state.focusSize};
-  const places = {vertical:state[placeKey('vertical')], wide:state[placeKey('wide')]};
+  const at = name=>over[placeKey(name)] ?? state[placeKey(name)];
+  const places = {vertical:at('vertical'), wide:at('wide')};
   const size = {width:img.naturalWidth||img.width, height:img.naturalHeight||img.height};
   const compose = ()=>photoFrame(size,settings,G,places[G.name]);
-  state.customBgCanvas = prerender(()=>customBackground(img, compose()));
-  movers.set(state.customBgCanvas, {made:{}, make:()=>
+  const bg = prerender(()=>customBackground(img, compose()));
+  movers.set(bg, {made:{}, make:()=>
     movingLayers(img, size, compose(), cameraFrame(size,settings,G,places[G.name]))});
+  return bg;
+}
+// Lets go of what a composed photo holds besides itself, when it is not to be drawn again.
+export function closeBg(bg){
+  for(const layers of Object.values(movers.get(bg)?.made ?? {})) layers.close();
+  movers.delete(bg);
 }
 
 /* What a moving camera draws instead of the finished canvas, for the format of

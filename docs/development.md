@@ -177,9 +177,9 @@ them one `taken` set, so that they show different visualisers over a photo.
 A template built on its own takes its first choice, which can be another one
 than in the dialog.
 
-Three more, `CINEMATIC`, are chosen by name: Golden Hour, Dark Trap and Artist
-Portrait 2D. The first two have a definition in each family under the same `id`, so
-that they also work without a photo. They aren't in the interface yet. For them:
+Three more, `CINEMATIC`, are chosen by name in the Templates dialog: Golden Hour,
+Dark Trap and Artist Portrait 2D. The first two have a definition in each family
+under the same `id`, so that they also work without a photo. For them:
 
 ```js
 const {status,key,mode}=templateNeeds('dark-trap',photoSituation());
@@ -230,6 +230,23 @@ built as before:
 | `strict` | a visualiser and a pulse only where both formats have room for them |
 | `aside` | when to suggest a place for the lyrics |
 | `careful`, `darkness` | how far the camera goes without a marked face, how dark the photo is |
+
+`js/ui/picker.js` keeps its drafts to itself: nothing of the project changes before
+Apply, so whatever applying would change besides the style (`photoMode`, the places
+and shade, the crop for them, a camera path the project doesn't have yet) goes to
+the preview as `renderDraft()`'s `set`, in force for one drawing. The crop for a
+suggested place is `composeBg()`, let go with `closeBg()`. The drafts are built
+again when `signature()` changes, which is looked at five times a second while the
+dialog is open, so a new input of a draft belongs in it; the song is analysed again
+only for other lyrics. Apply hands the draft on screen to `applyIdea()` in
+`main.js`. Only values are stored, never which template they came from.
+
+Smart Create's dialog and this one share `js/ui/player.js`, `dialogPlayer()`: it
+stops the stage's frame loop and runs its own behind a gate of `pace.js`, drives
+play, seek, the time and the section chips, restarts at the highlight when the
+song ends, and gives back the playhead on `end()`. A dialog calls `begin()` before
+it opens, `run()` once it is open, `end()` on every way out, and passes what to
+draw as `render()` with `watched()`, what that reads besides the stage's inputs.
 
 To add a template:
 
@@ -339,6 +356,8 @@ js/                   The app, plain ES modules
     sliders.js        Slider fill and reset
     compare.js        A/B compare dialog
     ideas.js          Smart Create dialog: three edits side by side
+    picker.js         Templates dialog: one template on the song, and applying it
+    player.js         Playback, sections and frame loop the two dialogs share
     watch.js          Full screen player
     safezones.js      Platform safe zones: margins and the preview overlay
     focus.js          Focus point and text position over the background photo

@@ -124,6 +124,7 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 3l2.4 7.6L20 13l-7.6 2.4L10 23l-2.4-7.6L0 13l7.6-2.4zM19 0l1.2 3.8L24 5l-3.8 1.2L19 10l-1.2-3.8L14 5l3.8-1.2z"/></svg>
         <span id="smartLabel">Smart Create</span>
       </button>
+      <button type="button" id="templatesBtn" hidden title="Try a ready-made look on your song. Undo restores the previous one." aria-haspopup="dialog">Templates</button>
       <label class="toggle" title="Automatic camera movement based on track energy">Director
         <input type="checkbox" id="director" autocomplete="off"><span class="sw2"></span>
       </label>
@@ -880,6 +881,45 @@
       <span id="ideasRound" role="status"></span>
       <button type="button" id="ideasMore">Show 3 more</button>
     </div>
+  </div>
+</dialog>
+<dialog id="templatesDialog" aria-labelledby="tplTitle" aria-describedby="tplHint">
+  <div class="ideasTop">
+    <h2 id="tplTitle">Templates</h2>
+    <button type="button" id="closeTpl" aria-label="Close without changes">×</button>
+  </div>
+  <p class="hint" id="tplHint">Try each on your song. Nothing changes until you apply. Particles are not shown here.</p>
+  <div id="tplCards" role="radiogroup" aria-label="Template"></div>
+  <div id="tplStage">
+    <div class="tplFrame">
+      <canvas id="tplCanvas" width="540" height="960" role="img"></canvas>
+      <p id="tplEmpty" hidden></p>
+    </div>
+    <div id="tplFormat" role="group" aria-label="Preview format">
+      <button type="button" data-format="vertical">9:16</button>
+      <button type="button" data-format="wide">16:9</button>
+    </div>
+  </div>
+  <div id="tplSections" role="group" aria-label="Jump to a section"></div>
+  <div class="ideasBar">
+    <div class="ideasTransport">
+      <button type="button" id="tplPlay">Play</button>
+      <input type="range" id="tplSeek" min="0" max="100000" value="0" aria-label="Seek" autocomplete="off">
+      <span id="tplTime"></span>
+    </div>
+    <div class="ideasRounds">
+      <button type="button" id="tplBack">Back</button>
+      <span id="tplRound" role="status"></span>
+      <button type="button" id="tplMore">Another version</button>
+    </div>
+  </div>
+  <div id="tplNotes">
+    <div id="tplNeeds" role="status"></div>
+    <label id="tplCalm" hidden><input type="checkbox" id="tplCalmBox" checked autocomplete="off"> Move the lyrics to a calmer place</label>
+  </div>
+  <div class="tplFoot">
+    <p id="tplReplace" role="status"></p>
+    <button type="button" id="tplApply">Apply</button>
   </div>
 </dialog>
 <script type="module" src="js/main.js"></script>

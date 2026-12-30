@@ -425,6 +425,40 @@ the playhead returns to where it was. **Edit timeline** refines individual
 scenes, and export uses the same timeline. No external generation service is
 used.
 
+## Templates
+
+**Templates** beside Smart Create offers three ready-made looks by name:
+**Golden Hour** (warm light and short phrases), **Dark Trap** (dark, plain type
+and one hit on the beat) and **Artist Portrait 2D** (the face stays clear and the
+words stand beside it). Pick one of the three cards: the large preview plays it
+on your song, starting just before the strongest part. The section names jump to
+a verse or a chorus, **9:16** and **16:9** show the other format without changing
+your project, and **Another version** gives another take of all three, **Back**
+the one before. Arrow keys move between the cards, Space plays or pauses and
+Escape closes. Nothing changes until you press **Apply**.
+
+A card says what its template needs, and the dialog offers the way to get it:
+
+- **A photo.** Golden Hour and Dark Trap also have a variant without one, in
+  colours of their own, which is what you see and apply until there is a photo.
+  Artist Portrait 2D needs the photo.
+- **A focus point** on the face or whatever has to stay clear. Without one the
+  templates assume a subject in the middle. **Set focus point** takes you to the photo.
+- **A video background on top** or **Custom background off.** The photo can't be
+  seen then, so you get the variant without it. **Show the photo instead** and
+  **Turn it on** change that; nothing is switched off unless you ask.
+
+Where a template can't place a visualiser beside your photo without covering the
+focus point or the lyrics, it shows none and says why. If it suggests **Move the lyrics
+to a calmer place**, untick it to keep them where they are; a place you chose
+yourself is never moved.
+
+**Apply** replaces the base style and the scenes (the dialog says how many),
+sets the photo animation, the camera's movement, how dark the photo is and the
+Director to what the preview showed, and keeps your lyrics, their timing and your
+media. One **Undo** brings all of it back. Afterwards the scenes are ordinary
+ones, to edit in the timeline.
+
 ## Timeline
 
 The **Sections** lane under the waveform shows the parts Smart Create detects,

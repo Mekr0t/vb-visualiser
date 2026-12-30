@@ -112,13 +112,14 @@ export function initTimeline(refreshStyle,showTool){
     edit(name,()=>{ sequence.cuts=next; saveCuts(); });
     draw();
   }
-  function applyDraft(file,next,applyBase,name){
+  // `step` is what Undo calls it, and `name` leads the note about it.
+  function applyDraft(file,next,applyBase,name,step='Smart Create'){
     if(!duration || moving || sequence.file!==file) return false;
     const count=next.length+1;
     const draft=(name?name+' · ':'')+(count===1?'1 scene':count+' scenes');
-    edit('Smart Create',()=>{ sequence.cuts=next; applyBase(); saveCuts(); },draft);
+    edit(step,()=>{ sequence.cuts=next; applyBase(); saveCuts(); },draft);
     draw();
-    tell('Smart Create · '+draft+' · Drag blocks to retime');
+    tell((step==='Smart Create'?step+' · ':'')+draft+' · Drag blocks to retime');
     return true;
   }
   // `style` only for the user's own preset. The previous scene's must not stay

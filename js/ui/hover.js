@@ -14,8 +14,9 @@ import {idle} from '../core/utils.js';
 
 const INTENT=80, FRAME=1000/30, FONT_WAIT=1500;
 
-export const busy=()=>clock.offline || isExporting() || document.hidden ||
-  !!document.querySelector('dialog[open],.modal-overlay:not([hidden])');
+// A dialog stands in the way of everything but what is inside it.
+export const busy=host=>clock.offline || isExporting() || document.hidden ||
+  [...document.querySelectorAll('dialog[open],.modal-overlay:not([hidden])')].some(el=>!el.contains(host??null));
 
 /* ---------------- the one animation ---------------- */
 
@@ -34,7 +35,7 @@ export function stopPreview(host){
 
 function start(host,preview){
   stopPreview();
-  if(busy() || !host.getClientRects().length) return;
+  if(busy(host) || !host.getClientRects().length) return;
   const running=current={host,...preview};
   running.show?.();
   running.frame(0);
@@ -43,7 +44,7 @@ function start(host,preview){
   let last=from;
   const loop=now=>{
     if(current!==running) return;
-    if(busy() || !host.isConnected || !host.getClientRects().length) return stopPreview();
+    if(busy(host) || !host.isConnected || !host.getClientRects().length) return stopPreview();
     raf=requestAnimationFrame(loop);
     if(reduceMotion || now-last<FRAME-4) return;
     last=now;
